@@ -148,10 +148,12 @@ export class Hub {
   private readonly anonymous = new Set<number>();
   private readonly ring: RingEntry[] = [];
   private readonly candidates = new Map<string, RingEntry>();
-  private readonly candidateOrdinal: Record<"chat.cmd" | "chat.raw", number> = {
-    "chat.cmd": 0,
-    "chat.raw": 0,
-  };
+  /**
+   * 候选编号：**跨 chat.cmd / chat.raw 合并计数**，与 `timeline.ts` 的 `candidateRefId()`
+   * 同一口径（T-2.5 的候选列表把两种来源混在一列里展示）。分成每类各数一遍会让
+   * 桩里编排好的 `pin.ask.refId` 与 Hub 现场生成的 id 对不上号。
+   */
+  private candidateOrdinal = 0;
   private busSeq = 0;
   private lastPin: { refId: string; ts: number; busSeq: number } | null = null;
   private lastError: { ts: number; code: string; detail: string } | null = null;
@@ -189,7 +191,11 @@ export class Hub {
     this.anonymous.delete(id);
     if (!client) return;
     this.clients.delete(id);
-    this.log.info("transport.ws", "连接关闭", { clientId: id, view: client.view ?? "unannounced", why });
+    this.log.info("transport.ws", "连接关闭", {
+      clientId: id,
+      view: client.view ?? "unannounced",
+      why,
+    });
   }
 
   clientCount(): number {
@@ -228,8 +234,7 @@ export class Hub {
     const payload = envelope.payload as { state?: string };
     if (envelope.type === "metric.live" && payload.state === "started") {
       // 候选编号按场次计，桩里编排好的 pin.ask 因此总能对上
-      this.candidateOrdinal["chat.cmd"] = 0;
-      this.candidateOrdinal["chat.raw"] = 0;
+      this.candidateOrdinal = 0;
       this.candidates.clear();
       this.sessionEndedTs = null;
     }
@@ -305,14 +310,15 @@ export class Hub {
       busSeq: this.busSeq,
       ts,
       envelope: canonical,
-      event: isControl ? null : ({ t: canonical.type, ...(canonical.payload as object) } as Normalized),
+      event: isControl
+        ? null
+        : ({ t: canonical.type, ...(canonical.payload as object) } as Normalized),
     };
     this.ring.push(entry);
     while (this.ring.length > this.capacity) this.ring.shift();
     if (entry.event && (entry.event.t === "chat.cmd" || entry.event.t === "chat.raw")) {
-      const type = entry.event.t;
-      this.candidateOrdinal[type] += 1;
-      this.candidates.set(candidateRefId(type, this.candidateOrdinal[type]), entry);
+      this.candidateOrdinal += 1;
+      this.candidates.set(candidateRefId(entry.event.t, this.candidateOrdinal), entry);
     }
     return entry;
   }
@@ -459,7 +465,10 @@ export class Hub {
 
     // 其余已知 type 都是下行方向；上行发过来不算错误，只计数并保持连接（REQ-24）
     this.counters.inboundUnknownType += 1;
-    this.log.warn("transport.ws", "收到方向不符的已知类型，已忽略", { clientId, type: envelope.type });
+    this.log.warn("transport.ws", "收到方向不符的已知类型，已忽略", {
+      clientId,
+      type: envelope.type,
+    });
     return { kind: "ignored", reason: "wrong-direction" };
   }
 
@@ -517,7 +526,8 @@ export class Hub {
       declaredVersion: c.declaredVersion ?? null,
       hello: c.helloTs !== null,
       connectedSec: Math.max(0, Math.floor((now - c.connectedTs) / 1000)),
-      sinceLastPongSec: c.lastPongTs === null ? null : Math.max(0, Math.floor((now - c.lastPongTs) / 1000)),
+      sinceLastPongSec:
+        c.lastPongTs === null ? null : Math.max(0, Math.floor((now - c.lastPongTs) / 1000)),
       sinceHelloSec: c.helloTs === null ? null : Math.max(0, Math.floor((now - c.helloTs) / 1000)),
       seq: c.seq,
       framesSent: c.framesSent,

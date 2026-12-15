@@ -11,6 +11,7 @@
   --lh-color-surface-alt: #16233B;
   --lh-color-degraded: #FFB020;
   --lh-color-alert: #FF4D6D;
+  --lh-color-probe-border: #FF3B30;
   --lh-alpha-canvas: 0;
   --lh-alpha-surface: 0.62;
   --lh-alpha-stroke: 0.85;
@@ -26,6 +27,7 @@
   --lh-radius-md: 12px;
   --lh-radius-lg: 20px;
   --lh-radius-xl: 28px;
+  --lh-offset-band-delta: 24px;
   --lh-font-xs: 18px;
   --lh-font-sm: 22px;
   --lh-font-md: 28px;

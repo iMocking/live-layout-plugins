@@ -2,7 +2,7 @@
  * 设计令牌（唯一来源）
  *
  * 依据 docs/02-技术方案.md §5「令牌」与 docs/01-需求说明.md REQ-4 / REQ-6：
- * 颜色、字号、线宽、圆角、透明度、安全区只在本文件声明一次；
+ * 颜色、字号、线宽、圆角、纵向偏移、透明度、安全区只在本文件声明一次；
  * `apps/overlay` 使用的 CSS 自定义属性文件由 `renderTokensCss()` 从本表生成，
  * 不允许在 overlay 侧再写第二处硬编码颜色（由 `apps/overlay/test` 的扫描断言）。
  */
@@ -27,6 +27,14 @@ export const colorTokens = Object.freeze({
   degraded: "#FFB020",
   /** 达标事件强调（脉冲峰值叠加） */
   alert: "#FF4D6D",
+  /**
+   * B-1 探针专用（docs/04 B-1「粗红边框」）：校准边框 + 内侧刻度尺。
+   * 刻意不复用 `alert`：`alert` 是 HUD 语义色（会被皮肤/主题覆写带走），且 `--lh-alert-fill`
+   * 读起来偏粉红（#FF4D6D），与「红边框」的签核语义不符。探针是测量基准，基准不能跟着皮肤漂。
+   * 取色后直接以 `var(--lh-color-probe-border)` 使用（**不套 alpha**）：探针缺口外的像素必须是
+   * 全不透明参考点，否则 B-1 判「有没有真 alpha」时把自身半透明算进去。
+   */
+  probeBorder: "#FF3B30",
 });
 
 /** 透明度令牌（同一色值配合 alpha 组合，避免出现新色值字面量） */
@@ -61,6 +69,22 @@ export const radiusTokens = Object.freeze({
   md: 12,
   lg: 20,
   xl: 28,
+});
+
+/**
+ * 纵向偏移令牌（px）。
+ *
+ * 这一档存在的理由是一次上报的语义债（2026-12-15）：HUD 指标格的居中列里，标签带从
+ * 「中文行」换成「图标盒」后，内容带高了 48 − 24 = 24，flex 居中会把整组（图标 + 数值）
+ * 压下 24 / 2 = 12px，于是用下内边距反向补偿。补偿量最初借写了 `var(--lh-radius-md) * 2`
+ * —— 数值对得上，但用圆角令牌表达纵向位移，改圆角阶梯会静默改掉 HUD 落点。
+ *
+ * `bandDelta` = 图标盒（fontStep.xl）− 中文标签自然行盒，即补偿量的**原值**：
+ * 消费方直接把它当 padding-bottom 用，居中后整组上移 bandDelta / 2。
+ */
+export const offsetTokens = Object.freeze({
+  /** HUD 指标格：图标盒与中文标签行的带差（48 − 24），用于纵向补偿 */
+  bandDelta: 24,
 });
 
 /** 字号阶梯令牌（1920×1080 原生画布上的 px，REQ-5） */
@@ -105,6 +129,7 @@ export const TOKENS = Object.freeze({
   alpha: alphaTokens,
   lineWidth: lineWidthTokens,
   radius: radiusTokens,
+  offset: offsetTokens,
   fontStep: fontStepTokens,
   motion: motionTokens,
   canvas: canvasTokens,
@@ -113,6 +138,7 @@ export const TOKENS = Object.freeze({
 
 export type ColorTokenKey = keyof typeof colorTokens;
 export type AlphaTokenKey = keyof typeof alphaTokens;
+export type OffsetTokenKey = keyof typeof offsetTokens;
 export type Tokens = typeof TOKENS;
 
 /** 全部颜色令牌值（扫描器用它断言「每个色值只出现一次」） */

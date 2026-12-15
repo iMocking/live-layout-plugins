@@ -56,9 +56,15 @@ const fields = OVERLAY_CONFIG_FIELDS as unknown as Record<
   { fields: Record<string, LeafField | object> }
 >;
 
+/**
+ * 取叶子字段规格。`OVERLAY_CONFIG_FIELDS` 顶层是「段名 → 字段」的平表（共享包直接
+ * `Object.entries(OVERLAY_CONFIG_FIELDS)` 遍历），段内才有 `fields` 一层。
+ * 早先这里从 `fields` 外层再剥一次，任何路径都取不到规格 —— 于是每一条热改都被判
+ * 「补丁字段不在契约内」，`config.apply` 整条腿静默失效。
+ */
 function leaf(...path: string[]): LeafField | undefined {
-  let node: unknown = fields;
-  for (const key of path) {
+  let node: unknown = (fields as Record<string, unknown>)[path[0] ?? ""];
+  for (const key of path.slice(1)) {
     if (typeof node !== "object" || node === null) return undefined;
     node = (node as { fields?: Record<string, unknown> }).fields?.[key];
   }
@@ -86,7 +92,10 @@ function checkLeaf(path: string[], value: unknown): ConfigIssue | null {
     path: label,
     code,
     message,
-    expected: String(field.example ?? `${field.kind}${field.min !== undefined ? ` ${field.min}–${field.max}` : ""}`),
+    expected: String(
+      field.example ??
+        `${field.kind}${field.min !== undefined ? ` ${field.min}–${field.max}` : ""}`,
+    ),
     received: String(received),
   });
   if (field.kind === "boolean") {
@@ -111,25 +120,41 @@ function checkLeaf(path: string[], value: unknown): ConfigIssue | null {
   if (field.kind === "integer" && !Number.isInteger(value)) {
     return fail("type", "必须是整数", value);
   }
-  if (field.min !== undefined && value < field.min) return fail("min", `不得小于 ${field.min}`, value);
-  if (field.max !== undefined && value > field.max) return fail("max", `不得大于 ${field.max}`, value);
+  if (field.min !== undefined && value < field.min)
+    return fail("min", `不得小于 ${field.min}`, value);
+  if (field.max !== undefined && value > field.max)
+    return fail("max", `不得大于 ${field.max}`, value);
   return null;
 }
 
-/** 允许热改的叶子路径（与 ConfigPatch 的形状一致；filter.* 走自己的校验） */
-const PATCHABLE: readonly string[][] = [
-  ["thresholds", "giftCoin"],
-  ["audio", "volume"],
-  ["audio", "enabled"],
-  ["feed", "maxItems"],
-  ["feed", "opsBuffer"],
-  ["source", "active"],
-  ["source", "seed"],
-  ["source", "enhancer", "enabled"],
-  ["source", "enhancer", "ackRisk"],
-];
+/**
+ * 允许热改的契约路径 → `EffectiveRuntime` 上的落点。
+ *
+ * 运行期有效值是**扁平**的（`volume` / `audioEnabled` / `giftCoin`…），而补丁用的是契约
+ * 的分段形状（`audio.volume` / `thresholds.giftCoin`）。这张表是两者之间唯一的映射，
+ * 同时也是「可热改字段」的清单：校验面（`PATHS`）与写入面（`assign`）共用它，
+ * 免得两处清单各自漂移出一个「校验放行、写入静默失败」的字段。
+ */
+const LEAF_TARGET: Readonly<Record<string, readonly [string, ...string[]]>> = Object.freeze({
+  "thresholds.giftCoin": ["giftCoin"],
+  "audio.volume": ["volume"],
+  "audio.enabled": ["audioEnabled"],
+  "feed.maxItems": ["maxItems"],
+  "feed.opsBuffer": ["opsBuffer"],
+  "source.active": ["active"],
+  "source.seed": ["seed"],
+  "source.enhancer.enabled": ["enhancer", "enabled"],
+  "source.enhancer.ackRisk": ["enhancer", "ackRisk"],
+});
 
-function forEachLeaf(patch: Record<string, unknown>, at: string[], out: [string[], unknown][]): void {
+/** 允许热改的叶子路径（与 ConfigPatch 的形状一致；filter.* 走自己的校验） */
+const PATCHABLE: readonly string[][] = Object.keys(LEAF_TARGET).map((p) => p.split("."));
+
+function forEachLeaf(
+  patch: Record<string, unknown>,
+  at: string[],
+  out: [string[], unknown][],
+): void {
   for (const [key, value] of Object.entries(patch)) {
     const path = [...at, key];
     if (value !== null && typeof value === "object" && !Array.isArray(value)) {
@@ -143,7 +168,10 @@ function forEachLeaf(patch: Record<string, unknown>, at: string[], out: [string[
 const PATHS = new Set(PATCHABLE.map((p) => p.join(".")));
 
 /** 校验入站补丁：未知键与非法值都给字段级错误名（DEC-22 的代价项） */
-export function validatePatch(raw: unknown): { issues: ConfigIssue[]; leaves: [string[], unknown][] } {
+export function validatePatch(raw: unknown): {
+  issues: ConfigIssue[];
+  leaves: [string[], unknown][];
+} {
   const issues: ConfigIssue[] = [];
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return { issues: [mkIssue("patch", "type", "补丁必须是对象", "object")], leaves: [] };
@@ -172,12 +200,28 @@ export function validatePatch(raw: unknown): { issues: ConfigIssue[]; leaves: [s
   if ("filter" in patch) {
     const f = patch.filter;
     if (f === null || typeof f !== "object" || Array.isArray(f)) {
-      issues.push(mkIssue("filter", "type", "filter 必须是对象", "object", Array.isArray(f) ? "array" : typeof f));
+      issues.push(
+        mkIssue(
+          "filter",
+          "type",
+          "filter 必须是对象",
+          "object",
+          Array.isArray(f) ? "array" : typeof f,
+        ),
+      );
     } else {
       const obj = f as Record<string, unknown>;
       for (const key of Object.keys(obj)) {
         if (key !== "reload" && key !== "path") {
-          issues.push(mkIssue(`filter.${key}`, "unknown-key", "filter 只支持 reload / path", "reload / path", key));
+          issues.push(
+            mkIssue(
+              `filter.${key}`,
+              "unknown-key",
+              "filter 只支持 reload / path",
+              "reload / path",
+              key,
+            ),
+          );
         }
       }
       if ("reload" in obj && typeof obj.reload !== "boolean") {
@@ -195,7 +239,10 @@ export function validatePatch(raw: unknown): { issues: ConfigIssue[]; leaves: [s
 }
 
 /** 从落盘配置得到运行期有效值（缺配置时用出厂默认，保证「未配置」也能演示，REQ-27） */
-export function effectiveFromConfig(config: OverlayConfig | undefined, filterFile: string): EffectiveRuntime {
+export function effectiveFromConfig(
+  config: OverlayConfig | undefined,
+  filterFile: string,
+): EffectiveRuntime {
   return {
     active: config?.source.active ?? "stub",
     seed: config?.source.seed ?? 0,
@@ -212,17 +259,19 @@ export function effectiveFromConfig(config: OverlayConfig | undefined, filterFil
   };
 }
 
+/** 契约路径在有效值上的落点（不在表里的路径一律不认，与 validatePatch 同一口径） */
+function targetOf(path: string[]): readonly [string, ...string[]] | undefined {
+  return LEAF_TARGET[path.join(".")];
+}
+
 function assign(effective: EffectiveRuntime, path: string[], value: unknown): void {
-  const [head, tail] = path;
-  if (head === undefined) return;
-  if (head === "source" && tail === "enhancer") {
-    const target = (effective.enhancer as Record<string, unknown>) ?? {};
-    const key = path[2];
-    if (key) target[key] = value;
-    return;
-  }
-  if (path.length !== 2 || head === undefined || tail === undefined) return;
-  (effective as unknown as Record<string, Record<string, unknown>>)[head]![tail] = value;
+  const target = targetOf(path);
+  if (!target) return;
+  const parent =
+    target.length === 1
+      ? (effective as unknown as Record<string, unknown>)
+      : (effective as unknown as Record<string, Record<string, unknown>>)[target[0]!]!;
+  parent[target[target.length - 1]!] = value;
 }
 
 /**
@@ -253,9 +302,12 @@ export function applyPatch(base: EffectiveRuntime, raw: unknown): PatchResult {
   return { ok: true, effective, changed, restartSource };
 }
 
+/** 读有效值上的当前值（`changed` 的判定基线，走的是与 assign 同一张落点表） */
 function readPath(effective: EffectiveRuntime, path: string[]): unknown {
+  const target = targetOf(path);
+  if (!target) return undefined;
   let node: unknown = effective;
-  for (const key of path) {
+  for (const key of target) {
     if (typeof node !== "object" || node === null) return undefined;
     node = (node as Record<string, unknown>)[key];
   }
@@ -324,7 +376,10 @@ export function loadFilterList(
   opts: { now?: () => number; configDir?: string } = {},
 ): FilterLoadResult {
   const now = opts.now?.() ?? Date.now();
-  const resolved = opts.configDir && !path.includes("/") && !path.includes("\\") ? join(opts.configDir, path) : path;
+  const resolved =
+    opts.configDir && !path.includes("/") && !path.includes("\\")
+      ? join(opts.configDir, path)
+      : path;
   let text: string;
   try {
     text = readFileSync(resolved, "utf8");
@@ -337,7 +392,8 @@ export function loadFilterList(
       parseErrors: [],
       loadedTs: now,
       lines: 0,
-      detail: code === "ENOENT" ? "名单文件不存在：按「无名单」运行" : `名单不可读：${String(code)}`,
+      detail:
+        code === "ENOENT" ? "名单文件不存在：按「无名单」运行" : `名单不可读：${String(code)}`,
     };
   }
   const parsed = parseFilterList(text);

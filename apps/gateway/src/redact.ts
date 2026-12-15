@@ -57,7 +57,8 @@ export function isSecretKeyName(key: string): boolean {
 }
 
 /** 掩码后的值形态：审计时不算泄露（这正是脱敏层该产出的东西） */
-const MASKED_VALUE = /^(?:set\(len=[0-9]+\)|placeholder|missing|redacted|\[redacted\]|\[masked\])$/i;
+const MASKED_VALUE =
+  /^(?:set\(len=[0-9]+\)|placeholder|missing|redacted|\[redacted\]|\[masked\])$/i;
 
 /** 明确安全的短值键：它们的数字值不是房间号（时长 / 种子 / 端口 / 计数） */
 const BENIGN_NUMBER_KEYS = new Set([
@@ -102,27 +103,45 @@ function describeValue(value: unknown): string {
   return `set(len=${JSON.stringify(value)?.length ?? 0})`;
 }
 
-/** 自由文本里的 `键=值` / `键: 值`（cookie 片段、query string、JSON 残片都覆盖） */
+/**
+ * 自由文本里的 `键=值` / `键: 值`（cookie 片段、query string、JSON 残片都覆盖）。
+ *
+ * 两组细节决定了它能不能审计 NDJSON 日志行本身：
+ * - 键名与分隔符之间允许一个引号：`{"code":"…"}` 里 `code` 后面先跟 `"` 再跟 `:`。
+ *   不认这个引号，`findLeaks` 对自己刚序列化的日志行永远报干净（审计形同虚设）。
+ * - 裸值字符类**排除** `[` `]`：否则 `[redacted]` 会被截成 `[redacted`，
+ *   既认不出「已脱敏」又会被二次掩码成 `set(len=9)]`（掩码不再幂等，审计自己咬自己）。
+ */
 const INLINE_ASSIGNMENT =
-  /(?<![\w.-])([A-Za-z_\u4e00-\u9fa5][A-Za-z0-9_\u4e00-\u9fa5]{1,31})\s*[=:]\s*("([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s,;"'&}\]{]{1,200}))/g;
+  /(?<![\w.-])([A-Za-z_\u4e00-\u9fa5][A-Za-z0-9_\u4e00-\u9fa5]{1,31})(["']?)\s*([=:])\s*("([^"\n]{1,200})"|'([^'\n]{1,200})'|([^\s,;"'&}\]\[{]{1,200}))/g;
 
 /** `Cookie: a=1; b=2` / `Authorization: Bearer …` —— 整条值都不留 */
-const COOKIE_HEADER = /(^|[\s,;])(cookie|set-cookie|authorization|x-bilibili-[^:\s]*)\s*[=:]\s*[^\r\n]*/gi;
+const COOKIE_HEADER =
+  /(^|[\s,;])(cookie|set-cookie|authorization|x-bilibili-[^:\s]*)\s*[=:]\s*[^\r\n]*/gi;
 
 /** 高熵长串：同时含字母与数字、28 位以上（与 high-entropy-token 规则同口径） */
 const HIGH_ENTROPY =
   /(?<![A-Za-z0-9+/=_-])(?=[A-Za-z0-9+/=_-]*[0-9])(?=[A-Za-z0-9+/=_-]*[A-Za-z])[A-Za-z0-9+/=_-]{28,}(?![A-Za-z0-9+/=_-])/g;
 
 /** 6~10 位纯数字 = 房间号形态。13 位毫秒时间戳、4 位端口不会被命中 */
-const BARE_DIGITS = /(?<![\w.-])([A-Za-z_\u4e00-\u9fa5][A-Za-z0-9_]{0,31})?\s*[=:]\s*(?<![0-9])[0-9]{6,10}(?![0-9])|(?<![0-9=:\/.0-9a-zA-Z_])[0-9]{6,10}(?![0-9])/g;
+const BARE_DIGITS =
+  /(?<![\w.-])([A-Za-z_\u4e00-\u9fa5][A-Za-z0-9_]{0,31})?\s*[=:]\s*(?<![0-9])[0-9]{6,10}(?![0-9])|(?<![0-9=:\/.0-9a-zA-Z_])[0-9]{6,10}(?![0-9])/g;
 
 function isMaskedOrEmpty(value: string | undefined): boolean {
   const trimmed = (value ?? "").trim().replace(/^["']/, "");
   return MASKED_VALUE.test(trimmed) || trimmed.length === 0;
 }
 
+/** 赋值片段的分组：1=键名 2=键名后的引号 3=分隔符 5/6/7=双引号值 / 单引号值 / 裸值 */
 function unquote(m: RegExpExecArray): string {
-  return m[3] ?? m[4] ?? m[5] ?? "";
+  return m[5] ?? m[6] ?? m[7] ?? "";
+}
+
+/** 值原本包裹用的引号字符；裸值为空串（回填时原样保留，免得把 NDJSON 行改坏） */
+function valueQuote(m: RegExpExecArray): string {
+  if (m[5] !== undefined) return '"';
+  if (m[6] !== undefined) return "'";
+  return "";
 }
 
 /**
@@ -134,12 +153,26 @@ export function scrubText(text: string): string {
     const name = match.slice(0, at).trim();
     return `${name}=${REDACTED_MARK}`;
   });
-  const assigned = headers.replace(INLINE_ASSIGNMENT, (match, key: string) => {
-    if (!isSecretKeyName(key)) return match;
-    const value = match.slice(match.search(/[=:]/) + 1).trim();
-    if (isMaskedOrEmpty(value)) return match;
-    return `${key}=${describeValue(value.replace(/^["']|["']$/g, ""))}`;
-  });
+  const assigned = headers.replace(
+    INLINE_ASSIGNMENT,
+    (
+      match,
+      key: string,
+      keyQuote = "",
+      sep = "=",
+      _value = "",
+      dq?: string,
+      sq?: string,
+      bare?: string,
+    ) => {
+      if (!isSecretKeyName(key)) return match;
+      const quote = dq !== undefined ? '"' : sq !== undefined ? "'" : "";
+      const value = (dq ?? sq ?? bare ?? "").trim();
+      if (isMaskedOrEmpty(value)) return match;
+      // 保留键名引号 / 分隔符 / 值引号：`{"code":"…"}` 清洗后仍是合法 JSON
+      return `${key}${keyQuote}${sep}${quote}${describeValue(value)}${quote}`;
+    },
+  );
   const entropy = assigned.replace(HIGH_ENTROPY, REDACTED_MARK);
   return entropy.replace(BARE_DIGITS, (match, key?: string) => {
     if (isBenignNumberKey(key)) return match;
@@ -155,7 +188,8 @@ export function scrubText(text: string): string {
 export function redactRecord<T>(value: T, depth = 0): T {
   if (depth > 6) return REDACTED_MARK as unknown as T;
   if (typeof value === "string") return scrubText(value) as unknown as T;
-  if (Array.isArray(value)) return value.map((item) => redactRecord(item, depth + 1)) as unknown as T;
+  if (Array.isArray(value))
+    return value.map((item) => redactRecord(item, depth + 1)) as unknown as T;
   if (value === null || typeof value !== "object") return value;
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
@@ -178,7 +212,10 @@ export function findLeaks(text: string): LeakHit[] {
   for (const m of text.matchAll(COOKIE_HEADER)) {
     const value = m[0].slice(m[0].search(/[=:]/) + 1).trim();
     if (!isMaskedOrEmpty(value) && value.length > 0) {
-      hits.push({ kind: "cookie-header", shape: `${(m[2] ?? "cookie").toLowerCase()}=<len ${value.length}>` });
+      hits.push({
+        kind: "cookie-header",
+        shape: `${(m[2] ?? "cookie").toLowerCase()}=<len ${value.length}>`,
+      });
     }
   }
   for (const m of text.matchAll(INLINE_ASSIGNMENT)) {

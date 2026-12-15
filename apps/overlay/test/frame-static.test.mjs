@@ -7,6 +7,10 @@
  *
  * 每个检查都配**植入反例**（a gate that cannot go red is not a gate）：
  * 先证明检查函数会对被篡改的输入报错，再对真实输出断言通过。
+ *
+ * 第 4 节是 2026-12-15 签核的「指标格中文标签 → 语义图标」四裁决（图形 / 中文降级为
+ * 不渲染的 data-label / 暗场 dim 档取色 / 48 盒尺 + 上移补偿）。落点那条是**算式断言**：
+ * 数从 hud.css 的令牌表达式与生成的 tokens.css 现读，对账基准是浏览器实测（见该节注释）。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -15,6 +19,8 @@ import { fileURLToPath } from "node:url";
 import {
   EMPTY_VALUE_PLACEHOLDER,
   HUD_SLOTS,
+  TOKENS,
+  metricByKey,
   overlayDefaultMetricKeys,
   overlayForbiddenMetricKeys,
 } from "@live-layout/shared";
@@ -22,6 +28,10 @@ import {
 const SRC = new URL("../src/", import.meta.url);
 const compose = await import(new URL("compose.ts", SRC).href);
 const hud = await import(new URL("hud/hud.ts", SRC).href);
+const icons = await import(new URL("hud/icons.ts", SRC).href);
+/** 裁决 4 的尺寸都换算自令牌，所以算式的数只能从生成的令牌表里现读 */
+const GENERATED_TOKENS = readFileSync(fileURLToPath(new URL("tokens/tokens.css", SRC)), "utf8");
+const HUD_CSS = readFileSync(fileURLToPath(new URL("hud/hud.css", SRC)), "utf8");
 
 /* ------------------------------------------------------------------ *
  * 检查器（纯函数，先被反例验证，再对真实输出运行）
@@ -178,6 +188,7 @@ test("src 下不存在 WS/fetch/RAF/setInterval —— 边框静态层零数据�
     "main.ts",
     "frame/frame.ts",
     "hud/hud.ts",
+    "hud/icons.ts",
     "debug/debug.ts",
     "probe/probe.ts",
     "probe/main.ts",
@@ -195,4 +206,404 @@ test("src 下不存在 WS/fetch/RAF/setInterval —— 边框静态层零数据�
       assert.ok(!re.test(text), `${rel} 出现被禁原语 ${re}（T-1.3 必须零网关、零常驻循环）`);
     }
   }
+});
+
+/* ------------------------------------------------------------------ *
+ * 4. 指标格的语义图标形态（2026-12-15 四条签核裁决）
+ *
+ * 裁决落到机判的四件事：
+ *  (a) 混合标签形态 —— 六格只渲染图标、中文降级为不渲染的 data-label；pinText 照常渲染中文；
+ *  (b) 图标 SVG 的节点卫生 —— 零 <text>、aria-hidden、viewBox 是 24 网格、没有内联取色；
+ *  (c) 线宽与取色只换算自令牌 —— stroke: currentColor、stroke-width 走 --lh-line-*、盒尺走 --lh-font-xl；
+ *  (d) 数值行落点 —— 上移补偿把换图标造成的位移抵消掉。
+ *
+ * (d) 是**算式断言**而不是截图断言：predicted 值由 hud.css 的令牌表达式 + 生成的 tokens.css
+ * 现读出来，再和浏览器实测对账（数值见下面 MEASURED_* 的注释）。三个检查都配植入反例。
+ * ------------------------------------------------------------------ */
+
+/** 特赦格：只有它把中文标签真的渲染出来 */
+const TEXT_LABEL_KEY = "pinText";
+const ICON_KEYS = overlayDefaultMetricKeys().filter((k) => k !== TEXT_LABEL_KEY);
+
+/** 注释会粘在紧邻的选择器上，解析前先剥掉（声明里的注释不影响取值） */
+function stripComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+/** 取 `class` 命中的规则体（支持 `.a, .b { … }` 的分组选择器，按文档序返回全部命中） */
+function rulesFor(css, cls) {
+  const out = [];
+  for (const m of stripComments(css).matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    if (m[1].split(",").some((s) => s.trim() === cls)) out.push(m[2]);
+  }
+  return out;
+}
+
+function declIn(body, prop) {
+  if (!body) return null;
+  const m = new RegExp(`(?:^|[;}])\\s*${prop}:\\s*([^;]+)`).exec(body);
+  return m ? m[1].trim() : null;
+}
+
+/** 层叠口径：同名属性取后写的声明 —— `.lh-ic-thin` 的线宽正是靠后面那条单选择器覆盖分组声明 */
+function declared(css, cls, prop) {
+  let last = null;
+  for (const body of rulesFor(css, cls)) {
+    const v = declIn(body, prop);
+    if (v !== null) last = v;
+  }
+  return last;
+}
+
+function tokenPx(name) {
+  const m = new RegExp(`${name}:\\s*([\\d.]+)px`).exec(GENERATED_TOKENS);
+  return m ? parseFloat(m[1]) : null;
+}
+
+/**
+ * 把长度写成 px：只认 `var(--lh-*)` 与「calc 里一个令牌乘或除一个常数」两种形制。
+ * 裸像素、多令牌混合、别的函数一律返回 null —— 解析不了要判红，不能默默放过（裁决 4）。
+ */
+function evalLength(expr) {
+  if (typeof expr !== "string") return null;
+  const s = expr.trim();
+  const single = /^var\((--[a-z-]+)\)$/.exec(s);
+  if (single) return tokenPx(single[1]);
+  const calc = /^calc\(var\((--[a-z-]+)\)\s*([*/])\s*(\d+(?:\.\d+)?)\)$/.exec(s);
+  if (!calc) return null;
+  const px = tokenPx(calc[1]);
+  if (px === null) return null;
+  return calc[2] === "/" ? px / Number(calc[3]) : px * Number(calc[3]);
+}
+
+/** (a) 混合标签形态 */
+function labelFormViolations(markup) {
+  const bad = [];
+  const rows = markup
+    .split("\n")
+    .filter((line) => line.includes('class="lh-cell"'))
+    .map((line) =>
+      /data-metric="([A-Za-z]+)"><span class="lh-cell-label"([^>]*)>([\s\S]*?)<\/span>/.exec(line),
+    );
+  if (rows.some((r) => !r)) bad.push("有单元的标签 span 不符合「一行一单元」的接缝");
+  const found = rows.filter(Boolean).map((m) => m[1]);
+  if (found.join(",") !== overlayDefaultMetricKeys().join(",")) {
+    bad.push(`单元顺序 / 键集与白名单不同源：${JSON.stringify(found)}`);
+  }
+  for (const [, key, attrs, inner] of rows.filter(Boolean)) {
+    const def = metricByKey(key);
+    if (!def) {
+      bad.push(`${key} 不在指标契约里`);
+      continue;
+    }
+    const visible = inner.replace(/<[^>]*>/g, "").trim();
+    if (key === TEXT_LABEL_KEY) {
+      if (visible !== def.label) bad.push(`${key} 特赦格的可见中文丢了：「${visible}」`);
+      if (inner.includes("<svg")) bad.push(`${key} 特赦格又被塞进了图标（裁决 2 只留文本）`);
+      continue;
+    }
+    if (visible !== "") bad.push(`${key} 的图标格里还在渲染文字：「${visible}」`);
+    if (!attrs.includes(`data-label="${def.label}"`)) bad.push(`${key} 缺不渲染的 data-label`);
+    if (!inner.startsWith("<svg")) bad.push(`${key} 的标签带里没有内联 SVG`);
+  }
+  return bad;
+}
+
+/** (b) 图标 SVG 的节点卫生（数量 + 可达性 + 无文本 + 无内联取色） */
+function iconMarkupViolations(markup, expect) {
+  const bad = [];
+  const svgs = [...markup.matchAll(/<svg class="lh-cell-icon"([^>]*)>([\s\S]*?)<\/svg>/g)];
+  if (svgs.length !== expect) bad.push(`图标数 ${svgs.length} ≠ 期望 ${expect}`);
+  for (const [, attrs, inner] of svgs) {
+    if (!/aria-hidden="true"/.test(attrs)) bad.push('图标 SVG 缺 aria-hidden="true"');
+    if (!/focusable="false"/.test(attrs)) bad.push('图标 SVG 缺 focusable="false"');
+    if (!/viewBox="0 0 24 24"/.test(attrs)) bad.push("图标 SVG 不是 24 网格 viewBox");
+    if (/<text[\s>]/.test(inner)) bad.push("图标 SVG 里出现文本节点（图形不许自带字）");
+    if (/\s(?:fill|stroke)=/.test(attrs + inner)) bad.push("图标 SVG 上有内联 fill / stroke");
+  }
+  return bad;
+}
+
+/** (c) 线宽与取色的令牌换算是否仍然成立 */
+function iconStyleViolations(css) {
+  const bad = [];
+  const iconPx = evalLength(declared(css, ".lh-cell-icon", "height"));
+  if (iconPx !== evalLength(declared(css, ".lh-cell-icon", "width"))) {
+    bad.push("图标盒的宽高令牌不一致");
+  }
+  if (iconPx !== tokenPx("--lh-font-xl")) bad.push("图标盒不是 var(--lh-font-xl) 档（裁决 4）");
+  if (declared(css, ".lh-cell-label", "color") !== "var(--lh-ink-dim-fill)") {
+    bad.push("label 带不再是暗场 dim 档取色（裁决 3）");
+  }
+  for (const prop of ["color", "stroke", "fill"]) {
+    if (declared(css, ".lh-cell-icon", prop) !== null) {
+      bad.push(`.lh-cell-icon 自己覆写了 ${prop}，currentColor 继承链被切断`);
+    }
+  }
+  const scale = iconPx === null ? null : iconPx / 24;
+  for (const [cls, want] of [
+    [".lh-ic-line", tokenPx("--lh-line-frame")],
+    [".lh-ic-thin", tokenPx("--lh-line-thin")],
+  ]) {
+    if (rulesFor(css, cls).length === 0) {
+      bad.push(`hud.css 缺少 ${cls} 规则`);
+      continue;
+    }
+    const raw = declared(css, cls, "stroke-width");
+    if (!raw || !raw.includes("var(--lh-line-")) bad.push(`${cls} 的线宽没引用 --lh-line-* 令牌`);
+    if (declared(css, cls, "stroke") !== "currentColor") bad.push(`${cls} 的描色不是 currentColor`);
+    if (declared(css, cls, "fill") !== "none") bad.push(`${cls} 是描线图形，fill 必须是 none`);
+    const width = raw === null ? null : evalLength(raw);
+    const rendered = width === null || scale === null ? null : width * scale;
+    if (rendered !== want) {
+      bad.push(`${cls} 渲染后是 ${String(rendered)}px，期望 ${want}px（1 / 2 个网格单位）`);
+    }
+  }
+  return bad;
+}
+
+/**
+ * (d) 数值行 top 的算式（槽内坐标，单位 px）：
+ *   可用带高 = 槽高 − 下内边距补偿
+ *   top = (可用带高 − (label 带 + 值行盒)) / 2 + label 带
+ * 解析不了（长度不是令牌形制、带高 ≠ 图标盒）返回 null，由调用方判红。
+ */
+function predictedValueTop(css) {
+  const band = evalLength(declared(css, ".lh-cell-label", "line-height"));
+  const box = evalLength(declared(css, ".lh-cell-icon", "height"));
+  const valueFs = evalLength(declared(css, ".lh-cell-value", "font-size"));
+  const valueLh = parseFloat(declared(css, ".lh-cell-value", "line-height") ?? "");
+  const pad = evalLength(declared(css, ".lh-cell", "padding-bottom")) ?? 0;
+  if ([band, box, valueFs, valueLh].some((x) => x === null || !Number.isFinite(x))) return null;
+  if (band !== box) return null; // 带高 ≠ 图标盒 ⇒ 图标被 overflow 裁掉、或七格数值行不同高
+  return (HUD_SLOTS.metrics.h - pad - (band + valueFs * valueLh)) / 2 + band;
+}
+
+/** 图标表本身：键集 = 白名单去掉特赦格，每格至少一条主描线 */
+function iconTableViolations(table, keys, textKey) {
+  const bad = [];
+  const want = keys.filter((k) => k !== textKey);
+  const got = Object.keys(table);
+  if (got.join(",") !== want.join(",")) {
+    bad.push(`图标表键集 / 顺序与白名单不同源：${JSON.stringify(got)}`);
+  }
+  for (const k of got) {
+    const line = table[k].line ?? [];
+    if (!Array.isArray(line) || line.length === 0) bad.push(`${k} 没有主描线`);
+    if (line.some((d) => !/^M/.test(d))) bad.push(`${k} 有不是路径的数据`);
+    if (line.some((d) => /#|rgb\(|hsl\(/.test(d))) bad.push(`${k} 的路径里混进了色值`);
+  }
+  return bad;
+}
+
+/**
+ * 纵向补偿的令牌语义（2026-12-15 清掉的语义债）：padding-bottom 必须引用**专用偏移档**，
+ * 不许借圆角令牌（圆角阶梯一改，HUD 落点就静默漂移）、不许裸像素（绕过令牌单一来源）。
+ */
+function paddingTokenViolations(css) {
+  const raw = declared(css, ".lh-cell", "padding-bottom");
+  if (raw === null) return ["hud.css 里没有 .lh-cell 的下内边距补偿声明"];
+  const value = raw.trim();
+  const bad = [];
+  if (!/^var\(--lh-offset-[a-z-]+\)$/.test(value)) bad.push(`补偿不是专用偏移令牌：${value}`);
+  if (value.includes("--lh-radius-")) bad.push("补偿又借用了圆角令牌（语义错位）");
+  if (/[0-9]px/.test(value)) bad.push(`补偿写进了裸像素：${value}`);
+  const px = tokenPx("--lh-offset-band-delta");
+  if (px === null) bad.push("生成的 tokens.css 里没有 --lh-offset-band-delta（先 npm run gen）");
+  else if (px !== TOKENS.offset.bandDelta) bad.push(`令牌值 ${px} 与 shared 数值组不一致`);
+  return bad;
+}
+
+/* ---------------------------- 植入反例（先证明会红） ---------------------------- */
+
+/** 色值弹药一律运行时拼：本文件在仓库 source 作用域里，写全就被 color-single-source 判红 */
+const PLANT_HEX = ["#", "FF", "00", "00"].join("");
+
+test("反例：图标表多出 / 缺项、空路径、带色值都要红", () => {
+  assert.deepEqual(
+    iconTableViolations(icons.METRIC_ICONS, overlayDefaultMetricKeys(), TEXT_LABEL_KEY),
+    [],
+  );
+  const extra = { ...icons.METRIC_ICONS, [TEXT_LABEL_KEY]: { line: ["M0 0 H1"] } };
+  assert.ok(iconTableViolations(extra, overlayDefaultMetricKeys(), TEXT_LABEL_KEY).length > 0);
+  const empty = { ...icons.METRIC_ICONS, likeTotal: { line: [] } };
+  assert.ok(iconTableViolations(empty, overlayDefaultMetricKeys(), TEXT_LABEL_KEY).length > 0);
+  const colored = {
+    ...icons.METRIC_ICONS,
+    likeTotal: { line: [["M0 0 stroke ", PLANT_HEX].join("")] },
+  };
+  assert.ok(iconTableViolations(colored, overlayDefaultMetricKeys(), TEXT_LABEL_KEY).length > 0);
+});
+
+test("反例：标签形态检查抓得住旧文本形态、图标里塞字、缺 data-label", () => {
+  const oldText =
+    '      <div class="lh-cell" data-metric="likeTotal"><span class="lh-cell-label">点赞累计</span><span class="lh-cell-value" data-empty="true">—</span></div>';
+  assert.ok(labelFormViolations(oldText + "\n" + page).length > 0, "旧文本形态必须报");
+  const textInIcon =
+    '      <div class="lh-cell" data-metric="guardCount"><span class="lh-cell-label" data-label="上舰事件数"><svg class="lh-cell-icon" viewBox="0 0 24 24"><text>9</text></svg>舰</span><span class="lh-cell-value">—</span></div>';
+  assert.ok(labelFormViolations(textInIcon).length >= 2, "图标格里带文字 + <text> 都要报");
+  const noAttr =
+    '      <div class="lh-cell" data-metric="followCount"><span class="lh-cell-label"><svg class="lh-cell-icon" viewBox="0 0 24 24"></svg></span><span class="lh-cell-value">—</span></div>';
+  assert.ok(labelFormViolations(noAttr).length > 0, "缺 data-label 必须报");
+  const iconOnPin =
+    '      <div class="lh-cell" data-metric="pinText"><span class="lh-cell-label"><svg class="lh-cell-icon" viewBox="0 0 24 24"></svg>翻牌提问文本</span><span class="lh-cell-value">—</span></div>';
+  assert.ok(labelFormViolations(iconOnPin).length > 0, "特赦格长出图标必须报");
+});
+
+test("反例：SVG 卫生检查抓得住裸文本、缺 aria-hidden、内联取色", () => {
+  assert.ok(
+    iconMarkupViolations('<svg class="lh-cell-icon" viewBox="0 0 24 24"><text>1</text></svg>', 1)
+      .length >= 3,
+    "缺 aria-hidden / focusable + 出现 <text> 三样都得报",
+  );
+  const inlinePaint = [
+    '<svg class="lh-cell-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path stroke="',
+    PLANT_HEX,
+    '" d="M0 0" /></svg>',
+  ].join("");
+  assert.ok(iconMarkupViolations(inlinePaint, 1).length > 0, "内联 stroke 取色必须报");
+});
+
+test("反例：线宽/取色检查对裸像素线宽与色值描边都会红", () => {
+  const bareWidth = HUD_CSS.replace(
+    "stroke-width: calc(var(--lh-line-thin) / 2);",
+    "stroke-width: 2px;",
+  );
+  assert.notEqual(bareWidth, HUD_CSS, "反例锚点没命中（hud.css 的写法变了）");
+  assert.ok(iconStyleViolations(bareWidth).length > 0, "裸像素线宽必须报");
+  const painted = HUD_CSS.replace("stroke: currentColor;", ["stroke: ", PLANT_HEX, ";"].join(""));
+  assert.notEqual(painted, HUD_CSS, "反例锚点没命中（描色声明变了）");
+  assert.ok(iconStyleViolations(painted).length > 0, "写死色值描边必须报");
+  const wrongBox = HUD_CSS.replace(
+    "  width: var(--lh-font-xl);\n  height: var(--lh-font-xl);",
+    "  width: var(--lh-font-xxl);\n  height: var(--lh-font-xxl);",
+  );
+  assert.notEqual(wrongBox, HUD_CSS, "反例锚点没命中（图标盒声明变了）");
+  assert.ok(iconStyleViolations(wrongBox).length > 0, "盒尺换档必须报（裁决 4 定死 48）");
+  const lightTone = HUD_CSS.replace(
+    "  color: var(--lh-ink-dim-fill);\n  white-space: nowrap;",
+    "  color: var(--lh-ink-fill);\n  white-space: nowrap;",
+  );
+  assert.notEqual(lightTone, HUD_CSS, "反例锚点没命中（取色声明变了）");
+  assert.ok(iconStyleViolations(lightTone).length > 0, "取色从 dim 档抬到 ink 必须报（裁决 3）");
+});
+
+test("反例：落点算式对「没补偿」「带高 ≠ 图标盒」都判红", () => {
+  const real = predictedValueTop(HUD_CSS);
+  assert.ok(real !== null, "真实 hud.css 要能解析（否则下面的落点断言是空的）");
+  assert.ok(Math.abs(real - 51.3) <= 0.5, `解析出的落点 ${real} 与实测基线 51.3 不符`);
+  const noPad = HUD_CSS.replace("  padding-bottom: var(--lh-offset-band-delta);\n", "");
+  assert.notEqual(noPad, HUD_CSS, "反例锚点没命中（补偿声明变了）");
+  const uncompensated = predictedValueTop(noPad);
+  assert.ok(
+    uncompensated !== null && Math.abs(uncompensated - 63.3) <= 0.5,
+    `撤掉补偿必须回到未补偿读数 63.3，实际 ${String(uncompensated)}`,
+  );
+  const noBand = HUD_CSS.replace("  line-height: var(--lh-font-xl);\n", "");
+  assert.notEqual(noBand, HUD_CSS, "反例锚点没命中（label 带声明变了）");
+  assert.equal(
+    predictedValueTop(noBand),
+    null,
+    "label 带没钉成图标盒 ⇒ 七格数值行不同高，算式必须拒绝而不是给个数",
+  );
+  const tooTall = HUD_CSS.replace(
+    "  width: var(--lh-font-xl);\n  height: var(--lh-font-xl);",
+    "  width: var(--lh-font-xxl);\n  height: var(--lh-font-xxl);",
+  );
+  assert.notEqual(tooTall, HUD_CSS, "反例锚点没命中（图标盒声明变了）");
+  assert.equal(
+    predictedValueTop(tooTall),
+    null,
+    "图标盒 64 ≠ label 带 48 ⇒ 图标被 overflow 裁掉，算式必须拒绝",
+  );
+});
+
+test("反例：补偿令牌检查对「借圆角」「裸像素」「删声明」都会红", () => {
+  assert.deepEqual(paddingTokenViolations(HUD_CSS), [], "真实 hud.css 要能过这条检查");
+  const borrowed = HUD_CSS.replace(
+    "  padding-bottom: var(--lh-offset-band-delta);",
+    "  padding-bottom: calc(var(--lh-radius-md) * 2);",
+  );
+  assert.notEqual(borrowed, HUD_CSS, "反例锚点没命中（补偿声明变了）");
+  assert.ok(
+    paddingTokenViolations(borrowed).some((v) => v.includes("圆角")),
+    `又借回圆角令牌却没报：${JSON.stringify(paddingTokenViolations(borrowed))}`,
+  );
+  const bare = HUD_CSS.replace(
+    "  padding-bottom: var(--lh-offset-band-delta);",
+    "  padding-bottom: 24px;",
+  );
+  assert.notEqual(bare, HUD_CSS, "反例锚点没命中（补偿声明变了）");
+  assert.ok(paddingTokenViolations(bare).length > 0, "裸像素补偿必须报");
+  const removed = HUD_CSS.replace("  padding-bottom: var(--lh-offset-band-delta);\n", "");
+  assert.notEqual(removed, HUD_CSS, "反例锚点没命中（补偿声明变了）");
+  assert.deepEqual(
+    paddingTokenViolations(removed),
+    ["hud.css 里没有 .lh-cell 的下内边距补偿声明"],
+    "整条补偿被删掉时，检查要给的是「缺声明」而不是空",
+  );
+});
+
+/* ---------------------------- 对真实产物断言 ---------------------------- */
+
+test("图标表与默认白名单同源：六格有图形、pinText 特赦无图形（裁决 1 / 2）", () => {
+  assert.deepEqual(
+    iconTableViolations(icons.METRIC_ICONS, overlayDefaultMetricKeys(), TEXT_LABEL_KEY),
+    [],
+  );
+  assert.equal(
+    icons.METRIC_ICONS[TEXT_LABEL_KEY],
+    undefined,
+    "pinText 不许有图形（留的是中文标签）",
+  );
+});
+
+test("混合标签形态落地：六格图标 + data-label，pinText 仍渲染中文（裁决 2）", () => {
+  assert.deepEqual(labelFormViolations(page), []);
+  const labels = [...page.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    labels,
+    ICON_KEYS.map((k) => metricByKey(k).label),
+    "六格的中文名都要在属性面上",
+  );
+  assert.equal(
+    page.includes(`<span class="lh-cell-label">${metricByKey(TEXT_LABEL_KEY).label}</span>`),
+    true,
+    "pinText 的可见中文标签必须还在（HUD 是混合形态，不是七格全无文字）",
+  );
+  // 共享契约没动：label 字段仍然非空（metrics.ts 的契约测试负责内容，这里负责它继续被消费）
+  for (const key of overlayDefaultMetricKeys()) assert.ok(metricByKey(key).label.length > 0);
+});
+
+test("图标 SVG 零文本节点、全部 aria-hidden、24 网格（裁决 1）", () => {
+  assert.deepEqual(iconMarkupViolations(page, ICON_KEYS.length), []);
+  assert.equal(/<text[\s>]/.test(page), false, "HUD 层整体不许出现 SVG 文本节点");
+});
+
+test("盒尺与线宽只换算自令牌：48 盒、主描线 4px、细部 2px、取色 dim 档（裁决 3 / 4）", () => {
+  assert.deepEqual(iconStyleViolations(HUD_CSS), []);
+});
+
+test("数值行落点：上移补偿把 top 拉回换图标前的实测基线（裁决 4）", () => {
+  // 算式与读数（2026-12-15，in-app browser 开 dev server，#stage 强制 scale(1)，
+  // 取 .lh-cell-value 相对 .lh-slot--metrics 的 rect.top；七格读数完全一致）：
+  //   换图标前   = 51.30   label 带是自然行盒 24（font-size 18 × line-height:normal）
+  //   未加补偿   = 63.30   = (120 − (48 + 41.39)) / 2 + 48  ⇒ 下压 (48 − 24) / 2 = 12
+  //   加补偿后   = 51.30   = (120 − 24 − (48 + 36 × 1.15)) / 2 + 48，下内边距 24 让整组上移 12
+  // 浏览器实测的补偿后落点同样是 51.30（spread 0.00），即**净位移 0**；
+  // 图标实绘下沿最深 45.70，数字字形上沿 53.99，留 8.29px 空隙，没有相撞。
+  const predicted = predictedValueTop(HUD_CSS);
+  assert.ok(predicted !== null, "落点算式解析不了 hud.css，闸门失效");
+  assert.ok(Math.abs(predicted - 51.3) <= 0.5, `补偿后预测落点 ${predicted}，应回到实测基线 51.3`);
+});
+
+test("补偿走专用纵向偏移令牌：数值仍是带差 24，且不再借圆角（语义债已清）", () => {
+  assert.deepEqual(paddingTokenViolations(HUD_CSS), []);
+  // 换令牌不许改变落点：补偿量必须仍等于「图标盒 48 − 中文标签自然行盒 24」的带差
+  //（24 是浏览器实测的 font-size 18 × line-height:normal 行盒，见上面那条落点测试的读数）
+  assert.equal(
+    evalLength(declared(HUD_CSS, ".lh-cell", "padding-bottom")),
+    tokenPx("--lh-font-xl") - 24,
+    "补偿量与裁决 4 的带差不同源，落点会跟着漂",
+  );
 });

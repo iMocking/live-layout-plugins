@@ -2,8 +2,14 @@
  * 仓库扫描规则（纯数据 + 纯函数）
  *
  * `npm run lint:repo` 与 `test/repo.test.mjs` 共用这一张表，让「零硬编码房间标识」
- * 「颜色单一来源」「无常驻循环动画」「无竖屏实现」这类**负向验收**有可执行断言
+ * 「颜色单一来源」「无常驻循环动画」「无竖屏实现」「var 回落不许塞色值」
+ * 「浏览器面无常驻定时器」这类**负向验收**有可执行断言
  * （REQ-1 / REQ-4 / REQ-7 / REQ-8 / AC-A-01 / AC-A-08 / AC-A-09）。
+ *
+ * 作用域档位（ScanScope）按「文件是什么」分，不按「文件在哪个 app」分：
+ * `browser` 档指浏览器实现面（apps/overlay/src/**，见 scripts/lib/scan.mjs 的 isBrowserSurface），
+ * Node 侧的 apps/gateway/** 不在该档内 —— 于是「常驻定时器」这类只该拦上屏面的禁令
+ * 不需要给任何目录写豁免名单。
  *
  * 扫描必须用 Node 读文件（Git Bash 的 sed/grep 会把 CRLF 当成 LF），
  * 因此规则本身只处理字符串，文件遍历在 scripts/lib/repo.mjs。
@@ -11,6 +17,7 @@
 
 export type ScanScope =
   | "source" /*  *.ts / *.mjs / *.css / *.html 源码 */
+  | "browser" /*  浏览器实现面（apps/overlay/src/**）：上屏代码，与 Node 侧不同档 */
   | "config" /*  config/** */
   | "manifest" /*  package.json / tsconfig*.json / .gitignore 等 */
   | "dist" /*  构建产物 */
@@ -114,6 +121,72 @@ const RULE_SELF_EXEMPT: readonly string[] = [
   "packages/shared/dist/scan-rules.d.ts",
 ];
 
+/**
+ * 常驻循环动画的**收紧版**形态清单（2026-12-15 并入 apps/overlay/test/lint-scan.test.mjs
+ * 原先只在 overlay 侧跑的本地清单；并入前这里只有长写一条，漏掉简写与 SVG / RAF 形态）。
+ *
+ * 覆盖的形态（一条规则、多个并列谓词，命中任一即红）：
+ *  1. CSS 长写：迭代计数被写成「无限」；
+ *  2. JSX / React 内联样式的驼峰写法（与第 1 条同语义，只是键名不同形）；
+ *  3. CSS 简写属性：一行就能把「无限」塞进动效属性里 —— 只拦长写时这条路是空的；
+ *  4. SMIL 声明式动画标签（两个以 "anim" 起头的标签名，短的那个是长的那个的前缀）；
+ *  5. SMIL 的重复计数属性（indefinite 与任意次数都由它表达）；
+ *  6. 浏览器侧 RAF 常驻循环（事件驱动的一次性回调若要保留，得在实现里写明理由并另立豁免口径）。
+ *
+ * 为什么谓词要**拼出来**而不是直接写字面正则：本文件在 source 作用域里，且这条规则没有豁免，
+ * 描述行里只要把「动效属性名」与「无限」凑在同一行，规则就会判自己违规 —— 于是它只能靠
+ * 删掉自己的定义才过闸，等于不是规则（DEFECT 1 的复现）。口径同 CRLF_OR_BOM。
+ *
+ * **没有并入的一条**：定时器常驻循环（set 与 Interval 相邻拼出来的那个全局函数）。网关心跳在
+ * apps/gateway/src/server.ts 里有两处合法用法，仓库级禁令会立刻假红。2026-12-15 的解法不是给
+ * 网关加 exemptFiles 口子，而是给扫描面加 **browser** 档位（见 scripts/lib/scan.mjs 的 scopesOf）：
+ * 该形态落在下面 browser-resident-loop 这条只作用于浏览器实现面的规则里，Node 侧天然不在射程内。
+ */
+const ANIM_WORD = ["anim", "ation"].join("");
+const SMIL_TAG = ["anima", "te"].join("");
+const SMIL_REPEAT = ["repeat", "Count"].join("");
+const RAF_WORD = ["request", "AnimationFrame"].join("");
+
+const RESIDENT_ANIMATION_PATTERN = new RegExp(
+  [
+    `${ANIM_WORD}-iteration-count\\s*:\\s*["']?infinite`,
+    `iterationCount\\s*:\\s*["']?infinite`,
+    `${ANIM_WORD}\\b[^;{}]*\\binfinite\\b`,
+    `<(?:${SMIL_TAG}|${SMIL_TAG}Transform)\\b`,
+    `\\b${SMIL_REPEAT}\\b`,
+    `${RAF_WORD}\\s*\\(`,
+  ].join("|"),
+  "gi",
+);
+
+/**
+ * var 的回落写成**色值字面量**那一族（外面通常还会套一层 rgb 系颜色函数）。
+ *
+ * 浏览器实测（2026-12-15，overlay 页面上的 SVG path，setProperty 后读计算 stroke）：
+ *  - 颜色函数套带 HEX 回落的 var ⇒ 计算值是 **none**：var 在解析期是合法的任意 token 序列，
+ *    声明能过解析，替换后参数位上摆着 HEX 串不符合该函数的参数文法，于是
+ *    「invalid at computed-value time」，属性回落到继承值 / 初始值 —— **拿到的既不是令牌色
+ *    也不是那个兜底色**。它看起来像「令牌没值时还有兜底色」，实际是假保险。
+ *  - 裸 var 带 HEX 回落 ⇒ 计算值是**令牌色**（回落没生效，因为令牌有值）。这一支不会静默失效，
+ *    但它是「第二处色值来源」，与 REQ-4 冲突，所以同一闸门一并拦下。
+ *
+ * color-single-source 只在允许名单外**发现色值**，判不出「色值待在回落位」这个失效模式，
+ * 也管不到 color-single-source 自己的豁免位（生成的 tokens.css），所以两条闸门各管一面。
+ *
+ * 命中口径（只认色值，不拦合法回落）：var 起头 + 自定义属性名 + 逗号 + 首个标记是
+ * HEX / rgb 系 / hsl 系函数。数值与关键字回落（`var(--x, 0)`、`var(--x, none)`）不报。
+ * 形制一律拼串，理由同 CRLF_OR_BOM：本文件在 source 作用域且这条规则不设豁免，
+ * 注释里写全就会被自己（以及 color-single-source）判红。
+ */
+const HEX_BODY = ["[0-9a-fA-F]", "{3,8}"].join("");
+const VAR_OPEN = ["var\\s*\\(", "--[\\w-]+\\s*,\\s*"].join("");
+const COLOR_FALLBACK_HEAD = [`#${HEX_BODY}`, "rgba?\\s*\\(", "hsla?\\s*\\("].join("|");
+const VAR_COLOR_FALLBACK = new RegExp(`${VAR_OPEN}(?:${COLOR_FALLBACK_HEAD})`, "gi");
+
+/** 定时器常驻循环（set 与 Interval 相邻拼出）；RAF 复用上面那条的拼串 */
+const TIMER_WORD = ["set", "Interval"].join("");
+const BROWSER_LOOP_PATTERN = new RegExp(`${TIMER_WORD}\\s*\\(|${RAF_WORD}\\s*\\(`, "g");
+
 export const SCAN_RULES: readonly ScanRule[] = Object.freeze([
   rule({
     id: "room-id-literal",
@@ -158,8 +231,8 @@ export const SCAN_RULES: readonly ScanRule[] = Object.freeze([
     title: "常驻循环动画",
     trace: "REQ-8 / DEC-6 / AC-A-09",
     scopes: ["source", "dist", "generated"],
-    pattern: /animation-iteration-count\s*:\s*infinite|iterationCount\s*:\s*["']?infinite/gi,
-    hint: "动效只能由事件触发：一次限时脉冲后回基线（docs/02 §5）",
+    pattern: RESIDENT_ANIMATION_PATTERN,
+    hint: "动效只能由事件触发：一次限时脉冲后回基线；长写 / 简写 / SMIL / RAF 常驻循环都在禁令内（docs/02 §5）",
   }),
   rule({
     id: "portrait-layout",
@@ -178,6 +251,24 @@ export const SCAN_RULES: readonly ScanRule[] = Object.freeze([
     exemptFiles: RULE_SELF_EXEMPT,
     pattern: /\bpnpm\b/g,
     hint: "本工程只用 npm workspaces；pnpm 在本机不可用，不得出现在安装或启动步骤中",
+  }),
+  rule({
+    id: "var-color-fallback",
+    title: "var() 回落写成色值字面量（假保险）",
+    trace: "REQ-4 / DEC-5（颜色单一来源的静默失效面）",
+    scopes: ["source", "generated"],
+    pattern: VAR_COLOR_FALLBACK,
+    hint: "去掉那个回落：只写 var(--lh-…)，要半透明就走 color-mix(in srgb, var(--lh-color-…) N%, transparent)",
+  }),
+  rule({
+    id: "browser-resident-loop",
+    title: "浏览器实现面的常驻循环（定时器 / RAF）",
+    trace: "REQ-8 / DEC-6 / AC-A-34",
+    // 只作用于 browser 档（apps/overlay/src/**）：Node 侧的网关心跳合法，靠**分档**排除，
+    // 不靠 exemptFiles —— 给某个 app 写死豁免前缀等于把闸门换成装饰（见 scripts/lib/scan.mjs）。
+    scopes: ["browser"],
+    pattern: BROWSER_LOOP_PATTERN,
+    hint: "上屏面只能事件驱动：一次限时脉冲后回基线（docs/02 §5）；一次性 setTimeout / requestIdleCallback 不在禁令内",
   }),
 ]);
 

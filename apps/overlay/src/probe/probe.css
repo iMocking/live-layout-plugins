@@ -1,7 +1,9 @@
 /*
  * B-1 探针样式（docs/04 B-1；probe.ts 的对应层）。
  * - 底色必须透明：探针的意义就是验证浏览器源的真 alpha（A-1）。
- * - 「粗红边框」的红 = alert 令牌（偏红的达标强调色，REQ-4 单一来源；此处不写色值字面量）。
+ * - 「粗红边框」的红 = 探针专用令牌 `--lh-color-probe-border`（REQ-4 单一来源；此处不写色值字面量）。
+ *   不用 `--lh-alert-fill`：那是 HUD 语义色（皮肤覆写会挪走它，且偏粉红、带 90% alpha），
+ *   而探针边框与刻度是**测量基准**，基准不随主题漂移、也不参与半透明判定。
  * - 令牌自定义属性由 src/probe/main.ts 导入 tokens.css 提供，本文件只用 var()。
  */
 html,
@@ -30,11 +32,11 @@ body {
 }
 
 .lh-probe-bar {
-  fill: var(--lh-alert-fill);
+  fill: var(--lh-color-probe-border);
 }
 
 .lh-probe-tick {
-  stroke: var(--lh-alert-fill);
+  stroke: var(--lh-color-probe-border);
   stroke-width: var(--lh-line-hairline);
 }
 

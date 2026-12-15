@@ -18,6 +18,25 @@ const MANIFESTS = new Set([
   ".prettierignore",
 ]);
 
+/**
+ * 浏览器实现面前缀（ScanScope 的 `browser` 档）。
+ *
+ * 为什么按「运行环境」再分一档，而不是给网关加 exemptFiles：`setInterval(` 这类禁令的
+ * 语义是「上屏面不许有常驻循环」，Node 侧的心跳定时器是合法实现。用豁免前缀表达等于
+ * 给某个目录开口子（口子一旦埋下，服务 0 命中时它也不会响）；分档则是把规则的**适用面**
+ * 写清楚：`scopes: ["browser"]` 的规则只会在 apps/overlay/src/** 上运行。
+ *
+ * 刻意不含 `apps/overlay/test/**`：那边的静态闸门自带反例弹药（拼串的 `set` + `Interval`），
+ * 把测试目录算进浏览器面会让仓库 lint 与局部闸门互相判红。也不含 apps/overlay/*.html
+ * 入口：overlay 侧的 lint-scan.test.mjs 用 implFiles() 显式把两个 HTML 入口算进自己的扫描面。
+ */
+export const BROWSER_SURFACE_PREFIX = "apps/overlay/src/";
+
+/** rel 为相对仓库根的正斜杠路径 */
+export function isBrowserSurface(rel) {
+  return rel.startsWith(BROWSER_SURFACE_PREFIX);
+}
+
 /** 文件属于哪些作用域（一个文件可能同时是 source 与 generated） */
 export function scopesOf(rel, text) {
   const base = rel.split("/").pop();
@@ -27,6 +46,8 @@ export function scopesOf(rel, text) {
   else if (rel.startsWith("config/")) scopes.push("config");
   else if (MANIFESTS.has(base)) scopes.push("manifest");
   else scopes.push("source");
+  // 附加档：不参与上面的互斥分组（apps/overlay/src/** 同样是 source）
+  if (isBrowserSurface(rel)) scopes.push("browser");
   if (text.slice(0, 400).includes(GENERATED_MARKER)) scopes.push("generated");
   return scopes;
 }

@@ -131,6 +131,16 @@ export class SourceRegistry {
     }
   }
 
+  /**
+   * enhancer 开关热改（T-1.2 的 config.apply）：不重放时间线，只改快照口径（REQ-19）。
+   * 只影响已建实例；换通道时 `attachSource()` 会把 ctx.enhancer 一并传给 `start()`。
+   */
+  setEnhancer(enabled: boolean): void {
+    for (const source of this.cache.values()) {
+      if (source instanceof StubSource) source.setEnhancer(enabled);
+    }
+  }
+
   /** 取（并惰性建）某通道的实现 */
   get(kind: SourceKind): GatewaySource {
     const hit = this.cache.get(kind);
@@ -153,7 +163,7 @@ export class SourceRegistry {
 
   /** 切换当前源：先优雅收尾旧源，再返回新源（调用方负责 start） */
   async use(kind: SourceKind): Promise<{ source: GatewaySource; previous: GatewaySource | null }> {
-    const previous = this.currentKind === kind ? null : this.cache.get(this.currentKind) ?? null;
+    const previous = this.currentKind === kind ? null : (this.cache.get(this.currentKind) ?? null);
     if (previous) await previous.stop();
     this.currentKind = kind;
     return { source: this.get(kind), previous };

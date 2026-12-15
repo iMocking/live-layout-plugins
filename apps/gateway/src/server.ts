@@ -39,12 +39,7 @@ import {
   type BindTarget,
 } from "./loopback.js";
 import { Hub, type HubClient, type InboundApi, type InboundOutcome } from "./hub.js";
-import {
-  ManualScheduler,
-  StubSource,
-  realScheduler,
-  type Scheduler,
-} from "./stub-source.js";
+import { ManualScheduler, StubSource, realScheduler, type Scheduler } from "./stub-source.js";
 import { SourceRegistry, type GatewaySource } from "./sources.js";
 import {
   applyPatch,
@@ -303,6 +298,7 @@ export async function startGateway(
       if (!result.ok) return { ok: false, issues: result.issues };
       effective = result.effective;
       registry.setGiftCoin(effective.giftCoin);
+      registry.setEnhancer(effective.enhancer.enabled);
       if (patch.filter) {
         filter = loadFilterList(effective.filterPath, { now, configDir: paths.configDir });
         logger.info("config", "不上屏名单已重读", {
@@ -442,13 +438,16 @@ export async function startGateway(
         connection: "keep-alive",
       });
       res.write(`event: status\ndata: ${JSON.stringify(statusPayload())}\n\n`);
-      const timer = setInterval(() => {
-        if (closed) {
-          res.end();
-          return;
-        }
-        res.write(`event: status\ndata: ${JSON.stringify(statusPayload())}\n\n`);
-      }, Math.max(1_000, heartbeatMs));
+      const timer = setInterval(
+        () => {
+          if (closed) {
+            res.end();
+            return;
+          }
+          res.write(`event: status\ndata: ${JSON.stringify(statusPayload())}\n\n`);
+        },
+        Math.max(1_000, heartbeatMs),
+      );
       timer.unref?.();
       req.on("close", () => clearInterval(timer));
       return;
@@ -633,7 +632,10 @@ export async function startGateway(
       try {
         socket.ping();
       } catch (error) {
-        logger.warn("transport.ws", "ping 失败", { clientId: hubClient.id, detail: (error as Error).message });
+        logger.warn("transport.ws", "ping 失败", {
+          clientId: hubClient.id,
+          detail: (error as Error).message,
+        });
       }
     }
   }
@@ -653,7 +655,9 @@ export async function startGateway(
     return `监听失败：${error.code ?? ""} ${error.message}`;
   }
 
-  function listenOnce(target: BindTarget): Promise<{ ok: true } | { ok: false; reason: string; code: StartFailureCode }> {
+  function listenOnce(
+    target: BindTarget,
+  ): Promise<{ ok: true } | { ok: false; reason: string; code: StartFailureCode }> {
     return new Promise((resolveListen) => {
       const onError = (error: NodeJS.ErrnoException): void => {
         resolveListen({
@@ -680,7 +684,13 @@ export async function startGateway(
     server.close();
     if (heartbeatTimer) clearInterval(heartbeatTimer);
     wss.close();
-    return { ok: false, code: listen.code, reason: listen.reason, host: bound.host, port: bound.port };
+    return {
+      ok: false,
+      code: listen.code,
+      reason: listen.reason,
+      host: bound.host,
+      port: bound.port,
+    };
   }
 
   const address = server.address() as AddressInfo | null;

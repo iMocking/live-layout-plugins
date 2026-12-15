@@ -201,14 +201,73 @@ test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥�
   );
 });
 
-test("尺寸闸门：观众可见层 JS 不该因为网关 / 开发依赖而膨胀", () => {
-  const total = artifacts()
-    .filter((a) => a.rel.endsWith(".js"))
-    .reduce((sum, a) => sum + a.bytes, 0);
-  // M0 期的预算，两个实测点定出来的：主入口收窄后 4.51 kB；把 scan-rules 重新塞回浏览器
-  // 入口构建出来是 7.19 kB。6 kB 卡在中间，于是「开发期模块被内联」这条路在这里也会红一次
-  // —— 不只靠 token 断言。M1 落下真实渲染代码时，这条上限要**带着理由**抬，而不是顺手改大。
-  assert.ok(total < 6144, `apps/overlay/dist 的 JS 合计 ${total} 字节，超出 6144 上限`);
+/**
+ * 产物 JS 的入口分组（两条预算的口径都从这里出）。
+ *
+ * 口径（写死在这里，免得下次读数时对不上）：
+ * - **播出面** = 观众可见层真正加载的那些 chunk：主页入口 `index-*.js` 加上 vite 拆出来的
+ *   共享 chunk（现读盘是 `geometry-*.js`，主页与探针页都 import 它，但主页必然加载，
+ *   所以整块算进播出面，判定偏保守）。
+ * - **探针页** = 独立入口 `probe-*.js`（B-1 alpha 探针，`/probe.html`）。它是调试工具、**不上屏**，
+ *   所以单独一条预算，不与播出面互相占用额度。
+ * 分组靠入口文件名前缀，不按体积猜；两条预算都要求**分组非空**，否则「0 字节」会伪装成通过。
+ */
+function jsChunks() {
+  const js = artifacts().filter((a) => a.rel.endsWith(".js"));
+  const isProbe = (rel) => /(?:^|\/)probe-[^/]+\.js$/.test(rel);
+  const sum = (list) => list.reduce((acc, a) => acc + a.bytes, 0);
+  const probe = js.filter((a) => isProbe(a.rel));
+  const onAir = js.filter((a) => !isProbe(a.rel));
+  return { probe, onAir, probeBytes: sum(probe), onAirBytes: sum(onAir) };
+}
+
+/** 两条上限的单位都是**未压缩磁盘字节**（`statSync().size`），gzip 只作记录、不作判定依据。 */
+const ON_AIR_LIMIT = 16384;
+const PROBE_LIMIT = 4096;
+
+test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖而膨胀", () => {
+  const { onAir, onAirBytes } = jsChunks();
+  assert.ok(onAir.length >= 1, "播出面分组为空 —— 入口命名变了，这条闸门已经失效");
+  // 实测基线（2026-12-15 21:3x 现读，`npm run build` 后 Node 逐字节读 apps/overlay/dist/assets）：
+  //   index-ChJ81O9S.js 10711（gzip 3661）+ geometry-BmPOR3Ff.js 5399（gzip 2540）= **16110**
+  //   （gzip 合计 6201）。上限 16384 = 16 KiB，余量 **274 字节（+1.7%）**。
+  // 这条基线在 24 小时内被推高过两次，都留在账上：
+  //   14092（M1 收窄入口后）→ 16067（T-1.3 六格语义图标 + 图标表，+1975）
+  //   → 16110（清「借圆角令牌表达纵向位移」的语义债，新增 offset 令牌档，+43）。
+  // canary 语义没变，只是换了刻度：把 scan-rules 重新塞回浏览器入口，构建出来比收窄后多
+  //   2680 字节（M0 期两个实测点 7.19 kB − 4.51 kB），因此 16110 + 2680 = **18790 越线**，
+  //   「开发期模块被内联」这条路在这里还会红一次，不只靠 token 断言。
+  // **余量只剩 274 字节**：T-1.4 数据绑定与 T-1.5 事件流的渲染代码大概撑不过去。抬上限只能
+  //   带着新的实测读数来（并说明这一批加了什么），不许顺手改大，更不许现在就预抬。
+  // 不预抬给 React：用户已裁决「两端都用 React」，但**现在产物里没有 React**；
+  //   M2b 播出面 React 化落地时必须用新的 `npm run build` 实测**重定基准**，而不是预留空间。
+  assert.ok(
+    onAirBytes < ON_AIR_LIMIT,
+    `播出面 JS（index + 共享 chunk）合计 ${onAirBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(
+      onAir.map((a) => [a.rel, a.bytes]),
+    )}`,
+  );
+});
+
+test("尺寸闸门（探针页）：B-1 探针 JS 单独预算 —— 它是调试工具、不上屏", () => {
+  const { probe, probeBytes } = jsChunks();
+  assert.ok(
+    probe.length >= 1,
+    `探针分组为空（没找到 probe-*.js）—— 入口命名变了，这条预算就成了空断言`,
+  );
+  // 实测基线（与上面同一次 `npm run build`，同一口径：未压缩磁盘字节）：
+  //   probe-sEbNiIIn.js **3223** 字节（gzip 1220）。上限 4096 = 4 KiB，余量 873 字节（+27%）。
+  //   文件名 hash 变过（共享 chunk 变了），**字节数没变**：T-1.3 的图标与偏移令牌都不进探针。
+  // 为什么单列：探针页不参与播出，把它和上屏面加在一起考核，会让「探针多测一项」与
+  //   「上屏面膨胀」两种完全不同的回归共用一个数字。单列后各自的 canary 反而更灵：
+  //   开发期模块一旦被内联进探针（+2680 字节量级）就立刻越线。
+  // 抬上限同样只能**带理由**（附实测读数），理由是「探针要新增一项实测能力」这类。
+  assert.ok(
+    probeBytes < PROBE_LIMIT,
+    `探针页 JS 合计 ${probeBytes} 字节，超出 ${PROBE_LIMIT} 上限：${JSON.stringify(
+      probe.map((a) => [a.rel, a.bytes]),
+    )}`,
+  );
 });
 
 test("尺子是准的：同一份清单在开发期模块的编译产物里必须量得出命中（反空断言）", () => {

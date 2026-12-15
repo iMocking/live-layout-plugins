@@ -22,7 +22,13 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { SCAN_RULES, looksLikeRealValue } from "@live-layout/shared/dev";
 import { isBuildOutput } from "../scripts/lib/repo.mjs";
-import { scanRepo, scanText, scopesOf } from "../scripts/lib/scan.mjs";
+import {
+  BROWSER_SURFACE_PREFIX,
+  isBrowserSurface,
+  scanRepo,
+  scanText,
+  scopesOf,
+} from "../scripts/lib/scan.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scratch = [];
@@ -48,6 +54,22 @@ const PORTRAIT_RULE = `${FAKE_WORD}-layout`;
 const FAKE_LOOP = ["animation-iteration-cou", "nt: infin", "ite"].join("");
 /** 非 npm 包管理器名（DEC-14 / A-9） */
 const FAKE_PM = ["pn", "pm"].join("");
+/**
+ * 2026-12-15 新增两条闸门的样本（同样一律运行时拼串）：
+ * - `var` 回落里塞色值（外层再套一层颜色函数），本文件在 source 作用域，
+ *   写全就会被自己判红；
+ * - 浏览器实现面的定时器常驻循环。
+ */
+const VAR_FALLBACK_RULE = ["var", "color", "fallback"].join("-");
+const LOOP_RULE = ["browser", "resident", "loop"].join("-");
+/**
+ * 拼串的两处断点都是有意的：外层函数名拆成 rgb + a(（否则 color-single-source 会把
+ * 「函数名加括号」当成色值判红本文件），HEX 拆成 # 与数字段（同理，裸六位 HEX 就是色值）。
+ */
+const FAKE_FALLBACK = ["rgb", "a(", "var(--lh-color-ink", ", ", "#", "35E0", "F2), ", ".5)"].join(
+  "",
+);
+const FAKE_TIMER = ["set", "Interval(tick, ", "1000)"].join("");
 
 /** 仓库外临时夹具：本文件的所有负例都在这里，跑完即删 */
 function tempDir(prefix) {
@@ -140,10 +162,14 @@ const SAMPLES = {
   "resident-infinite-animation": `.a { ${FAKE_LOOP}; }\n`,
   [PORTRAIT_RULE]: `const ratio = "${FAKE_TALL}"; // ${FAKE_WORD}\n`,
   "pnpm-in-setup-path": `{ "scripts": { "i": "${FAKE_PM} install" } }\n`,
+  [VAR_FALLBACK_RULE]: `.a { stroke: ${FAKE_FALLBACK}; }\n`,
+  [LOOP_RULE]: `const t = ${FAKE_TIMER};\n`,
 };
 
 test("规则表结构可依赖：每条都有 id / 中文说明 / 溯源 / 作用域 / 提示", () => {
-  assert.ok(SCAN_RULES.length >= 7, "规则条数不该变少");
+  // 台账下限 9（2026-12-15 两次收紧：6 条基础 + resident 并入 + var 回落 + 浏览器面常驻循环）。
+  // 只设下限不设等号：加规则不必修这里，删规则（或悄悄改掉一条）才会红。
+  assert.ok(SCAN_RULES.length >= 9, `规则条数不该变少（现读 ${SCAN_RULES.length} 条）`);
   const ids = new Set();
   for (const r of SCAN_RULES) {
     assert.match(r.id, /^[a-z][a-z0-9-]+$/, `规则 id 形态不对：${r.id}`);
@@ -185,6 +211,163 @@ test("豁免只给规则表自己的源码，普通源码同样本照样红", ()
     [],
     "规则表自己的源码必须豁免，否则规则只能靠删自己才过",
   );
+});
+
+/**
+ * 2026-12-15 收紧：常驻动画规则从「只抓长写」扩到六种形态（并自
+ * apps/overlay/test/lint-scan.test.mjs 的本地清单）。union 里挂一条失效分支
+ * 不会让任何断言变响，所以逐形态各植一枚炸弹。
+ * 关键词一律运行时拼串 —— 本文件与实现文件都在 source 作用域里。
+ */
+const ANIM_RULE = ["resident", "infinite", "animation"].join("-");
+const ANIM_FORMS = [
+  ["CSS 长写", ["animation-iteration-count", ": inf", "inite"].join("")],
+  ["驼峰 iterationCount", ["iterationCount", ': "inf', 'inite"'].join("")],
+  ["CSS 简写 + 无限", ["animation: lh-pulse 2s ", "in", "finite;"].join("")],
+  ["SMIL animate 标签", ["<ani", "mate dur=", '"1s" />'].join("")],
+  ["SMIL animateTransform", ["<ani", "mateTransform /", ">"].join("")],
+  ["SMIL 重复计数属性", [" repea", "tCount=", '"indef', 'inite"'].join("")],
+  ["RAF 常驻循环", ["reques", "tAnimationFrame", "(loop)"].join("")],
+];
+
+test("常驻动画规则逐形态变红：union 里没有死分支（收紧不是装饰）", () => {
+  const rule = SCAN_RULES.find((r) => r.id === ANIM_RULE);
+  assert.ok(rule, `规则表里找不到 ${ANIM_RULE}`);
+  for (const [label, bomb] of ANIM_FORMS) {
+    const hits = scanText(`${bomb}\n`, { scopes: ["source"], file: "apps/overlay/src/anim.css" });
+    assert.ok(
+      hits.some((h) => h.ruleId === ANIM_RULE),
+      `${label} 没被 ${ANIM_RULE} 抓到：${JSON.stringify(bomb)} → ${JSON.stringify(hits)}`,
+    );
+  }
+});
+
+test("收紧后的对照与铁规：合法一次性动效不误报，且这条规则没拿到豁免", () => {
+  const benign = ["animation: lh-pulse var(--lh-pulse-ms) 1;", "iterationCount: 1,"].join("\n");
+  assert.deepEqual(
+    scanText(`${benign}\n`, { scopes: ["source"], file: "apps/overlay/src/hud.css" }).filter(
+      (h) => h.ruleId === ANIM_RULE,
+    ),
+    [],
+    "一次性脉冲是 REQ-8 的合法写法，收紧不能把它判红",
+  );
+  const rule = SCAN_RULES.find((r) => r.id === ANIM_RULE);
+  assert.deepEqual(
+    [...rule.exemptFiles],
+    [],
+    `${ANIM_RULE} 本轮只许变严：加豁免（含给某个 app 开口子）就是把闸门换成装饰`,
+  );
+});
+
+/* ------------------------------------------------------------------ *
+ * 2.5 2026-12-15 新增的两条闸门：各自的红证 + 合法形制对照臂
+ * ------------------------------------------------------------------ */
+
+test("var 回落色值闸门：形制变红、合法回落不误报，颜色豁免名单庇护不到它", () => {
+  const rule = SCAN_RULES.find((r) => r.id === VAR_FALLBACK_RULE);
+  assert.ok(rule, `规则表里找不到 ${VAR_FALLBACK_RULE}`);
+  assert.deepEqual(
+    [...rule.exemptFiles],
+    [],
+    `${VAR_FALLBACK_RULE} 本轮按零豁免落地：加豁免就是把闸门换成装饰`,
+  );
+
+  // 红证 1：普通 CSS 声明里，颜色函数套了一个带 HEX 回落的 var
+  const css = scanText(`.lh-line { stroke: ${FAKE_FALLBACK}; }\n`, {
+    scopes: [...rule.scopes],
+    file: "apps/overlay/src/frame/frame.css",
+  });
+  assert.ok(
+    css.some((h) => h.ruleId === VAR_FALLBACK_RULE),
+    `带假保险的 CSS 没被检出：${JSON.stringify(css)}`,
+  );
+
+  // 红证 2：color-single-source 的允许名单（生成的 tokens.css）挡不住这条 ——
+  // 那条只管「色值出现在哪儿」，这条管「色值待在回落位上、整条声明静默失效」。
+  const gen = scanText(`  --lh-frame-stroke: ${FAKE_FALLBACK};\n`, {
+    scopes: ["generated", "source"],
+    file: "apps/overlay/src/tokens/tokens.css",
+  }).filter((h) => h.ruleId === VAR_FALLBACK_RULE);
+  assert.equal(gen.length, 1, `生成物里的回落形制也必须报，实测 ${gen.length} 处`);
+
+  // 对照臂：裸 var、color-mix、数值回落、关键字回落都是合法写法（判定不是恒红）
+  for (const benign of [
+    ".a { stroke: var(--lh-frame-stroke); }",
+    ".a { background: color-mix(in srgb, var(--lh-color-surface) 62%, transparent); }",
+    ".a { top: var(--lh-line-thin, 0); }",
+    ".a { display: var(--lh-unknown-token, none); }",
+  ]) {
+    assert.deepEqual(
+      scanText(`${benign}\n`, {
+        scopes: [...rule.scopes],
+        file: "apps/overlay/src/hud/hud.css",
+      }).filter((h) => h.ruleId === VAR_FALLBACK_RULE),
+      [],
+      `合法写法被误判：${benign}`,
+    );
+  }
+});
+
+test("浏览器面常驻循环闸门：按档位生效，网关心跳靠分档排除而不是豁免名单", () => {
+  const rule = SCAN_RULES.find((r) => r.id === LOOP_RULE);
+  assert.ok(rule, `规则表里找不到 ${LOOP_RULE}`);
+  assert.deepEqual(
+    [...rule.scopes],
+    ["browser"],
+    `${LOOP_RULE} 只该作用于 browser 档：扩到 source 就会把 Node 侧心跳判成假红`,
+  );
+  assert.deepEqual(
+    [...rule.exemptFiles],
+    [],
+    `${LOOP_RULE} 不给任何目录开口子（豁免位一旦埋着，命中归零时也不会响）`,
+  );
+
+  // 分档口径：browser 是附加档，不替换 source
+  assert.equal(BROWSER_SURFACE_PREFIX, "apps/overlay/src/");
+  assert.equal(isBrowserSurface("apps/overlay/src/main.ts"), true);
+  assert.equal(isBrowserSurface("apps/gateway/src/server.ts"), false);
+  assert.equal(isBrowserSurface("apps/overlay/test/lint-scan.test.mjs"), false);
+  const cssScopes = scopesOf("apps/overlay/src/hud/hud.css", "x");
+  assert.ok(
+    cssScopes.includes("browser") && cssScopes.includes("source"),
+    JSON.stringify(cssScopes),
+  );
+
+  // (a) 现盘绿证：网关确实有两处真心跳，按它自己的作用域扫必须零命中这一条
+  const gwRel = "apps/gateway/src/server.ts";
+  const gw = readFileSync(join(REPO_ROOT, gwRel), "utf8");
+  const timerWord = ["set", "Interval("].join("");
+  assert.ok(gw.split(timerWord).length - 1 >= 2, "网关心跳样本变了，这条对照臂已经失效");
+  assert.deepEqual(
+    scanText(gw, { scopes: scopesOf(gwRel, gw), file: gwRel }).filter(
+      (h) => h.ruleId === LOOP_RULE,
+    ),
+    [],
+    "Node 侧的合法心跳不该被浏览器面禁令判红",
+  );
+
+  // (b) 红证：同一段形制换到浏览器面就必须响（配 (a) 才同时证活两层）
+  assert.ok(
+    scanText(`${FAKE_TIMER}\n`, { scopes: ["browser"], file: "apps/overlay/src/main.ts" }).some(
+      (h) => h.ruleId === LOOP_RULE,
+    ),
+    `浏览器面的定时器常驻循环没被检出（${LOOP_RULE} 是装饰）`,
+  );
+
+  // 对照臂：一次性调度与清理不在禁令内
+  for (const benign of [
+    "setTimeout(tick, 120);",
+    "clearInterval(timer);",
+    "requestIdleCallback(f);",
+  ]) {
+    assert.deepEqual(
+      scanText(`${benign}\n`, { scopes: ["browser"], file: "apps/overlay/src/main.ts" }).filter(
+        (h) => h.ruleId === LOOP_RULE,
+      ),
+      [],
+      `一次性写法不该被常驻循环禁令判红：${benign}`,
+    );
+  }
 });
 
 test("requiresRealValue 的判别力：占位值放行、真值形态拦下", () => {

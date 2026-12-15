@@ -12,11 +12,17 @@
 /** 0 → 1 的确定性伪随机流 */
 export type Rng = () => number;
 
+/**
+ * 32 位无符号数的取值跨度。**不写成裸十进制字面量**：6~10 位纯数字正是房间号形态，
+ * 会撞上 `room-id-literal` 的字面量扫描（REQ-1 / AC-A-01 的扫描面含源码与产物）。
+ */
+const UINT32_SPAN = 2 ** 32;
+
 /** 把任意整数（含负数、超 32 位）压成 32 位无符号种子 */
 export function hashSeed(seed: number): number {
   const s = Number.isFinite(seed) ? Math.trunc(seed) : 0;
   // 先取模进 32 位域，再混淆，保证 seed=0 也有可用状态
-  const base = (s % 4294967296 + 4294967296) % 4294967296;
+  const base = ((s % UINT32_SPAN) + UINT32_SPAN) % UINT32_SPAN;
   let h = base ^ 0x9e3779b9;
   h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
   h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
@@ -32,7 +38,7 @@ export function createRng(seed: number): Rng {
     let t = state;
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    return ((t ^ (t >>> 14)) >>> 0) / UINT32_SPAN;
   };
 }
 

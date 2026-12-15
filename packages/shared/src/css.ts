@@ -55,6 +55,10 @@ export function renderTokensCss(tokens: Tokens = TOKENS): string {
       Object.fromEntries(Object.entries(tokens.radius).map(([k, v]) => [k, px(v)])),
     ),
     ...entries(
+      "offset",
+      Object.fromEntries(Object.entries(tokens.offset).map(([k, v]) => [k, px(v)])),
+    ),
+    ...entries(
       "font",
       Object.fromEntries(Object.entries(tokens.fontStep).map(([k, v]) => [k, px(v)])),
     ),

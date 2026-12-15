@@ -33,14 +33,21 @@ export function isLoopbackIpv4(host: string): boolean {
   return [m[1], m[2], m[3]].every((part) => Number(part) <= 255);
 }
 
-/** socket 上看到的地址（Node 会把 IPv4 映射成 ::ffff:127.0.0.1） */
+/**
+ * socket 上看到的地址。Node 会给出 `127.0.0.1` / `::ffff:127.0.0.1` / `::1` / `[::1]` /
+ * `v6:::1` 好几种形态（双栈监听时 IPv4 对端带 `::ffff:` 前缀），全部归一到裸主机名再判：
+ * 闸门漏认任何一种，就等于把那一类对端当成本机放过。
+ */
 export function isLoopbackAddress(address: string | undefined): boolean {
   if (typeof address !== "string" || address.length === 0) return false;
-  const bare = address.replace(/^\[?v?6?:\/?\/?/, "");
-  const mapped = /^::ffff:(.+)$/i.exec(bare)?.[1];
-  const host = (mapped ?? bare).replace(/^\[|\]$/g, "");
-  if (host === "::1") return true;
-  return isLoopbackIpv4(host);
+  const host = address
+    .trim()
+    .replace(/^v[0-9]:/i, "")
+    .replace(/^\[/, "")
+    .replace(/\]$/, "");
+  const mapped = /^::ffff:(.+)$/i.exec(host)?.[1] ?? host;
+  if (mapped === "::1") return true;
+  return isLoopbackIpv4(mapped);
 }
 
 /** 主机名形态：只接受环回字面量，不接受 `localhost` 这类需要解析的名字 */
@@ -63,7 +70,8 @@ export function evaluateBind(target: BindTarget): BindDecision {
     return {
       ok: false,
       field: "host",
-      reason: `只允许绑定环回地址（127.0.0.1 或 ::1），收到 ${target.host || "(空)"}。` +
+      reason:
+        `只允许绑定环回地址（127.0.0.1 或 ::1），收到 ${target.host || "(空)"}。` +
         "网关持密钥与本机控制权，绝不暴露到局域网或公网（REQ-21 / DEC-18）。",
     };
   }

@@ -2,8 +2,9 @@
  * B-1 alpha 探针（docs/04 B-1 步骤②；A-1 / A-2 / A-3 的决定性实测载体）
  *
  * 这是观众可见层入口的**独立探针路由** `/probe.html`（dev 无构建可开；build 后同目录可静态托管）：
- * - `html, body { background: transparent }` + 粗「红」边框 —— 红取自 alert 令牌
- *   （REQ-4 色值单一来源，不写色值字面量；见 probe.css）。
+ * - `html, body { background: transparent }` + 粗「红」边框 —— 红取自探针专用令牌
+ *   `--lh-color-probe-border`（REQ-4 色值单一来源，不写色值字面量；见 probe.css）。
+ *   它刻意不挂 HUD 语义色：皮肤/主题覆写 `alert`、`primary` 时，校准边框与刻度必须原地不动。
  * - 四角各切出一个**不填充**的缺口：B-1b/B-1c 用缺口看下层源是否真的透出来。
  * - 边框内侧带像素刻度尺（每 24px 一小格、大格带坐标数字）+ 中心十字 + 视口读数：
  *   B-1d 要求回填「偏差像素估计」，直接在尺上读，不需要再量截图。

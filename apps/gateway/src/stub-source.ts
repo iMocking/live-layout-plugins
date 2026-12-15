@@ -39,10 +39,13 @@ const liveHandles = new Map<number, ReturnType<typeof setTimeout>>();
 export const realScheduler: Scheduler = Object.freeze({
   setTimeout: (fn: () => void, ms: number): number => {
     const id = ++timerSeq;
-    const handle = setTimeout(() => {
-      liveHandles.delete(id);
-      fn();
-    }, Math.max(0, Math.round(ms)));
+    const handle = setTimeout(
+      () => {
+        liveHandles.delete(id);
+        fn();
+      },
+      Math.max(0, Math.round(ms)),
+    );
     // 桩源不该独自把进程吊住（网关退出时由信号处理收尾）
     if (typeof handle === "object" && handle && "unref" in handle) handle.unref();
     liveHandles.set(id, handle);
@@ -97,7 +100,7 @@ export class ManualScheduler implements Scheduler {
     for (;;) {
       const entries = [...this.due.entries()]
         .filter(([, t]) => t.at <= target)
-        .sort((a, b) => (a[1].at - b[1].at || a[0] - b[0]));
+        .sort((a, b) => a[1].at - b[1].at || a[0] - b[0]);
       if (entries.length === 0) break;
       const [id, task] = entries[0] as [number, { fn: () => void; at: number }];
       this.due.delete(id);
@@ -140,6 +143,11 @@ export class StubSource implements RoomEventSource {
   private readonly paceScale: number;
   private readonly note: (role: string, fields?: Record<string, unknown>) => void;
   private giftCoinValue: number;
+  /**
+   * enhancer 开关（REQ-19）。`start()` 从 ctx 取，热改时由 `setEnhancer()` 更新——
+   * 它只影响**快照的呈现口径**，不影响桩是否发 `metric.extended`（数据前提要一直在，AC-A-26）。
+   */
+  private enhancerEnabled = false;
 
   private readonly eventHandlers = new Set<(e: Envelope) => void>();
   private readonly statusHandlers = new Set<(s: LinkStatus) => void>();
@@ -193,6 +201,11 @@ export class StubSource implements RoomEventSource {
     return this.giftCoinValue;
   }
 
+  /** enhancer 开关热改（T-1.2 的 config.apply）：不改时间线，只改快照口径 */
+  setEnhancer(enabled: boolean): void {
+    this.enhancerEnabled = enabled === true;
+  }
+
   /** 当前时间线（未 start 过时为 null） */
   currentTimeline(): StubTimeline | null {
     return this.timeline;
@@ -211,6 +224,7 @@ export class StubSource implements RoomEventSource {
     // 幂等：重复 start 视为重启（先收尾再排程），不抛
     if (this.runningFlag) await this.stop();
     this.ctx = ctx;
+    this.enhancerEnabled = ctx.enhancer.enabled === true;
     this.giftCoinValue = Math.max(1, Math.trunc(this.giftCoinValue));
     this.timeline = buildStubTimeline({ seed: ctx.seed, giftCoin: this.giftCoinValue });
     for (const handle of [...this.timers]) this.scheduler.clearTimeout(handle);
@@ -264,7 +278,7 @@ export class StubSource implements RoomEventSource {
 
   snapshot(): MetricMap {
     const now = this.ctx?.now() ?? this.originTs;
-    return metricsView(this.metrics, now);
+    return metricsView(this.metrics, now, { enhancerEnabled: this.enhancerEnabled });
   }
 
   /** 时间线里还没走的步骤数 */
@@ -322,14 +336,19 @@ export class StubSource implements RoomEventSource {
     }
     const at = this.originTs + step.atMs;
     if (step.kind === "status") {
-      this.publishStatus({ ...step.status, sinceTs: at, lastEventTs: this.metrics.lastEventTs ?? at });
+      this.publishStatus({
+        ...step.status,
+        sinceTs: at,
+        lastEventTs: this.metrics.lastEventTs ?? at,
+      });
       this.note(step.role, { atMs: step.atMs });
       return;
     }
     this.sourceSeq += 1;
     const envelope = toEnvelope(step.message, { seq: this.sourceSeq, ts: at, source: this.kind });
     reduceEvent(this.metrics, step.message, { giftCoin: this.giftCoinValue, now: at });
-    if (step.message.t === "metric.live" && step.message.state === "ended") this.sessionEnded = true;
+    if (step.message.t === "metric.live" && step.message.state === "ended")
+      this.sessionEnded = true;
     this.emitted.push({ atMs: step.atMs, role: step.role, envelope });
     this.note(step.role, { atMs: step.atMs, seq: this.sourceSeq });
     for (const h of [...this.eventHandlers]) h(envelope);

@@ -4,9 +4,11 @@
  * 覆盖三件事，且每一件都配「植入反例」自证会红：
  *  1. 颜色字面量只允许出现在生成的 apps/overlay/src/tokens/tokens.css
  *     （仓库 lint 与这里共用 @live-layout/shared/dev 的 colorLiteralHits）；
- *  2. 常驻无限动画的**收紧版**扫描 —— 仓库规则只抓长写形态，会漏
- *     shorthand、SVG animate / 重复计数属性、以及 RAF / 定时器常驻循环；
- *     这里全部堵上（T-1.3 静态层本就不该有任何一种）；
+ *  2. 常驻循环 —— 动画侧六种形态（长写 / 驼峰 / 简写 / SMIL 两个标签 / 重复计数属性 / RAF）
+ *     取自 @live-layout/shared/dev 的 resident-infinite-animation；定时器 + RAF 的**浏览器面**
+ *     禁令取自同表的 browser-resident-loop（2026-12-15 并表：仓库扫描新增 browser 档后，
+ *     Node 侧的网关心跳不再需要靠本地清单绕开）。本文件不再维护任何第二份清单，
+ *     只把这两个共享谓词跑在 implFiles() 上（比仓库档更宽：另含两个 HTML 入口）；
  *  3. 竖屏表述（关键词一律运行时拼接，避免本文件被仓库竖屏规则判红）
  *     与 CRLF/BOM 字节检查。
  *
@@ -20,7 +22,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { colorLiteralHits } from "@live-layout/shared/dev";
+import { SCAN_RULES, colorLiteralHits } from "@live-layout/shared/dev";
 
 const OVERLAY = fileURLToPath(new URL("../", import.meta.url));
 /** 仓库颜色豁免名单里 overlay 侧唯一的那份生成物 */
@@ -56,15 +58,37 @@ assert.ok(files.length >= 12, `实现文件只有 ${files.length} 个，walk 范
 
 /** 复刻版 hex 检出（比仓库规则严：注释与字符串里的裸色值也算） */
 const HEX = /#[0-9a-fA-F]{3,8}\b/g;
-/** 收紧版常驻动画：仓库长写规则漏掉的形态全部补枪 */
-const ANIMATION_PATTERNS = [
-  ["animation shorthand + 无限", /animation\b[^;{}]*\binfinite\b/i],
-  ["iteration-count 长写", /animation-iteration-count\s*:\s*inf|iterationCount\s*:\s*["']?inf/i],
-  ["SVG animate 元素", /<animate/i],
-  ["SVG 重复计数属性", /repeatCount/i],
-  ["RAF 常驻循环", /requestAnimationFrame\s*\(/],
-  ["定时器常驻循环", /setInterval\s*\(/],
-];
+/**
+ * 常驻动画：**取共享规则表里的那一条**，不再本地复刻六种形态。
+ * 2026-12-15 收紧时这六种形态已并入 packages/shared/src/scan-rules.ts 的
+ * resident-infinite-animation（仓库 lint 与本文件从此共用一个谓词，口径不会各走各的）。
+ * 关键词一律运行时拼串：本文件在仓库扫描的 source 作用域里，写全就会被自己判红。
+ */
+const ANIM_RULE_ID = ["resident", "infinite", "animation"].join("-");
+const ANIM_RULE = SCAN_RULES.find((r) => r.id === ANIM_RULE_ID);
+assert.ok(ANIM_RULE, `共享规则表里找不到 ${ANIM_RULE_ID} —— overlay 侧静态闸门失去了依据`);
+/** 共享正则带 g 标志（lastIndex 有状态），逐次判定要现取实例 */
+function animRe() {
+  return new RegExp(ANIM_RULE.pattern.source, ANIM_RULE.pattern.flags.replace("g", ""));
+}
+/**
+ * 常驻循环：**同样取共享规则表里的那一条**（browser-resident-loop，2026-12-15 并表）。
+ * 它过去是本文件唯一一份「本地私有清单」，理由是仓库级禁令会把 apps/gateway 的 Node 心跳
+ * 判成假红；现在仓库扫描按 **browser 档**（apps/overlay/src/**）分面，网关不在射程内，
+ * 于是谓词回到共享表，本文件只负责把同一谓词跑在 implFiles() 这个**更宽**的面上
+ * （多了 index.html / probe.html 两个入口），不再维护第二份清单。
+ */
+const LOOP_RULE_ID = ["browser", "resident", "loop"].join("-");
+const LOOP_RULE = SCAN_RULES.find((r) => r.id === LOOP_RULE_ID);
+assert.ok(LOOP_RULE, `共享规则表里找不到 ${LOOP_RULE_ID} —— 定时器常驻循环的仓库级禁令没接上`);
+assert.deepEqual(
+  [...LOOP_RULE.exemptFiles],
+  [],
+  `${LOOP_RULE_ID} 一旦拿到 exemptFiles，本文件的实现面扫描就失去依据`,
+);
+function loopRe() {
+  return new RegExp(LOOP_RULE.pattern.source, LOOP_RULE.pattern.flags.replace("g", ""));
+}
 /** 竖屏关键词运行时拼接 */
 const PORTRAIT_PATTERNS = [
   ["竖屏英文", new RegExp("\\b" + ["port", "rait"].join("") + "\\b", "i")],
@@ -110,21 +134,80 @@ test("tokens.css 确实由生成器产出且含色值（否则豁免就是空谈
 
 // ---------------------------------------------------------------- 常驻动画
 
-test("反例：收紧版能抓到长写规则漏掉的 shorthand / SVG 形态", () => {
+test("探针边框走专用令牌：测量基准不许引用 HUD 语义色（2026-12-15 裁决）", () => {
+  const css = files.find((f) => f.rel === "apps/overlay/src/probe/probe.css");
+  assert.ok(css, "probe.css 不在实现面里，walk 范围变了");
+  const gen = files.find((f) => f.rel === TOKENS_REL);
+  assert.ok(gen, "生成的 tokens.css 不在（先 npm run gen）");
+  assert.match(
+    gen.text,
+    /--lh-color-probe-border:\s*#[0-9a-fA-F]{6};/,
+    "探针专用令牌没进生成 CSS —— 引用它会得到空值，边框直接消失",
+  );
+  for (const sel of [".lh-probe-bar", ".lh-probe-tick"]) {
+    const block = css.text.match(new RegExp(`\\${sel}\\s*\\{([^}]*)\\}`));
+    assert.ok(block, `probe.css 里找不到 ${sel}`);
+    assert.match(
+      block[1],
+      /var\(--lh-color-probe-border\)/,
+      `${sel} 必须引用探针专用令牌（生成的 tokens.css 里由 npm run gen 产出）`,
+    );
+    assert.equal(
+      block[1].includes("alert-fill"),
+      false,
+      `${sel} 又回退到 HUD 语义色了 —— 皮肤覆写 alert 时校准边框会跟着漂`,
+    );
+  }
+});
+
+test("反例：并入后的共享谓词对每种常驻形态都红（本地不再复刻清单）", () => {
+  // 关键词分段拼：本文件在仓库 source 作用域里，写全字面量就会被自己判红。
   const shorthand = ["animation: lh-pulse 2s ", "in", "finite;"].join("");
   const longhand = ["animation-iteration-count", ": inf", "inite"].join("");
+  const camel = ["iterationCount", ': "inf', 'inite"'].join("");
   const svgLoop = ["<ani", "mate", " repea", "tCount=", '"indef', 'inite" />'].join("");
-  assert.ok(ANIMATION_PATTERNS[0][1].test(shorthand), "shorthand 必须被第 1 条抓到");
-  assert.ok(ANIMATION_PATTERNS[1][1].test(longhand), "长写必须被第 2 条抓到");
-  assert.ok(ANIMATION_PATTERNS[2][1].test(svgLoop), "animate 元素必须被第 3 条抓到");
-  assert.ok(ANIMATION_PATTERNS[3][1].test(svgLoop), "重复计数必须被第 4 条抓到");
+  const svgTransform = ["<ani", "mateTransform ", "/>"].join("");
+  const rafLoop = ["reques", "tAnimationFrame", "(loop)"].join("");
+  const merged = [
+    ["简写 + 无限", shorthand],
+    ["长写 iteration-count", longhand],
+    ["驼峰 iterationCount", camel],
+    ["SMIL animate + 重复计数", svgLoop],
+    ["SMIL animateTransform", svgTransform],
+    ["RAF 常驻循环", rafLoop],
+  ];
+  for (const [label, bomb] of merged) {
+    assert.ok(animRe().test(bomb), `共享谓词没抓到 ${label}：${JSON.stringify(bomb)}`);
+  }
+  // 并表后的定时器那一枪也必须响（共享谓词里少了它，这条闸门就是空口）
+  const timer = ["set", "Interval(tick, ", "100)"].join("");
+  assert.ok(
+    loopRe().test(timer),
+    `共享谓词 ${LOOP_RULE_ID} 没抓到定时器常驻循环 —— 并表只并了名字`,
+  );
+  assert.ok(
+    loopRe().test(rafLoop),
+    `共享谓词 ${LOOP_RULE_ID} 没抓到 RAF 常驻循环（浏览器面应与仓库级同判）`,
+  );
+  // 对照臂：一次性调度合法，且 Node 侧那种心跳写法在浏览器面之外不受本档约束
+  for (const benign of ["setTimeout(tick, 120);", "clearInterval(timer);"]) {
+    assert.equal(loopRe().test(benign), false, `一次性写法被 ${LOOP_RULE_ID} 误判：${benign}`);
+  }
+  // 对照：合法的一次性动效写法不许误报（收紧 ≠ 恒真）
+  for (const benign of [
+    "animation: lh-pulse var(--lh-pulse-ms) 1;",
+    "animation-iteration-count: 1;",
+    "requestIdleCallback(f);",
+  ]) {
+    assert.equal(animRe().test(benign), false, `合法写法被误判：${benign}`);
+  }
 });
 
 test("零数据静态层没有任何常驻动画 / 常驻循环（AC-A-34 / docs/02 §5）", () => {
   const bad = [];
   for (const f of files) {
-    for (const [label, re] of ANIMATION_PATTERNS)
-      if (re.test(f.text)) bad.push(`${f.rel} → ${label}`);
+    if (animRe().test(f.text)) bad.push(`${f.rel} → 共享规则 ${ANIM_RULE_ID}`);
+    if (loopRe().test(f.text)) bad.push(`${f.rel} → 共享规则 ${LOOP_RULE_ID}`);
   }
   assert.deepEqual(bad, []);
 });
@@ -154,9 +237,17 @@ test("实现文件没有竖屏表述（关键词运行时拼接，DEC-14 口径�
   }
   assert.deepEqual(bad, []);
   // 反证：拼出来的关键词确实会被拼出来的正则抓到
-  const bomb = ["this is a ", "port", "rait frame at ", "9", ":16", " and ", "1080", "x", "1920"].join(
-    "",
-  );
+  const bomb = [
+    "this is a ",
+    "port",
+    "rait frame at ",
+    "9",
+    ":16",
+    " and ",
+    "1080",
+    "x",
+    "1920",
+  ].join("");
   for (const [, re] of PORTRAIT_PATTERNS) assert.ok(re.test(bomb));
 });
 

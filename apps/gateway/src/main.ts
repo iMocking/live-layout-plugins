@@ -96,7 +96,9 @@ export async function runServe(argv: string[] = process.argv.slice(2)): Promise<
   });
 
   if (!result.ok) {
-    process.stdout.write(`${JSON.stringify({ ok: false, code: result.code, reason: result.reason }, null, 2)}\n`);
+    process.stdout.write(
+      `${JSON.stringify({ ok: false, code: result.code, reason: result.reason }, null, 2)}\n`,
+    );
     return 1;
   }
 
@@ -107,7 +109,9 @@ export async function runServe(argv: string[] = process.argv.slice(2)): Promise<
     process.stdout.write("gateway · 已启动（只绑环回，Ctrl-C 结束）\n");
     process.stdout.write(`  ws:     ${server.bound.wsUrl}${"/ws"}\n`);
     process.stdout.write(`  status: ${server.bound.statusUrl}\n`);
-    process.stdout.write(`  logs:   http://${server.bound.host}:${server.bound.port}/logs/export\n`);
+    process.stdout.write(
+      `  logs:   http://${server.bound.host}:${server.bound.port}/logs/export\n`,
+    );
     process.stdout.write(`  source: ${server.registry.kind} · 配置状态 ${bootstrap.state}\n`);
     process.stdout.write(`  ${bootstrap.message}\n`);
   }

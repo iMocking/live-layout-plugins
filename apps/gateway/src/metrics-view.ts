@@ -10,6 +10,7 @@
 import {
   applyEventToMetrics,
   emptyMetricMap,
+  ENHANCER_ONLY_KEYS,
   type MetricMap,
   type Normalized,
 } from "@live-layout/shared/server";
@@ -76,11 +77,26 @@ export function liveDurationSeconds(state: MetricsState, now: number): number | 
 /**
  * 产出快照用的 MetricMap。`giftQualifiedCount` 与 `liveDuration` 在这里落，
  * 因为两者都依赖运行期状态（阈值 / 时钟），共享包给不了。
+ *
+ * `enhancerEnabled` 缺省为 **false**（REQ-19 的「默认关」）：桩源照样发 `metric.extended`
+ * （演示的数据前提，AC-A-26），但它进不进快照由这个开关决定。关闭时三项显式回 `null`
+ * 而不是残留旧值 —— 快照是对外契约，渲染层据 null 画 em dash（REQ-14），绝不画 0。
  */
-export function metricsView(state: MetricsState, now: number): MetricMap {
+export interface MetricsViewOptions {
+  enhancerEnabled?: boolean;
+}
+
+export function metricsView(
+  state: MetricsState,
+  now: number,
+  opts: MetricsViewOptions = {},
+): MetricMap {
   const out: MetricMap = { ...state.map };
   out.giftQualifiedCount = state.qualifiedGifts;
   out.liveDuration = liveDurationSeconds(state, now);
+  if (opts.enhancerEnabled !== true) {
+    for (const key of ENHANCER_ONLY_KEYS) out[key] = null;
+  }
   return out;
 }
 

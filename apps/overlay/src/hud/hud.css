@@ -98,6 +98,17 @@
   justify-content: center;
   min-width: 0;
   overflow: hidden;
+  /*
+   * 上移补偿（2026-12-15 裁决 4）。仓内实测：换图标前 label 的自然行盒是 24px
+   * （font-size 18 × line-height:normal），换成 48 的图标盒后，居中列会把整组内容
+   * 下压 (48 − 24) / 2 = 12px，数值行 top 从 51.3 漂到 63.3（本次改动前/后各测一次）。
+   * 24px 下内边距让内容带变成 120 − 24 = 96，居中后整组上移 12 ⇒ 数值行 top 回到 51.3。
+   * 补偿只作用在带上（图标与数值一起上移），不是把数值单独抬起来——
+   * 单独抬数值会让 48 的图标盒压到数字上沿（图标实绘下沿 ≈ y21.2 → 落点 57.7 > 54.0）。
+   * 带差是令牌值（packages/shared/src/tokens.ts 的 offset.bandDelta，注释里写着它的推导），
+   * 不再借圆角令牌：圆角阶梯一旦调整，HUD 数值行的落点会跟着静默漂移。
+   */
+  padding-bottom: var(--lh-offset-band-delta);
 }
 
 .lh-cell + .lh-cell {
@@ -106,11 +117,42 @@
 
 .lh-cell-label {
   font-size: var(--lh-font-xs);
+  /* 标签带 = 图标盒：六格放图标、pinText 放中文，两种形态占同一高度，七格的数值行才同高
+     （AC-A-15 的「换内容不移位」要覆盖「换图形」）。用 line-height 而非 flex 居中，
+     是为了保住下面那条 ellipsis。 */
+  line-height: var(--lh-font-xl);
   color: var(--lh-ink-dim-fill);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+
+/*
+ * 指标语义图标（图形在 hud/icons.ts，2026-12-15 逐格签核）。这里只写盒与线，不写色值：
+ *   图标盒 = var(--lh-font-xl) = 48；viewBox 24 → 渲染 48 ⇒ 缩放比 2 ⇒ 1 网格单位 = 2px，于是
+ *     .lh-ic-thin 1u = 2px = var(--lh-line-thin)
+ *     .lh-ic-line  2u = 4px = var(--lh-line-frame)  ← 主描线与外框同宽，被直播姬缩放后仍读得出
+ *   所以 stroke-width 写成令牌宽度 / 2（除回缩放比），宽度仍然只引用 --lh-line-*；
+ *   取色走 currentColor，即上面 .lh-cell-label 的 var(--lh-ink-dim-fill)（暗场 dim 档）。
+ */
+.lh-cell-icon {
+  display: block;
+  width: var(--lh-font-xl);
+  height: var(--lh-font-xl);
+}
+
+.lh-ic-line,
+.lh-ic-thin {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: calc(var(--lh-line-frame) / 2);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.lh-ic-thin {
+  stroke-width: calc(var(--lh-line-thin) / 2);
 }
 
 .lh-cell-value {

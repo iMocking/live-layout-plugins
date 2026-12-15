@@ -6,6 +6,8 @@
  *   自定义属性驱动（见 hud.css），与 `HUD_SLOTS` 表同源。
  * - 指标单元是固定 1fr 网格上的文本槽；T-1.4 的数据绑定**只允许替换
  *   `.lh-cell-value` 的 textContent**，不许动任何几何属性。
+ * - 标签带（图标 / 中文两种形态）的高度由 hud.css 钉成 `var(--lh-font-xl)`，
+ *   所以六格换成语义图标时数值行的落点不变（AC-A-15 的「换内容不移位」覆盖换图形）。
  * - 零数据形态下值一律是 em dash（`EMPTY_VALUE_PLACEHOLDER`），不是 `0`、不是空白（REQ-14）。
  * - 看过/在线/粉丝数在观众可见层永不渲染（REQ-19 / DEC-10）：这里只枚举
  *   `overlayDefaultMetricKeys()`，`layer:"ops"` 的键没有入口。
@@ -19,6 +21,7 @@ import {
 } from "@live-layout/shared";
 import type { MetricKey } from "@live-layout/shared";
 import { CHROME_ARM, CHROME_CUT, DOT, fmt, slotBboxAttr, slotBox } from "../geometry.ts";
+import { renderMetricIcon } from "./icons.ts";
 
 /** 承载内容的槽位（frame 由 `frame/frame.ts` 绘制，不建 section） */
 export const INFO_SLOTS = ["title", "metrics", "feed", "status"] as const;
@@ -26,6 +29,7 @@ export type InfoSlot = (typeof INFO_SLOTS)[number];
 
 export interface CellView {
   key: MetricKey;
+  /** 中文名：图标格降级为不渲染的 `data-label`，`pinText` 仍作为可见文本（共享契约要求非空） */
   label: string;
   /** 显示文本；零数据 = em dash（REQ-14） */
   value: string;
@@ -124,12 +128,30 @@ function octa(w: number, h: number, c: number): string {
   ].join(" ");
 }
 
+/**
+ * 单元标签（2026-12-15 签核裁决：六格语义图标 + `pinText` 特赦留中文）：
+ * - 图标格：`.lh-cell-label` 里放内联 SVG，中文名降级为**不渲染**的 `data-label` 属性
+ *   （留属性是给皮肤 / 机判 / 无障碍工具读的，画面上不出现文字）；
+ * - `pinText`：中文标签照常渲染，不放图标（它的图形在签核里被判定为七格中最弱）；
+ * - 两格以上同时出现文字与图标也不允许：图标表里没有的键才走文本分支。
+ */
+const TEXT_LABEL_KEYS: readonly MetricKey[] = ["pinText"];
+
+function renderLabel(c: CellView): string {
+  const icon = renderMetricIcon(c.key);
+  if (icon === "" || TEXT_LABEL_KEYS.includes(c.key)) {
+    return `<span class="lh-cell-label">${c.label}</span>`;
+  }
+  return `<span class="lh-cell-label" data-label="${c.label}">${icon}</span>`;
+}
+
+/** 一行一个单元：测试与 T-1.4 的接缝都按行定位，SVG 内部不许换行 */
 export function renderCells(cells: readonly CellView[]): string {
   return cells
     .map(
       (c) =>
         `      <div class="lh-cell" data-metric="${c.key}">` +
-        `<span class="lh-cell-label">${c.label}</span>` +
+        renderLabel(c) +
         `<span class="lh-cell-value" data-empty="${c.value === EMPTY_VALUE_PLACEHOLDER}">${c.value}</span>` +
         `</div>`,
     )
