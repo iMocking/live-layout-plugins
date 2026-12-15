@@ -28,7 +28,7 @@
     "test:only": "node --test \"packages/shared/test/*.test.mjs\" \"apps/gateway/test/*.test.mjs\" \"apps/overlay/test/*.test.mjs\" \"test/*.test.mjs\"",
     "doctor": "node scripts/doctor.mjs",
     "dev:overlay": "npm run dev --workspace @live-layout/overlay",
-    "start:gateway": "node dist/gateway/main.js"
+    "start:gateway": "node dist/gateway/main.js --serve"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "node ../../dist/gateway/main.js"
+    "start": "node ../../dist/gateway/main.js --serve"
   },
   "dependencies": {
     "@live-layout/shared": "*",
