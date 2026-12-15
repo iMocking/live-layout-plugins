@@ -174,7 +174,8 @@ const RESIDENT_ANIMATION_PATTERN = new RegExp(
  * 也管不到 color-single-source 自己的豁免位（生成的 tokens.css），所以两条闸门各管一面。
  *
  * 命中口径（只认色值，不拦合法回落）：var 起头 + 可选空白 + 自定义属性名 + 逗号 + **首个标记**是
- * HEX / rgb 系 / hsl 系函数 / 11 个具名色（与 CSS_NAMED_COLOR 同一套名单，见下面那条锁）。
+ * HEX / rgb 系 / hsl 系函数 / 10 个具名色（`gray` 与 `grey` 各占一词；名单与 CSS_NAMED_COLOR
+ * 同源，见下面那条锁）。
  * 数值与关键字回落（`var(--x, 0)`、`var(--x, none)`）不报。
  *
  * 两处**刻意不扩**的边界（2026-12-15 实测后登记，不是漏网）：

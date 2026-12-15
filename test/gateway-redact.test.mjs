@@ -19,7 +19,7 @@ import {
   redactRecord,
   scrubText,
   serialize,
-} from "../apps/gateway/dist/index.js";
+} from "../dist/gateway/index.js";
 
 /* 一眼假的假凭据（拼接，源码里不留可扫的完整形态） */
 const FAKE_CODE = ["co", "de1", "2x9"].join("");

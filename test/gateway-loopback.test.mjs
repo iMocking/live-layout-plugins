@@ -28,7 +28,7 @@ import {
   isLoopbackHost,
   startGateway,
   statusAllowed,
-} from "../apps/gateway/dist/index.js";
+} from "../dist/gateway/index.js";
 
 const scratch = [];
 function tempPaths() {

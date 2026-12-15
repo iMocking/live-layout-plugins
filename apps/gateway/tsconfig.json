@@ -5,7 +5,7 @@
     "moduleResolution": "NodeNext",
     "lib": ["ES2023"],
     "types": ["node"],
-    "outDir": "dist",
+    "outDir": "../../dist/gateway",
     "rootDir": "src"
   },
   "include": ["src/**/*.ts"]

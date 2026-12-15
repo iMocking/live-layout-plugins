@@ -419,15 +419,21 @@ export function parseFilterList(
  *     与 `/`，所以 `../../x.txt` 与以 `/` 起头的路径**本来就过得了正则**（本轮实测见
  *     `test/gateway-filter.test.mjs`）—— 按裁决不收紧声明，收紧会让既有带子目录写法的
  *     落盘配置当场失效（DEC-37 代价项）。
- *  2. **落点**：解析后必须落在 `configDir` 之内。这一层才是把「本机文件存在性 oracle」
- *     关掉的钥匙，因为 `/status` 的 filter 块回 `exists` / 条数 / 坏行行号 / 区分「不存在
- *     vs 不可读」的 `detail`，读得到就读得到、读不到就静默按无名单运行（REQ-17 / REQ-27）。
+ *  2. **落点**：必须落在 `configDir` 之内。这一层内部比两条轴，每条轴两侧同拼法 ——
+ *     词法轴比 `lexical` 与**未解析**锚点（拦「拼法上就在目录外」），realpath 轴比两侧
+ *     **都解析后**的结果（拦藏在中间的目录链 / junction）。拿未解析的一边去比解析后的
+ *     一边，锚点自身带链（或祖先是链）时两侧永不同前缀，目录内的合法名单会被一并判越界。
+ *     落点层才是把「本机文件存在性 oracle」关掉的钥匙，因为 `/status` 的 filter 块回
+ *     `exists` / 条数 / 坏行行号 / 区分「不存在 vs 不可读」的 `detail`，读得到就读得到、
+ *     读不到就静默按无名单运行（REQ-17 / REQ-27）。
  *
  * 锚点缺失时的退化口径（`configDir` 未传）：没有锚点就无从判断「落在其内」，于是只做
- * **词法**判定 —— 含 `..` 段或绝对形态一律拒，相对且不含 `..` 的形制放行，把 realpath
- * 那一层留给**有锚点的装载入口**（`server.ts` 调 `loadFilterList()` 时传 `paths.configDir`）。
- * 生产链路上热改侧目前就是这条（`applyPatch` 的 `opts.configDir` 还没接上，已登记为待办），
- * 但补丁值最终仍要过装载侧的完整判定才可能被读到，所以 oracle 在现盘已经关闭。
+ * **词法**判定 —— 含 `..` 段一律拒，绝对形态拒（无从判定），相对且不含 `..` 的形制**原样
+ * 返回相对串**，装载那次 `readFileSync` 因而按**进程 CWD** 解析；这条语义由
+ * `test/gateway-filter.test.mjs` 的用例钉在案上，要换口径得先过它。realpath 那一层留给
+ * **有锚点的入口**。生产链路的三个调用点都在 `server.ts`，且都带锚点：`:188` 的初始装载、
+ * `:301` 的热改（`applyPatch`）、`:307` 的名单重读（`loadFilterList`）—— 传的都是
+ * `paths.configDir`。无锚点退化只是测试与编程调用用的便利形制，不是生产现状。
  * ------------------------------------------------------------------ */
 
 /** 契约里名单路径的声明（唯一真相在共享包字段表，这里只读不重写） */
@@ -515,8 +521,13 @@ export function confineFilterPath(path: string, configDir?: string): ConfinedFil
         }
       : { ok: true, resolved: path, lexical };
   }
-  const root = realpathDeepest(resolve(configDir!));
-  if (!isInside(lexical, root)) {
+  // 限域两层各自比较一条轴，同一层内两侧必须同拼法：
+  //   词法层：`lexical`（未解析）vs `anchor`（未解析）—— 只拦「拼法上就在目录外」的形制。
+  //   realpath 层：两侧都解析后再比 —— 目录链 / junction 藏在中间时只有这一层拦得住。
+  // 把未解析的 `lexical` 与解析后的 `anchor` 比（旧写法）会让「锚点自身是链、或锚点的
+  // 祖先是链」时两侧永不同前缀，于是目录内的合法名单也被一并判越界（评审 F1，2026-12-15）。
+  const anchor = resolve(configDir!);
+  if (!isInside(lexical, anchor)) {
     return {
       ok: false,
       resolved: null,
@@ -525,6 +536,7 @@ export function confineFilterPath(path: string, configDir?: string): ConfinedFil
       reason: "解析后落在配置目录之外",
     };
   }
+  const root = realpathDeepest(anchor);
   const real = realpathDeepest(lexical);
   if (!isInside(real, root)) {
     return {

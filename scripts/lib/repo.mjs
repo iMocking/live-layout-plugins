@@ -19,16 +19,17 @@ export const SKIP_FILES = new Set(["package-lock.json"]);
 /**
  * 构建产物（`npm run build` / `vite build` 派生）——**负向文本扫描的事实来源不包括它们**。
  *
- * 为什么要在扫描面里显式排除：规则表与配置/密钥模块一旦被打包进 `apps/overlay/dist`，
+ * 为什么要在扫描面里显式排除：规则表与配置/密钥模块一旦被打包进 `dist/overlay`，
  * `scripts/lint.mjs` 就会扫到「规则自己的定义」，出现「只有删掉规则才能过闸」的自污染；
  * 产物可随 `npm run build` 任意重建，也不是可修复的作者意图。产物本身该由专门的
  * **纯净性断言**（test/bundle-purity.test.mjs 直接读 dist 的字节，禁止 token 出现）把关。
  *
  * 排除集合与 `.gitignore` / `.prettierignore` 对 `dist/` 的处理保持一致：
- *   - `apps/<app>/dist/**`    （overlay、gateway 各自的产物）
- *   - `packages/<pkg>/dist/**`（shared 的编译产物）
- *   - 根级 `dist/**`          （兜底，任何 workspace 之外的构建输出）
+ *   - 根级 `dist/**`          （**2026-12-15 起的主落点**：dist/overlay、dist/gateway 都在这儿）
+ *   - `apps/<app>/dist/**`    （旧落点，保留是为了防「谁把 outDir 改回去」时静默漏扫，不是豁免）
+ *   - `packages/<pkg>/dist/**`（shared 的编译产物，原地不动：exports 目标不能写 `../`）
  *   - `node_modules/**`       （已在 SKIP_DIRS 中，遍历阶段就跳，这里保留同样的语义）
+ * 三条都是**排除**，加一条不减一条；判定函数 `isBuildOutput` 未改。
  */
 const BUILD_OUTPUT_PATTERNS = [
   /^apps\/[^/]+\/dist\//,

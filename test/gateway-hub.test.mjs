@@ -13,12 +13,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ENVELOPE_VERSION, toEnvelope } from "@live-layout/shared/server";
-import {
-  Hub,
-  candidateRefId,
-  effectiveFromConfig,
-  silentLogger,
-} from "../apps/gateway/dist/index.js";
+import { Hub, candidateRefId, effectiveFromConfig, silentLogger } from "../dist/gateway/index.js";
 
 const NOW = 2_000_000;
 const effective = effectiveFromConfig(undefined, "config/filter.local.txt");

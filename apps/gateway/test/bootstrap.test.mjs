@@ -22,10 +22,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exampleConfigObject, isPlaceholderValue } from "@live-layout/shared/server";
-import { gatewayPaths, loadBootstrap, redactedStatus } from "../dist/index.js";
+import { gatewayPaths, loadBootstrap, redactedStatus } from "../../../dist/gateway/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATEWAY_ROOT = resolve(HERE, "..");
+// 编译产物自 2026-12-15 起集中在仓库根 dist/gateway（仅产物集中，packages/shared/dist 原地不动）
+const DIST_ROOT = resolve(GATEWAY_ROOT, "..", "..", "dist");
 
 /** 房间号形态的值一律拼出来，避免在本仓库源码里落下裸数字字面量（REQ-1 的扫描面包含测试） */
 const FAKE_ROOM_ID = ["ab", "c7", "d9"].join("");
@@ -265,7 +267,7 @@ test("密钥文件畸形 JSON：invalid，并且仍保留已校验通过的配�
  * ------------------------------------------------------------------ */
 
 test("readJsonFile 把缺文件与坏文件区分为 missing / invalid-json", async () => {
-  const mod = await import("../dist/paths.js");
+  const mod = await import("../../../dist/gateway/paths.js");
   const t = tempRepo();
   assert.deepEqual(mod.readJsonFile(t.configFile).reason, "missing");
   assert.equal(mod.readJsonFile(t.configFile).ok, false);
@@ -294,7 +296,7 @@ test("gatewayPaths 从包内位置回溯到仓库根，不依赖固定相对深�
  * ------------------------------------------------------------------ */
 
 test("npm 入口 main.js 在无配置的本机环境返回 0 并打印脱敏状态，而不是退出", () => {
-  const mainJs = join(GATEWAY_ROOT, "dist", "main.js");
+  const mainJs = join(DIST_ROOT, "gateway", "main.js");
   assert.equal(existsSync(mainJs), true, "先跑 npm run build");
 
   const r = spawnSync(process.execPath, [mainJs, "--json"], {

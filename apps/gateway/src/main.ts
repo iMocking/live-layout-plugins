@@ -12,7 +12,7 @@
 import { ENVELOPE_VERSION, METRIC_KEYS, SLOT_NAMES } from "@live-layout/shared/server";
 import { loadBootstrap, redactedStatus } from "./bootstrap.js";
 import { gatewayPaths } from "./paths.js";
-import { startGateway } from "./server.js";
+import { LOG_EXPORT_PATH, startGateway, type GatewayServer } from "./server.js";
 
 export interface ServeFlags {
   host?: string;
@@ -76,6 +76,26 @@ export function runStatusCli(argv: string[] = process.argv.slice(2)): number {
 }
 
 /**
+ * 启动横幅的文本行。抽成纯函数是为了让测试能拿**真** handle 对它下断言（起进程要占端口）。
+ *
+ * ws 那一格只能直接取 `server.bound.wsUrl`：`server.ts` 给的 `bound.wsUrl` **已含** `WS_PATH`，
+ * 这里再拼一次就成了 `ws://127.0.0.1:5310/ws/ws` —— 用户照横幅抄地址填浏览器源必然连不上。
+ * 同一份地址在本进程里另有两处出口（`/status` 的 `bind.wsUrl` 不带路径、`/` 索引页那行带路径），
+ * 拼法差异由 `test/gateway-server.test.mjs` 的同源断言锁着。
+ */
+export function serveBanner(server: GatewayServer): string[] {
+  const { bound } = server;
+  return [
+    "gateway · 已启动（只绑环回，Ctrl-C 结束）",
+    `  ws:     ${bound.wsUrl}`,
+    `  status: ${bound.statusUrl}`,
+    `  logs:   http://${bound.host}:${bound.port}${LOG_EXPORT_PATH}`,
+    `  source: ${server.registry.kind} · 配置状态 ${server.bootstrap.state}`,
+    `  ${server.bootstrap.message}`,
+  ];
+}
+
+/**
  * 起服务并常驻。返回退出码（0 = 正常收尾，1 = 绑定被拒 / 端口占用）。
  * 调用方（`main` 的直启分支）负责把返回值写进 `process.exitCode`。
  */
@@ -106,14 +126,7 @@ export async function runServe(argv: string[] = process.argv.slice(2)): Promise<
   if (flags.json) {
     process.stdout.write(`${JSON.stringify(server.statusPayload(), null, 2)}\n`);
   } else {
-    process.stdout.write("gateway · 已启动（只绑环回，Ctrl-C 结束）\n");
-    process.stdout.write(`  ws:     ${server.bound.wsUrl}${"/ws"}\n`);
-    process.stdout.write(`  status: ${server.bound.statusUrl}\n`);
-    process.stdout.write(
-      `  logs:   http://${server.bound.host}:${server.bound.port}/logs/export\n`,
-    );
-    process.stdout.write(`  source: ${server.registry.kind} · 配置状态 ${bootstrap.state}\n`);
-    process.stdout.write(`  ${bootstrap.message}\n`);
+    for (const line of serveBanner(server)) process.stdout.write(`${line}\n`);
   }
 
   await new Promise<void>((resolveDone) => {

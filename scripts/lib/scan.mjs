@@ -83,7 +83,7 @@ export function scanText(text, { scopes = ["source"], file = "<inline>" } = {}) 
  * 扫描整个仓库的文本文件。
  *
  * **文本扫描的事实来源是「作者手写的源码面」，不是构建产物。**
- * `apps/<app>/dist`、`packages/<pkg>/dist` 是 `npm run build` 派生出来的东西，随时可重建，
+ * `dist/`（仓库根的 overlay / gateway 产物）与 `packages/<pkg>/dist` 是 `npm run build` 派生出来的东西，随时可重建，
  * 也不承载可修复的作者意图。把它们纳入扫描面有两个害处：
  *   1. 自污染 —— 规则表被 Vite 内联进浏览器产物后，负向规则会扫到「自己的定义」，
  *      于是这条规则只能靠删掉它自己（或删产物）才过，等于不是规则（DEFECT 1）；

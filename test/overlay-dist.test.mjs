@@ -1,7 +1,7 @@
 /**
  * M1 · overlay 产物闸门（docs/03 T-1.3 验收「产物无位图」；docs/04 B-1 / AC-A-05）
  *
- * 对 `apps/overlay/dist`（build:overlay 的 outDir）做逐字节检查：
+ * 对 `dist/overlay`（build:overlay 的 outDir，2026-12-15 起产物集中在仓库根）做逐字节检查：
  *  - 两个入口都在：index.html（画面）+ probe.html（B-1 透明探针，静态托管可用）；
  *  - 零位图：既按扩展名判，也按魔数判（防止被改名的位图蒙混过关）；
  *  - 无内联位图（data:image/…）；
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 
 const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url));
-const DIST = join(REPO_ROOT, "apps", "overlay", "dist");
+const DIST = join(REPO_ROOT, "dist", "overlay");
 
 /** dist 逐文件读字节（不存在则空表，交由具体断言报「先跑构建」） */
 function walk(dir) {
@@ -106,7 +106,10 @@ function bitmapExtensionHits(list) {
 // ---------------------------------------------------------------- 真实产物
 
 test("build:overlay 产物存在且含两个入口（画面 + B-1 探针）", () => {
-  assert.ok(files.length >= 4, `dist 里只有 ${files.length} 个文件 —— 先跑 npm run build:overlay`);
+  assert.ok(
+    files.length >= 4,
+    `dist/overlay 里只有 ${files.length} 个文件 —— 先跑 npm run build:overlay`,
+  );
   const idx = readFileSync(join(DIST, "index.html"), "utf8");
   const probe = readFileSync(join(DIST, "probe.html"), "utf8");
   assert.match(idx, /id="stage"/, "index.html 缺 #stage 挂载点");
@@ -121,7 +124,7 @@ test("产物零位图：扩展名、魔数、内联 data:image 三层全干净�
 
 test("产物 CSS 携带完整令牌面：安全区比例与槽位坐标随构建落地", () => {
   const css = bySuffix(".css").map(textOf).join("\n");
-  assert.ok(css.length > 0, "dist 中没有 CSS？");
+  assert.ok(css.length > 0, "dist/overlay 中没有 CSS？");
   assert.match(css, /--lh-safe-inset:\s*5%/);
   assert.match(css, /--lh-slot-frame-w:\s*1728px/);
   assert.match(css, /--lh-slot-feed-z/);

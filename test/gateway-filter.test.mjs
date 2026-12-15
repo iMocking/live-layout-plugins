@@ -19,6 +19,7 @@
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -29,7 +30,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   OVERLAY_CONFIG_FIELDS,
   exampleConfigObject,
@@ -41,7 +43,7 @@ import {
   effectiveFromConfig,
   loadFilterList,
   validatePatch,
-} from "../apps/gateway/dist/index.js";
+} from "../dist/gateway/index.js";
 
 /** 夹具根：realpath 过一次，后面所有前缀比较都拿同一个口径 */
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "llp-filter-")));
@@ -69,6 +71,25 @@ writeFileSync(OUTSIDE_FILE, `${NICK_A}\n${NICK_B}\n观众丙\n`, "utf8");
  */
 const LINK_DIR = join(CONFIG_DIR, "via-junction");
 symlinkSync(OUTSIDE_DIR, LINK_DIR, "junction");
+
+/*
+ * 锚点自己带链的两条形制（评审 F1 的靶）：锚点 = 链本身 / 锚点的某个祖先是链。
+ * Windows 用 junction（普通权限可建，lstat 报成目录），POSIX 第三参被忽略、落目录符号链即可。
+ * 夹具根 ROOT 已 realpath，所以这里的链全是我们自己建的那几枚。
+ */
+const LINK_KIND = process.platform === "win32" ? "junction" : "dir";
+/** 锚点自身是链：ROOT/anchor-is-link -> ROOT/config */
+const ANCHOR_LINK = join(ROOT, "anchor-is-link");
+symlinkSync(CONFIG_DIR, ANCHOR_LINK, LINK_KIND);
+/** 锚点的祖先是链：ROOT/parent-is-link -> ROOT/parent-real，锚点取其下的 config */
+const REAL_PARENT = join(ROOT, "parent-real");
+mkdirSync(join(REAL_PARENT, "config"), { recursive: true });
+writeFileSync(join(REAL_PARENT, "config", "names.local.txt"), `${NICK_A}\n${NICK_B}\n`, "utf8");
+/** 第二个锚点里也要有那枚「目录内链指目录外」，否则第三条逃逸形制在这里无从发生 */
+symlinkSync(OUTSIDE_DIR, join(REAL_PARENT, "config", "via-junction"), LINK_KIND);
+const PARENT_LINK = join(ROOT, "parent-is-link");
+symlinkSync(REAL_PARENT, PARENT_LINK, LINK_KIND);
+const ANCHOR_UNDER_LINK = join(PARENT_LINK, "config");
 
 after(() => rmSync(ROOT, { recursive: true, force: true }));
 
@@ -301,4 +322,145 @@ test("限域函数分支直读：被拒一律给不出可读路径，锚点缺�
     realpathSync(join(CONFIG_DIR, "names.local.txt")),
     "通过时给的是 realpath 结果（装载方按它读取，符号链已在判定里被消化）",
   );
+});
+
+/* ------------------------------------------------------------------ *
+ * 锚点带链（评审 F1）：限域两层必须各自同轴。
+ *
+ * 旧写法拿**未解析**的 lexical 去比**已解析**的锚点，于是「锚点自身是链」或「锚点的祖先是
+ * 链」时两侧永不同前缀 —— 目录内的合法名单一并被判越界。`gatewayPaths()` 的词法上溯不做
+ * realpath（`apps/gateway/src/paths.ts`），macOS 的 `tmpdir()` 又落在 `/var`→`/private/var`
+ * 链上，所以这条形制在真实机器上就会出现，不是假想敌。
+ *
+ * 三条逃逸形制在下面两个锚点下仍然必须红：`..` 段 / 目录外绝对路径 / 目录内链指目录外。
+ * ------------------------------------------------------------------ */
+
+/** 带链锚点下三条逃逸形制的共同期望（每条形制各配一次红证，缺一不算闭合） */
+function assertEscapesStillRefused(anchor) {
+  const dot = confineFilterPath("../outside/leaked-rules.local.txt", anchor);
+  assert.equal(dot.ok, false, "`..` 段在带链锚点下被放行了");
+  assert.equal(dot.refusal, "outside-config-dir");
+  assert.equal(dot.resolved, null);
+  assert.match(dot.reason, /上级目录段/, "`..` 该由词法逃逸那一步拦，不是落点那一步");
+
+  const abs = confineFilterPath("/etc/passwd.txt", anchor);
+  assert.equal(abs.ok, false, "目录外的绝对路径在带链锚点下被放行了");
+  assert.equal(abs.refusal, "outside-config-dir");
+  assert.match(abs.reason, /配置目录之外/);
+
+  const viaLink = confineFilterPath("via-junction/leaked-rules.local.txt", anchor);
+  assert.equal(viaLink.ok, false, "目录内的链指向目录外在带链锚点下被放行了");
+  assert.equal(viaLink.refusal, "outside-config-dir");
+  assert.match(viaLink.reason, /符号链/, "链外逃逸该由 realpath 那一步拦（理由句要能区分两步）");
+}
+
+test("锚点自身是链：目录内的名单必须照常通过限域并装载得到（同夹具非链对照臂）", () => {
+  const anchored = confineFilterPath("names.local.txt", ANCHOR_LINK);
+  assert.equal(
+    anchored.ok,
+    true,
+    `锚点带链被判越界（refusal=${String(anchored.refusal)} / ${String(anchored.reason)}）`,
+  );
+  const loaded = loadFilterList("names.local.txt", { configDir: ANCHOR_LINK });
+  assert.equal(loaded.exists, true, `带链锚点下读不到名单：${loaded.detail}`);
+  assert.deepEqual(loaded.terms, [NICK_A, NICK_B]);
+  assert.equal(loaded.refused, undefined);
+
+  // 同夹具的非链对照臂：换锚点拼法不该改变判定，只该改变解析出来的同一落点
+  const control = confineFilterPath("names.local.txt", CONFIG_DIR);
+  assert.equal(control.ok, true);
+  assert.equal(control.resolved, anchored.resolved, "带链锚点与真实锚点解析到了不同落点");
+
+  // 热改侧共用同一个函数（`applyPatch` 带链锚点），不能只在装载侧修好
+  const patched = applyPatch(
+    base(),
+    { filter: { path: "names.local.txt" } },
+    { configDir: ANCHOR_LINK },
+  );
+  assert.equal(patched.ok, true, JSON.stringify(patched.issues));
+  assert.deepEqual(patched.changed, ["filter.path"]);
+
+  assertEscapesStillRefused(ANCHOR_LINK);
+});
+
+test("锚点的祖先是链：同一条名单在链拼法下也必须通过（macOS tmpdir 即此形制）", () => {
+  const anchored = confineFilterPath("names.local.txt", ANCHOR_UNDER_LINK);
+  assert.equal(
+    anchored.ok,
+    true,
+    `锚点祖先是链被判越界（refusal=${String(anchored.refusal)} / ${String(anchored.reason)}）`,
+  );
+  const loaded = loadFilterList("names.local.txt", { configDir: ANCHOR_UNDER_LINK });
+  assert.equal(loaded.exists, true, `祖先带链时读不到名单：${loaded.detail}`);
+  assert.deepEqual(loaded.terms, [NICK_A, NICK_B]);
+  assert.equal(
+    anchored.resolved,
+    realpathSync(join(REAL_PARENT, "config", "names.local.txt")),
+    "祖先带链时解析结果应落在真实拼法上",
+  );
+  // 非链对照臂：同一个锚点写成真实拼法，判定必须一致
+  assert.equal(confineFilterPath("names.local.txt", join(REAL_PARENT, "config")).ok, true);
+
+  assertEscapesStillRefused(ANCHOR_UNDER_LINK);
+});
+
+/* ------------------------------------------------------------------ *
+ * 无锚点 + 相对路径的落点语义（把现状钉在案上，而不是让它悄悄飘着）
+ *
+ * `confineFilterPath` 在无锚点时原样返回相对串，装载那次 `readFileSync` 于是按**进程 CWD**
+ * 解析。生产链路的三个调用点都在 `server.ts` 且都带锚点（`:188` 初始装载 / `:301` 热改 /
+ * `:307` 名单重读），所以这条只在测试与编程调用面上生效 —— 但它确实是 CWD 语义，改口径
+ * （比如改成 `no-anchor` 拒绝）会让下面这条先红，逼着改动写清影响面。
+ * ------------------------------------------------------------------ */
+
+const INDEX_URL = pathToFileURL(
+  resolve(dirname(fileURLToPath(import.meta.url)), "..", "dist", "gateway", "index.js"),
+).href;
+
+/** 在指定 CWD 的子进程里跑一次无锚点装载（父进程 CWD 不许被测试动） */
+function probeNoAnchor(cwd) {
+  const script = [
+    `const { loadFilterList, confineFilterPath } = await import(${JSON.stringify(INDEX_URL)});`,
+    'const hit = loadFilterList("names.local.txt");',
+    'const miss = loadFilterList("absent-under-this-cwd.local.txt");',
+    'const abs = confineFilterPath("/etc/passwd.txt", undefined);',
+    "process.stdout.write(JSON.stringify({",
+    "  hit: { exists: hit.exists, rules: hit.terms.length, path: hit.path, refused: hit.refusal },",
+    "  miss: { exists: miss.exists, detail: miss.detail },",
+    "  absRefusal: abs.refusal,",
+    "}));",
+  ].join("\n");
+  const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd,
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0, `子进程没跑起来：${run.stderr}`);
+  return JSON.parse(run.stdout);
+}
+
+test("无锚点相对路径 = 按进程 CWD 解析；同一路径换个 CWD 就读不到（绝对形态仍拒）", () => {
+  const here = join(ROOT, "cwd-probe");
+  const elsewhere = join(ROOT, "cwd-elsewhere");
+  mkdirSync(here, { recursive: true });
+  mkdirSync(elsewhere, { recursive: true });
+  writeFileSync(join(here, "names.local.txt"), `${NICK_A}\n`, "utf8");
+
+  const inHere = probeNoAnchor(here);
+  assert.equal(inHere.hit.exists, true, `无锚点相对没按 CWD 读到名单：${JSON.stringify(inHere)}`);
+  assert.equal(inHere.hit.rules, 1);
+  assert.equal(
+    inHere.hit.path,
+    "names.local.txt",
+    "无锚点相对必须原样返回相对串（既不拼锚点，也不 realpath）",
+  );
+  assert.equal(inHere.miss.exists, false);
+  assert.equal(inHere.absRefusal, "no-anchor", "绝对形态在无锚点下仍得拒，否则 CWD 就是后门");
+
+  const inElsewhere = probeNoAnchor(elsewhere);
+  assert.equal(
+    inElsewhere.hit.exists,
+    false,
+    "同一个相对串换了 CWD 还读得到 —— 说明它并不是 CWD 语义",
+  );
+  assert.equal(inElsewhere.hit.path, "names.local.txt");
 });

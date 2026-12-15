@@ -4,11 +4,10 @@
   "private": true,
   "type": "module",
   "description": "本机网关：持密钥、归一化、广播 envelope（docs/02 §2）。M0 只做配置装载与「未配置」状态。",
-  "main": "./dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "node dist/main.js"
+    "start": "node ../../dist/gateway/main.js"
   },
   "dependencies": {
     "@live-layout/shared": "*",

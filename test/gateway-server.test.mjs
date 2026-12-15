@@ -33,7 +33,8 @@ import {
   WS_PATH,
   gatewayPaths,
   startGateway,
-} from "../apps/gateway/dist/index.js";
+} from "../dist/gateway/index.js";
+import { serveBanner } from "../dist/gateway/main.js";
 
 /**
  * 上行 envelope 的 `source`：`classifyEnvelope()` 只认 `stub | open | enhancer | gateway`，
@@ -859,4 +860,41 @@ test("真 socket：状态端点自检覆盖每一行内存日志、零泄露，�
   assert.equal(rules, 1);
   const after = await (await fetch(`http://127.0.0.1:${port}${STATUS_PATH}`)).text();
   assert.equal(after.includes(FAKE_NICK), false, "状态端点只报条数，不报名单内容");
+});
+
+/* ------------------------------------------------------------------ *
+ * 7. 启动横幅的地址拼法
+ *
+ * 同一份 ws 地址在这个进程里有三处出口：`main.ts` 的横幅、`/status` 的 `bind.wsUrl`、
+ * `GET /` 索引页那行。横幅曾把已含 `WS_PATH` 的 `bound.wsUrl` 再拼一次，打出
+ * `ws://127.0.0.1:5310/ws/ws` —— 用户照横幅抄地址填浏览器源必然连不上，而 `/status` 那边
+ * 是好的，所以肉眼对一遍就放过去了。这条锁同时钉住「尾段一枚」与「三处同源」。
+ * ------------------------------------------------------------------ */
+
+test("横幅的 ws 行只有一个 /ws 尾段，且与 /status、`/` 索引页同源", async () => {
+  const { gw, port } = await boot();
+  const lines = serveBanner(gw);
+  const wsLine = lines.find((l) => l.trimStart().startsWith("ws:"));
+  assert.ok(wsLine, `横幅里没有 ws 行：${JSON.stringify(lines)}`);
+  const printed = wsLine.slice(wsLine.indexOf("ws:") + 3).trim();
+
+  assert.equal(printed.endsWith(WS_PATH), true, `横幅的 ws 行没带路径：${printed}`);
+  assert.equal(/\/ws\/ws$/.test(printed), false, `横幅把 WS_PATH 拼了两次：${printed}`);
+  assert.equal(printed.match(/\/ws/g).length, 1, `横幅里出现了多枚 /ws：${printed}`);
+  assert.equal(printed, gw.bound.wsUrl, "横幅不得在 bound.wsUrl 之外再自己拼路径");
+
+  // /status 给的是**不含路径**的基址：同源 = 基址 + WS_PATH，不是同一个串
+  const body = await status(port);
+  assert.equal(body.bind.wsUrl.endsWith(WS_PATH), false, "/status 的 bind.wsUrl 口径变了");
+  assert.equal(`${body.bind.wsUrl}${WS_PATH}`, printed, "横幅与 /status 的 ws 地址分叉成两套拼法");
+
+  // 第三处出口：`GET /` 索引页那行
+  const index = await (await fetch(`http://127.0.0.1:${port}/`)).text();
+  const pageIndex = index.split(/\r?\n/).find((l) => l.trimStart().startsWith("ws:"));
+  assert.ok(pageIndex, `索引页没有 ws 行：${index}`);
+  assert.equal(
+    pageIndex.slice(pageIndex.indexOf("ws:") + 3).trim(),
+    printed,
+    "索引页与横幅的 ws 地址不同源",
+  );
 });

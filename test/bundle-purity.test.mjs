@@ -10,7 +10,7 @@
  * 修法是把 `@live-layout/shared` 的主入口收窄成**浏览器入口**，Node 侧走 `/server`、
  * 扫描规则走 `/dev`（同一份源码，不做第二份）。这里把结果钉成断言：
  *   - 先确保产物是**新鲜的**（任何手写源比产物新就重跑 vite build），
- *   - 用 Node 逐字节读 `apps/overlay/dist` 下每个文件（Git Bash 的文本管道会把 CRLF / BOM
+ *   - 用 Node 逐字节读 `dist/overlay` 下每个文件（Git Bash 的文本管道会把 CRLF / BOM
  *     吃掉，字节级判定只能在 Node 侧做），
  *   - 禁止 token 集**从规则表自己推导**（每条规则的 id / 标题 / 提示都在禁止之列），
  *     再加显式清单与模块指纹；规则表越长，这个闸门自动跟着变严。
@@ -28,7 +28,9 @@ import { SCAN_RULES } from "@live-layout/shared/dev";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OVERLAY_DIR = join(REPO_ROOT, "apps", "overlay");
-const DIST_DIR = join(OVERLAY_DIR, "dist");
+// 产物落点（2026-12-15 裁决「仅构建产物集中到仓库根 dist/」）：overlay 在 dist/overlay，
+// gateway 在 dist/gateway；packages/shared/dist 原地不动（它的 exports 目标不能写 ../）。
+const DIST_DIR = join(REPO_ROOT, "dist", "overlay");
 const SHARED_DIST = join(REPO_ROOT, "packages", "shared", "dist");
 
 /**
@@ -157,9 +159,9 @@ before(() => {
 
 test("产物存在、非空、且不比手写源旧（空目录不能算通过纯净性）", () => {
   const built = artifacts();
-  assert.ok(built.length >= 2, `apps/overlay/dist 只有 ${built.length} 个文件，先跑 npm run build`);
+  assert.ok(built.length >= 2, `dist/overlay 只有 ${built.length} 个文件，先跑 npm run build`);
   const js = built.filter((a) => a.rel.endsWith(".js"));
-  assert.ok(js.length >= 1, "dist/assets 里没有 JS 产物可判");
+  assert.ok(js.length >= 1, "dist/overlay/assets 里没有 JS 产物可判");
   for (const artifact of js) {
     assert.ok(artifact.bytes > 400, `${artifact.rel} 小得可疑（${artifact.bytes} 字节）`);
   }
@@ -228,9 +230,11 @@ const PROBE_LIMIT = 4096;
 test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖而膨胀", () => {
   const { onAir, onAirBytes } = jsChunks();
   assert.ok(onAir.length >= 1, "播出面分组为空 —— 入口命名变了，这条闸门已经失效");
-  // 实测基线（2026-12-15 现读，`npm run build` 后 Node 逐字节读 apps/overlay/dist/assets）：
-  //   index-ChJ81O9S.js 10711（gzip 3661）+ geometry-BmPOR3Ff.js 5399（gzip 2540）= **16110**
-  //   （gzip 合计 6201）。
+  // 实测基线（2026-12-15 现读，`npm run build` 后 Node 逐字节读 dist/overlay/assets）：
+  //   主页入口 chunk **10711**（gzip 3661）+ vite 拆出的共享 chunk **5399**（gzip 2540）= **16110**
+  //   （gzip 合计 6201）。文件名带 vite 的 content hash，逐构建轮换（实测过 index-ChJ81O9S /
+  //   index-BYy8morE 两代），所以这里**只锁字节数与面口径**，名字只作现场注、不作断言锚点；
+  //   分组判据是 jsChunks 里的「probe- 前缀 = 探针页，其余 = 播出面」。
   // 上限 20480 = 20 KiB，余量 **4370 字节（+27%）**。这处变更是 **2026-12-15 用户裁决**抬的，
   //   不是这一批实测把它顶上去的：抬升依据只有旧上限 16384 对 16110 仅剩 **274 字节（1.7%）**
   //   余量——T-1.4 数据绑定与 T-1.5 事件流的渲染代码必然撑不过去，留着的后果是下一棒为了跑绿
@@ -265,8 +269,9 @@ test("尺寸闸门（探针页）：B-1 探针 JS 单独预算 —— 它是调�
     `探针分组为空（没找到 probe-*.js）—— 入口命名变了，这条预算就成了空断言`,
   );
   // 实测基线（与上面同一次 `npm run build`，同一口径：未压缩磁盘字节）：
-  //   probe-sEbNiIIn.js **3223** 字节（gzip 1220）。上限 4096 = 4 KiB，余量 873 字节（+27%）。
-  //   文件名 hash 变过（共享 chunk 变了），**字节数没变**：T-1.3 的图标与偏移令牌都不进探针。
+  //   探针入口 chunk **3223** 字节（gzip 1220）。上限 4096 = 4 KiB，余量 873 字节（+27%）。
+  //   文件名 hash 变过（共享 chunk 变了，如 probe-sEbNiIIn 只是当时那一代的注记），**字节数没变**：
+  //   T-1.3 的图标与偏移令牌都不进探针。
   // 为什么单列：探针页不参与播出，把它和上屏面加在一起考核，会让「探针多测一项」与
   //   「上屏面膨胀」两种完全不同的回归共用一个数字。单列后各自的 canary 反而更灵：
   //   开发期模块一旦被内联进探针（+2680 字节量级）就立刻越线。

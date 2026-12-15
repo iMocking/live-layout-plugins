@@ -232,7 +232,8 @@ async function checkTooling() {
 }
 
 async function checkDistWritable() {
-  const outs = ["packages/shared/dist", "apps/gateway/dist", "apps/overlay/dist", "config"];
+  // 产物落点（2026-12-15 裁决）：apps 侧集中在仓库根 dist/，packages/shared 原地不动
+  const outs = ["packages/shared/dist", "dist/gateway", "dist/overlay", "config"];
   for (const rel of outs) {
     const abs = join(ROOT, rel);
     const probe = join(abs, ".doctor-probe.txt");
@@ -249,7 +250,11 @@ async function checkDistWritable() {
       );
     }
   }
-  for (const rel of ["packages/shared/dist/index.js", "apps/gateway/dist/main.js"]) {
+  for (const rel of [
+    "packages/shared/dist/index.js",
+    "dist/gateway/main.js",
+    "dist/overlay/index.html",
+  ]) {
     if (existsSync(join(ROOT, rel))) info(`${rel}`, "已存在（npm run build 的产物）");
     else info(`${rel}`, "尚不存在 —— 跑 npm run build 之后应出现");
   }

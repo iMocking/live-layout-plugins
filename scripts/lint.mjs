@@ -6,7 +6,7 @@
  * 可读的 PASS / FAIL 与下一步动作。这是「颜色单一来源」「无硬编码房间号」「无常驻动画」
  * 「无竖屏实现」「安装路径不引用 pnpm」的可执行证据（docs/04 A-01 / A-08 / A-09）。
  *
- * 扫描面 = 源码面。构建产物（apps/<app>/dist、packages/<pkg>/dist）由 scripts/lib/scan.mjs 的
+ * 扫描面 = 源码面。构建产物（仓库根 `dist/`、`packages/<pkg>/dist`）由 scripts/lib/scan.mjs 的
  * scanRepo 默认排除，理由见那里的注释（规则表被内联进产物会自污染）。
  *
  *   npm run lint          = prettier --check + 本脚本
@@ -47,7 +47,7 @@ function main() {
   lines.push("仓库扫描 scripts/lint.mjs");
   // **打印真正扫到的文件数**：一次静默的空扫描（0 文件）绝不能被误读为「全绿」。
   lines.push(
-    `  源码面扫描 ${scanned.length} 个文本文件；已排除构建产物 ${excluded.length} 个（apps/<app>/dist、packages/<pkg>/dist、node_modules）`,
+    `  源码面扫描 ${scanned.length} 个文本文件；已排除构建产物 ${excluded.length} 个（仓库根 dist/、packages/<pkg>/dist、node_modules）`,
   );
   lines.push(`  规则 ${SCAN_RULES.length} 条`);
   if (scanned.length === 0) {

@@ -25,7 +25,7 @@ import {
   parseCandidateRefId,
   timelineDigest,
   timelineEvents,
-} from "../dist/index.js";
+} from "../../../dist/gateway/index.js";
 
 const FIXED_NOW = 1_700_000_000_000;
 /**

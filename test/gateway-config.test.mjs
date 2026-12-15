@@ -17,7 +17,7 @@ import {
   effectiveFromConfig,
   effectiveView,
   validatePatch,
-} from "../apps/gateway/dist/index.js";
+} from "../dist/gateway/index.js";
 
 const base = () => effectiveFromConfig(undefined, "danmaku-filter.local.txt");
 /** 有效值的合法键集合：补丁不得往扁平结构上添新段（`audio` / `thresholds` 是契约形状，不是运行期形状） */
