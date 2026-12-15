@@ -8,6 +8,11 @@
  *
  * 取值范围一律**从共享包的字段表读**（`OVERLAY_CONFIG_FIELDS`），不在这里重写数字：
  * 阈值上限改一处就同时生效于配置校验与热加载校验，避免两套真相。
+ *
+ * 名单路径（REQ-46 / DEC-37 / AC-A-53）同一条道理：热改分支的形状判定复用字段表里已声明的
+ * `pattern` / `patternHint`（早先这里手写「是字符串 + 长度 ≤120」，把声明绕过了），装载再断言
+ * 解析后的真实路径落在 `configDir` 之内 —— 声明本身放行 `..` 与任意层级的 `/`（现盘实测见
+ * `test/gateway-filter.test.mjs`），所以「过一遍 pattern」不等于闭合，两条缺一不可。
  */
 import {
   DEFAULT_GIFT_COIN,
@@ -19,13 +24,16 @@ import {
   type OverlayConfig,
   type SourceKind,
 } from "@live-layout/shared/server";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 export interface FilterPatch {
   /** 只要求重读文件（ops 在界面外改了 txt 时用） */
   reload?: boolean;
-  /** 换名单文件（相对 config/ 或绝对路径） */
+  /**
+   * 换名单文件：相对 `config/` 的名字或子目录内路径（绝对路径只有在落在配置目录内、
+   * 且调用方传了 `configDir` 锚点时才可能被接受）；含 `..` 段一律拒（REQ-46 / AC-A-53）。
+   */
   path?: string;
 }
 
@@ -168,7 +176,10 @@ function forEachLeaf(
 const PATHS = new Set(PATCHABLE.map((p) => p.join(".")));
 
 /** 校验入站补丁：未知键与非法值都给字段级错误名（DEC-22 的代价项） */
-export function validatePatch(raw: unknown): {
+export function validatePatch(
+  raw: unknown,
+  opts: { configDir?: string } = {},
+): {
   issues: ConfigIssue[];
   leaves: [string[], unknown][];
 } {
@@ -227,11 +238,27 @@ export function validatePatch(raw: unknown): {
       if ("reload" in obj && typeof obj.reload !== "boolean") {
         issues.push(mkIssue("filter.reload", "type", "必须是布尔", "boolean", typeof obj.reload));
       }
-      if ("path" in obj && typeof obj.path !== "string") {
-        issues.push(mkIssue("filter.path", "type", "必须是字符串路径", "string", typeof obj.path));
-      }
-      if ("path" in obj && typeof obj.path === "string" && obj.path.length > 120) {
-        issues.push(mkIssue("filter.path", "max", "路径过长", "<=120 字符", obj.path.length));
+      if ("path" in obj) {
+        // 形状判定复用同一份声明（REQ-46）：checkLeaf 从字段表读 type / pattern / patternHint，
+        // 不在这里重写长度或正则 —— 重写就是 DEC-37 被拒项③（热改分支私有正则）。
+        const shape = checkLeaf(["filter", "path"], obj.path);
+        if (shape) {
+          issues.push(shape);
+        } else {
+          const confined = confineFilterPath(String(obj.path), opts.configDir);
+          if (!confined.ok) {
+            issues.push(
+              mkIssue(
+                "filter.path",
+                "pattern",
+                `名单路径越出配置目录：${confined.reason ?? "越界"}（${FILTER_PATH_HINT}）`,
+                FILTER_PATH_HINT,
+                // 回显补丁原值而不是解析结果：AC-A-53 要求拒绝文案里不出现绝对路径
+                String(obj.path),
+              ),
+            );
+          }
+        }
       }
     }
   }
@@ -278,8 +305,12 @@ function assign(effective: EffectiveRuntime, path: string[], value: unknown): vo
  * 把补丁合进有效值。返回 `restartSource`：换源 / 换种子 / 换阈值都需要重放时间线
  * （边界值礼物是围绕阈值算的，REQ-11 的「即时生效」因此表现为「重启数据源而不重启进程」）。
  */
-export function applyPatch(base: EffectiveRuntime, raw: unknown): PatchResult {
-  const { issues, leaves } = validatePatch(raw);
+export function applyPatch(
+  base: EffectiveRuntime,
+  raw: unknown,
+  opts: { configDir?: string } = {},
+): PatchResult {
+  const { issues, leaves } = validatePatch(raw, opts);
   if (issues.length > 0) return { ok: false, issues };
   const effective: EffectiveRuntime = {
     ...base,
@@ -293,6 +324,9 @@ export function applyPatch(base: EffectiveRuntime, raw: unknown): PatchResult {
   }
   const filterPatch = (raw as { filter?: FilterPatch }).filter;
   if (filterPatch?.path !== undefined) {
+    // 走到这里说明 filter.path 已过声明式形状校验 + 限域判定（validatePatch 里，先于任何写入）：
+    // 被拒的补丁在上面的 `issues.length > 0` 就返回了，effective.filterPath 不会被换成越界值
+    // ——「拒时配置不变」靠的是这个先后顺序，不是靠后面再回滚。
     effective.filterPath = filterPatch.path;
     changed.push("filter.path");
   }
@@ -343,6 +377,12 @@ export interface FilterLoadResult {
   loadedTs: number;
   lines: number;
   detail: string;
+  /**
+   * 限域判定的拒绝原因（REQ-46）。`/status` 的 filter 块**不列这个字段**（server.ts 的
+   * 状态形状是逐字段手写的），它是给装载方与测试用的可诊断位；面向运维的拒绝文案走
+   * `validatePatch` 的 issues —— 否则「目录外的真实文件」与「不存在」在可见输出上就有了差别。
+   */
+  refused?: FilterPathRefusal;
 }
 
 export function parseFilterList(
@@ -370,16 +410,159 @@ export function parseFilterList(
   return { terms, parseErrors, lines: lines.length };
 }
 
+/* ------------------------------------------------------------------ *
+ * 名单路径的限域（REQ-46 / DEC-37 / AC-A-53）
+ *
+ * 判定分两层，缺一层都不闭合：
+ *  1. **形状**：复用字段表声明的 `pattern` / `patternHint`（`packages/shared/src/config.ts`
+ *     的 `filter.path`）。声明侧现为 `^[A-Za-z0-9._/-]{1,120}\.txt$`，字符类里同时有 `.`
+ *     与 `/`，所以 `../../x.txt` 与以 `/` 起头的路径**本来就过得了正则**（本轮实测见
+ *     `test/gateway-filter.test.mjs`）—— 按裁决不收紧声明，收紧会让既有带子目录写法的
+ *     落盘配置当场失效（DEC-37 代价项）。
+ *  2. **落点**：解析后必须落在 `configDir` 之内。这一层才是把「本机文件存在性 oracle」
+ *     关掉的钥匙，因为 `/status` 的 filter 块回 `exists` / 条数 / 坏行行号 / 区分「不存在
+ *     vs 不可读」的 `detail`，读得到就读得到、读不到就静默按无名单运行（REQ-17 / REQ-27）。
+ *
+ * 锚点缺失时的退化口径（`configDir` 未传）：没有锚点就无从判断「落在其内」，于是只做
+ * **词法**判定 —— 含 `..` 段或绝对形态一律拒，相对且不含 `..` 的形制放行，把 realpath
+ * 那一层留给**有锚点的装载入口**（`server.ts` 调 `loadFilterList()` 时传 `paths.configDir`）。
+ * 生产链路上热改侧目前就是这条（`applyPatch` 的 `opts.configDir` 还没接上，已登记为待办），
+ * 但补丁值最终仍要过装载侧的完整判定才可能被读到，所以 oracle 在现盘已经关闭。
+ * ------------------------------------------------------------------ */
+
+/** 契约里名单路径的声明（唯一真相在共享包字段表，这里只读不重写） */
+const FILTER_PATH_FIELD = leaf("filter", "path");
+const FILTER_PATH_HINT = String(FILTER_PATH_FIELD?.patternHint ?? "以 .txt 结尾的相对路径");
+
+export type FilterPathRefusal = "outside-config-dir" | "no-anchor";
+
+export interface ConfinedFilterPath {
+  ok: boolean;
+  /** 通过时给读取用的路径；**被拒时为 null**，调用方不得拿被拒路径去读文件 */
+  resolved: string | null;
+  /** 词法解析结果（无论通过与否都给，供装载方回显同形结果；被拒时不会被用于读取） */
+  lexical: string;
+  refusal?: FilterPathRefusal;
+  /** 只给人看的短句：不含路径本身（AC-A-53 的「不回显解析后的绝对路径」） */
+  reason?: string;
+}
+
+/** 词法逃逸形制：任一段是 `..`（正斜杠与反斜杠都当分隔符，跨平台一致地判） */
+function hasDotSegment(path: string): boolean {
+  return path.split(/[\\/]/).some((seg) => seg === "..");
+}
+
+/**
+ * `child` 是否等于 `root` 或在其内。整段比较（`/cfg` 不算 `/cfg-x` 之内），
+ * win32 大小写不敏感（`C:\` 与 `c:\`、`CONFIG` 与 `config` 是同一个目录）。
+ */
+function isInside(child: string, root: string): boolean {
+  const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const c = fold(resolve(child));
+  const r = fold(resolve(root));
+  return c === r || c.startsWith(r + sep);
+}
+
+/**
+ * 目标常常**不存在**（「无名单」是合法态，不是错误），直接 realpath 会抛。
+ * 逐级向上找到最近的已存在祖先做 realpath，再把缺失段接回去 —— 符号链 / 目录 junction
+ * 藏在祖先里时，这一步才会把真实落点露出来；祖先也解析不到才退回词法路径。
+ */
+function realpathDeepest(target: string): string {
+  const missing: string[] = [];
+  let node = target;
+  for (let guard = 0; guard < 64; guard += 1) {
+    try {
+      const real = realpathSync(node);
+      return missing.length === 0 ? real : join(real, ...missing.reverse());
+    } catch {
+      const parent = dirname(node);
+      if (parent === node) break;
+      missing.push(basename(node));
+      node = parent;
+    }
+  }
+  return resolve(target);
+}
+
+/** 名单路径的限域判定（热改校验与装载共用同一个函数，免得两条入口两套规则） */
+export function confineFilterPath(path: string, configDir?: string): ConfinedFilterPath {
+  const anchored = typeof configDir === "string" && configDir.length > 0;
+  // 词法落点：绝对形态按自身解析（`/etc/x.txt` 在 win32 上落到当前盘根，不该当成 config 相对），
+  // 其余按「相对 config/」拼接；`./x.txt` 这类同目录写法是合法的，不计入逃逸。
+  const lexical = anchored
+    ? isAbsolute(path)
+      ? resolve(path)
+      : resolve(join(resolve(configDir!), path))
+    : resolve(path);
+  if (hasDotSegment(path)) {
+    return {
+      ok: false,
+      resolved: null,
+      lexical,
+      refusal: "outside-config-dir",
+      reason: "路径含上级目录段",
+    };
+  }
+  if (!anchored) {
+    return isAbsolute(path)
+      ? {
+          ok: false,
+          resolved: null,
+          lexical,
+          refusal: "no-anchor",
+          reason: "未提供配置目录锚点，绝对路径无从判定落点",
+        }
+      : { ok: true, resolved: path, lexical };
+  }
+  const root = realpathDeepest(resolve(configDir!));
+  if (!isInside(lexical, root)) {
+    return {
+      ok: false,
+      resolved: null,
+      lexical,
+      refusal: "outside-config-dir",
+      reason: "解析后落在配置目录之外",
+    };
+  }
+  const real = realpathDeepest(lexical);
+  if (!isInside(real, root)) {
+    return {
+      ok: false,
+      resolved: null,
+      lexical,
+      refusal: "outside-config-dir",
+      reason: "经符号链解析后落在配置目录之外",
+    };
+  }
+  return { ok: true, resolved: real, lexical };
+}
+
+/** 「读不到」与「被限域挡下」共用一句文案（AC-A-53：两种情形在可见输出上不可区分） */
+const FILTER_ABSENT_DETAIL = "名单文件不存在：按「无名单」运行";
+
 /** 名单装载：读不到文件是「无名单」状态，不是错误（REQ-27 的同一条不变量） */
 export function loadFilterList(
   path: string,
   opts: { now?: () => number; configDir?: string } = {},
 ): FilterLoadResult {
   const now = opts.now?.() ?? Date.now();
-  const resolved =
-    opts.configDir && !path.includes("/") && !path.includes("\\")
-      ? join(opts.configDir, path)
-      : path;
+  const confined = confineFilterPath(path, opts.configDir);
+  // 被拒时仍给出与「缺失」同形的结果对象：exists / terms / parseErrors / lines / detail 全部
+  // 与 ENOENT 分支一致；path 用词法解析结果（不 realpath、不进 detail、不带拒绝原因文案）。
+  const resolved = confined.resolved ?? confined.lexical;
+  if (!confined.ok) {
+    return {
+      path: resolved,
+      exists: false,
+      terms: [],
+      parseErrors: [],
+      loadedTs: now,
+      lines: 0,
+      detail: FILTER_ABSENT_DETAIL,
+      refused: confined.refusal,
+    };
+  }
   let text: string;
   try {
     text = readFileSync(resolved, "utf8");
@@ -392,8 +575,7 @@ export function loadFilterList(
       parseErrors: [],
       loadedTs: now,
       lines: 0,
-      detail:
-        code === "ENOENT" ? "名单文件不存在：按「无名单」运行" : `名单不可读：${String(code)}`,
+      detail: code === "ENOENT" ? FILTER_ABSENT_DETAIL : `名单不可读：${String(code)}`,
     };
   }
   const parsed = parseFilterList(text);

@@ -20,7 +20,13 @@ import { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { SCAN_RULES, looksLikeRealValue } from "@live-layout/shared/dev";
+import {
+  COLOR_LITERAL_ALLOW,
+  CSS_NAMED_COLOR,
+  SCAN_RULES,
+  colorLiteralHits,
+  looksLikeRealValue,
+} from "@live-layout/shared/dev";
 import { isBuildOutput } from "../scripts/lib/repo.mjs";
 import {
   BROWSER_SURFACE_PREFIX,
@@ -368,6 +374,168 @@ test("浏览器面常驻循环闸门：按档位生效，网关心跳靠分档�
       `一次性写法不该被常驻循环禁令判红：${benign}`,
     );
   }
+});
+
+/* ------------------------------------------------------------------ *
+ * 2.7 评审 F / G 项：var 回落的形制面、色值允许名单本身、误锚与不覆盖登记
+ * ------------------------------------------------------------------ */
+
+/**
+ * 两条新红证的弹药（一律运行时拼串，理由同 FAKE_FALLBACK：本文件在 source 作用域里）。
+ * - WS：`var(` 与属性名之间多打空格。2026-12-15 用户实测旧谓词 **no-hit** —— 那是真绕过。
+ * - NAMED：具名色写在回落位上。旧谓词只认 HEX / 函数式，与 color-single-source 有口径差。
+ */
+const FAKE_FALLBACK_WS = [
+  "rgb",
+  "a(",
+  "var(",
+  "  ",
+  "--lh-color-ink",
+  ",",
+  "  ",
+  "#",
+  "35E0",
+  "F2",
+  "))",
+].join("");
+const FAKE_NAMED_FALLBACK = ["fill: var(", "--lh-color-ink", ", ", "red", ")"].join("");
+
+test("var 回落闸门补形制：带空白的 HEX 回落与具名色回落都变红，五条对照臂不翻红（评审 G 项）", () => {
+  const rule = SCAN_RULES.find((r) => r.id === VAR_FALLBACK_RULE);
+  assert.ok(rule, `规则表里找不到 ${VAR_FALLBACK_RULE}`);
+  const caught = (text) =>
+    scanText(`${text}\n`, { scopes: [...rule.scopes], file: "apps/overlay/src/hud/hud.css" }).some(
+      (h) => h.ruleId === VAR_FALLBACK_RULE,
+    );
+
+  // 红证 1：同一条 HEX 回落，只是括号后带空白，也必须报（旧谓词整条漏判 = 零成本绕过）
+  assert.equal(caught(FAKE_FALLBACK_WS), true, `带空白的回落形制没被检出：${FAKE_FALLBACK_WS}`);
+  // 红证 2：颜色函数参数位上的具名色 —— 与 HEX 同一失效模式（invalid at computed-value time）
+  assert.equal(caught(FAKE_NAMED_FALLBACK), true, "具名色回落没被检出");
+  // 红证 3：裸 var + 具名色（外层没有颜色函数）—— 静默失效不成立，但仍是第二处色值来源
+  assert.equal(
+    caught(["stroke: var(", "--lh-color-ink", ", ", "blue", ")"].join("")),
+    true,
+    "裸 var 的具名色回落没被检出",
+  );
+
+  // 对照臂：数值 / 关键字 / 无回落色值的合法写法一条都不许翻红（收紧 ≠ 恒红）。
+  // 第三条把 rgb 与 a( 拆开拼：本文件在 color-single-source 的扫描面里，写全就会被自己判红。
+  const numericFallbackInColorFn = ["rgb", "a(", "var(--lh-alpha, 0.5), 1); }"].join("");
+  for (const benign of [
+    ".a { top: var(--lh-slot-metrics-x, 0); }",
+    ".a { display: var(--lh-unknown, none); }",
+    `.a { opacity: ${numericFallbackInColorFn}`,
+    ".a { color: var(--lh-color-ink, transparent); }",
+    ".a { background: color-mix(in srgb, var(--lh-color-surface) 62%, transparent); }",
+  ]) {
+    assert.equal(caught(benign), false, `合法写法被误判：${benign}`);
+  }
+
+  // 登记 1（**刻意不扩**，不是漏网）：三元回落 —— 色值不在首位。用户实测 no-hit 属实。
+  // 该写法本身不合 var() 的两参数文法，回落位摆没摆色值都会失效，属「写法错」而不是本条拦的
+  // 「假保险」；要拦就得数逗号，而数逗号的谓词会把同行两个独立 var 串成一条命中 ⇒ 假红源。
+  assert.equal(
+    caught(["fill: var(", "--lh-color-ink", ", 1px, ", "#", "35E0", "F2", ")"].join("")),
+    false,
+    "三元回落今日不报是选择，不是遗漏（见 scan-rules.ts 的边界说明）；红了就说明谓词改过，请同步注释",
+  );
+  // 登记 2（扫描器面，不是谓词面）：`var(` 与回落色值被换行分开时不报 —— scanText 逐行匹配。
+  // 修它要动扫描器的匹配窗口，超出本轮范围；此处把读数钉在案面上，免得读者以为已闭死。
+  const multiline = ["fill: var(", "\n  --lh-color-ink,", "\n  ", "#", "35E0", "F2", "\n)"].join(
+    "",
+  );
+  assert.equal(
+    scanText(multiline, { scopes: [...rule.scopes], file: "apps/overlay/src/hud/hud.css" }).some(
+      (h) => h.ruleId === VAR_FALLBACK_RULE,
+    ),
+    false,
+    "跨行形制今日不报（行级扫描的既有限制）；红了就说明扫描面变宽，请同步 scan-rules.ts",
+  );
+});
+
+test("具名色名单同源：var 回落与 CSS 具名色用同一套词（名单分叉就是两条闸门口径不一）", () => {
+  const rule = SCAN_RULES.find((r) => r.id === VAR_FALLBACK_RULE);
+  /** 取谓词源码里 `(?:red|blue|…)` 那一段 —— 两条规则各自内嵌，比较字面即可 */
+  const alt = (re) => (/\(\?:(red\|[^)]*)\)/.exec(re.source) ?? [])[1];
+  const fromVar = alt(rule.pattern);
+  const fromCss = alt(CSS_NAMED_COLOR);
+  assert.equal(
+    typeof fromVar === "string" && typeof fromCss === "string",
+    true,
+    "两条谓词里找不到具名色分组，这条同源锁已经空转",
+  );
+  assert.ok(fromVar.split("|").length >= 8, `具名色过少（${fromVar.split("|").length} 个）`);
+  assert.equal(fromVar, fromCss, "两边名单不一致：同一处写法 color-single-source 报、var 回落不报");
+});
+
+test("色值允许名单本身被锁住：两处且只有两处（评审 F 项）", () => {
+  assert.deepEqual(
+    [...COLOR_LITERAL_ALLOW],
+    ["packages/shared/src/tokens.ts", "apps/overlay/src/tokens/tokens.css"],
+    "名单是 colorLiteralHits 的**整文件**短路位：加一格等于给一个文件发免死牌，缩一格就打爆现盘",
+  );
+  // 短路确实按名单生效（否则上面只是在锁一个死常量）：同一行色值，名单内不报、名单外必报
+  const bomb = ["stroke: ", "#", "35", "E0", "F2", ";"].join("");
+  assert.deepEqual(
+    colorLiteralHits("packages/shared/src/tokens.ts", bomb),
+    [],
+    "tokens.ts 在允许名单内（仓库口径）",
+  );
+  assert.ok(
+    colorLiteralHits("apps/overlay/src/hud/hud.css", bomb).length >= 1,
+    "名单外的色值没被检出 —— 短路范围比名单大了",
+  );
+});
+
+test("溯源与登记：常驻循环锚在 AC-A-09，已知不覆盖写在注释里而不是豁免位（评审 H 项）", () => {
+  const rule = SCAN_RULES.find((r) => r.id === LOOP_RULE);
+  assert.ok(rule, `规则表里找不到 ${LOOP_RULE}`);
+  assert.equal(rule.trace.includes("AC-A-09"), true, "上屏零常驻循环的验收面是 AC-A-09");
+  assert.equal(
+    rule.trace.includes("AC-A-34"),
+    false,
+    "AC-A-34 是「非根路径静态托管」，与常驻循环无关 —— 误锚不许回来",
+  );
+  assert.deepEqual(
+    [...rule.exemptFiles],
+    [],
+    "不覆盖只许写在注释里登记；落成 exemptFiles 就是给闸门埋静默放行口",
+  );
+
+  // 「今日不咬」的可复跑读数：规则注释登记了 5 项，这里拆成 6 枚逐条实测（queueMicrotask
+  // 与 MessageChannel 各一枚）。红了不代表坏事（覆盖面变宽），但必须同步文档措辞。
+  const blind = [
+    ["自递归一次性定时器", "function tick(){ setTimeout(tick, 0); } tick();"],
+    ["别名取用后调用", ["const f = window.", "set", "Interval;", " f(tick, 1e3);"].join("")],
+    ["Worker 内循环", 'new Worker("loop.js").postMessage(1);'],
+    ["for(;;) 同步死循环", "for (;;) { step(); }"],
+    ["queueMicrotask 自续", "queueMicrotask(function s(){ queueMicrotask(s); });"],
+    [
+      "MessageChannel 回路",
+      "const ch = new MessageChannel(); ch.port1.onmessage = () => ch.port2.postMessage(0);",
+    ],
+  ];
+  const rows = [];
+  for (const [label, text] of blind) {
+    const hit = scanText(`${text}\n`, {
+      scopes: ["browser"],
+      file: "apps/overlay/src/main.ts",
+    }).some((h) => h.ruleId === LOOP_RULE);
+    rows.push(`  ${label.padEnd(22, " ")} → ${hit ? "HIT" : "MISS"}`);
+    assert.equal(
+      hit,
+      false,
+      `${label} 今日已被 ${LOOP_RULE} 咬到：登记面扩大了，请同步 docs/04 AC-A-09 与本文件头注释`,
+    );
+  }
+  const control = scanText(`${FAKE_TIMER}\n`, {
+    scopes: ["browser"],
+    file: "apps/overlay/src/main.ts",
+  }).some((h) => h.ruleId === LOOP_RULE);
+  assert.equal(control, true, "对照臂失效：调用形本身都不报了，上面那一排 MISS 就没有意义");
+  rows.push(`  ${"（对照）定时器调用形".padEnd(20, " ")} → ${control ? "HIT" : "MISS"}`);
+  console.log(`${LOOP_RULE} 今日不咬（登记，不是豁免）:\n${rows.join("\n")}`);
 });
 
 test("requiresRealValue 的判别力：占位值放行、真值形态拦下", () => {

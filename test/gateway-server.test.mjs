@@ -19,9 +19,9 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { WebSocket } from "ws";
 import { ENVELOPE_VERSION, toEnvelope } from "@live-layout/shared/server";
 import {
@@ -494,6 +494,165 @@ test("脏补丁：越界值、未知键、坏 filter 形状都只被拒绝，配
     await waitStatus(port, (b) => (b.config.feed.maxItems === 5 ? 5 : null), "feed.maxItems=5"),
     5,
   );
+});
+
+/**
+ * REQ-46 / AC-A-53 —— 越界名单路径在**真通路**上也被拒（不是只在单元层成立）。
+ *
+ * 生产调用点 `apps/gateway/src/server.ts:297` 是 `applyPatch(effective, patch)`，没传
+ * `configDir`，所以热改侧走的是限域函数的**词法退化口径**（含 `..` 段一律拒、绝对路径无从
+ * 判定落点也拒）；realpath 那一层由装载侧 `loadFilterList(…, { configDir })` 兜住。
+ * 两条形制在这里各测一次：`..` 开头**过得了契约声明**（`PATH_PATTERN` 的字符类含 `.` 与 `/`），
+ * 只有新加的落点层拦得住；Windows 盘符与反斜杠形式则由形状层先拦下（本用例一并记下，
+ * 免得读表的人以为三条反例走的是同一条代码路）。
+ */
+test("真 socket：越界名单路径被拒，/status 的 filter 块逐字段不动，合法相对名仍照常装载", async () => {
+  const { gw, port, paths } = await boot();
+  const { rec } = await handshaked(port, "ops");
+  const clientId = (await status(port)).transport.clients.find((c) => c.view === "ops").id;
+
+  // 弹药自证：目录外那份名单本来读得到（2 条有效规则），否则「读不到」是空断言
+  const outside = join(paths.repoRoot, "leaked.local.txt");
+  writeFileSync(outside, `${FAKE_NICK}\n观众乙\n`, "utf8");
+  assert.equal(readFileSync(outside, "utf8").trim().split("\n").length, 2, "夹具不可读 = 本条作废");
+  // 对照臂用的目录内名单
+  writeFileSync(join(paths.configDir, "names.e2e.local.txt"), `${FAKE_NICK}\n`, "utf8");
+
+  const before = (await status(port)).filter;
+  const pathBefore = (await status(port)).config.filter.path;
+  assert.equal(before.exists, false, "boot 时默认名单不存在，后面的同形比较才有内容");
+  assert.equal(
+    pathBefore,
+    paths.filterFile,
+    "boot 给的默认名单是**绝对路径**（paths.filterFile）—— 限域不得把它自己拦掉",
+  );
+
+  const escapes = [
+    "../leaked.local.txt",
+    "sub/../../leaked.local.txt",
+    resolve(paths.repoRoot, "leaked.local.txt"),
+  ];
+  for (const [i, pathValue] of escapes.entries()) {
+    const outcome = await gw.inbound(
+      clientId,
+      JSON.stringify({
+        v: ENVELOPE_VERSION,
+        seq: 30 + i,
+        ts: Date.now(),
+        source: UP,
+        type: "config.apply",
+        payload: { patch: { filter: { path: pathValue, reload: true } } },
+      }),
+    );
+    assert.deepEqual(outcome, { kind: "config", ok: false }, `${pathValue} 竟被接受`);
+  }
+
+  const after = await status(port);
+  assert.deepEqual(after.filter, before, "被拒的补丁不得让 filter 块任何字段动一下");
+  assert.equal(Object.hasOwn(after.filter, "refused"), false, "内部拒绝位不进状态端点");
+  assert.equal(
+    JSON.stringify(after.filter).includes("leaked"),
+    false,
+    "被拒路径的文件名或内容出现在状态端点的 filter 块里",
+  );
+  assert.equal(JSON.stringify(after).includes(FAKE_NICK), false, "名单内容不得从状态端点漏出");
+  assert.equal(after.config.filter.path, pathBefore, "被拒的补丁不得改写生效名单路径");
+  assert.equal(after.hub.counters.configApplied, 0);
+  assert.equal(after.hub.counters.configRejected, escapes.length);
+  assert.equal(after.hub.lastError.code, "config-apply");
+  assert.equal(rec.socket.readyState, WebSocket.OPEN, "越界路径是校验失败，不是策略违规");
+
+  // 对照臂：同一条连接随后仍能把目录内的合法相对名打进去（证明限域没把通路一起关掉）
+  rec.send({
+    v: ENVELOPE_VERSION,
+    seq: 40,
+    ts: Date.now(),
+    source: UP,
+    type: "config.apply",
+    payload: { patch: { filter: { path: "names.e2e.local.txt", reload: true } } },
+  });
+  const okView = await waitStatus(
+    port,
+    (b) => (b.filter.exists === true && b.filter.rules === 1 ? b.filter : null),
+    "目录内名单载入 1 条",
+  );
+  assert.equal(okView.skipped, 0);
+  assert.equal(okView.parseErrors.length, 0);
+  assert.equal((await status(port)).config.filter.path, "names.e2e.local.txt");
+});
+
+/**
+ * 接线锁（REQ-46 / DEC-37）：`apps/gateway/src/server.ts` 的 applyConfig 必须把
+ * `paths.configDir` 作为锚点传给 `applyPatch`。
+ *
+ * 为什么不用「配置目录内的绝对路径」来当这条臂：**Windows 上根本走不到限域层** ——
+ * `PATH_PATTERN` 的字符类不含 `:` 与反斜杠，任何盘符绝对形制先在形状层被拒，接不接线
+ * 读数都一样（POSIX 的 `/tmp/...` 形制才会落到落点层）。能同时跨平台证活接线的是
+ * **藏在配置目录里的目录链**：词法看着在内（相对名、无 `..` 段），只有 realpath 那一层
+ * 拦得住，而 realpath 需要锚点。
+ *   - 接线：`via-link/leaked.local.txt` 在补丁入口就被拒（字段级原因当场可见）；
+ *   - 摘线：热改侧退化到纯词法，这条补丁被判**接受**，随后装载侧才拒 ⇒ `configApplied=1`、
+ *     生效路径被改写、名单静默为空 —— 也就是本文件头注释点名的「读不到时按无名单运行」那
+ *     类静默失效。摘线复跑见回报的红证。
+ */
+test("真 socket：热改侧带 configDir 锚点（server.ts 接线锁）—— 目录链逃逸在补丁入口就被拒", async () => {
+  const { gw, port, paths } = await boot();
+  const { rec } = await handshaked(port, "ops");
+  const clientId = (await status(port)).transport.clients.find((c) => c.view === "ops").id;
+
+  // 夹具：名单文件在**目录外**，配置目录里只放一条指向那个目录的链。
+  const outside = join(paths.repoRoot, "outside-wired");
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, "leaked.local.txt"), `${FAKE_NICK}\n`, "utf8");
+  symlinkSync(outside, join(paths.configDir, "via-link"), "junction");
+  // 对照臂：同一目录里的真文件（接线不许把合法热改一起关掉）
+  writeFileSync(join(paths.configDir, "names.wired.local.txt"), `${FAKE_NICK}\n`, "utf8");
+
+  const escaped = join(paths.configDir, "via-link", "leaked.local.txt");
+  assert.equal(
+    escaped.startsWith(paths.configDir + sep),
+    true,
+    "词法前缀本该看着在内，否则这条臂测的就不是接线",
+  );
+  assert.equal(readFileSync(escaped, "utf8").trim(), FAKE_NICK, "不经限域时这条链读得到");
+
+  const before = await status(port);
+  const outcome = await gw.inbound(
+    clientId,
+    JSON.stringify({
+      v: ENVELOPE_VERSION,
+      seq: 50,
+      ts: Date.now(),
+      source: UP,
+      type: "config.apply",
+      payload: { patch: { filter: { path: "via-link/leaked.local.txt", reload: true } } },
+    }),
+  );
+  assert.deepEqual(outcome, { kind: "config", ok: false }, "锚点没传：目录链逃逸在热改侧被放行");
+  const rejected = await status(port);
+  assert.deepEqual(rejected.filter, before.filter, "被拒的补丁不得动 filter 块");
+  assert.equal(rejected.config.filter.path, before.config.filter.path, "生效路径不得被改写");
+  assert.equal(rejected.hub.counters.configApplied, 0, "接线生效时这条补丁不该计成已应用");
+  assert.equal(rejected.hub.counters.configRejected, 1);
+
+  // 对照臂：目录内的真文件照常热改成功（接线不是把热改入口整体关掉）
+  rec.send({
+    v: ENVELOPE_VERSION,
+    seq: 51,
+    ts: Date.now(),
+    source: UP,
+    type: "config.apply",
+    payload: { patch: { filter: { path: "names.wired.local.txt", reload: true } } },
+  });
+  assert.equal(
+    await waitStatus(
+      port,
+      (b) => (b.filter.exists === true && b.filter.rules === 1 ? b.filter.rules : null),
+      "目录内名单载入 1 条",
+    ),
+    1,
+  );
+  assert.equal((await status(port)).hub.counters.configApplied, 1);
 });
 
 /* ------------------------------------------------------------------ *

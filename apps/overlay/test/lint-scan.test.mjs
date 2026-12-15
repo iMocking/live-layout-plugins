@@ -203,7 +203,7 @@ test("反例：并入后的共享谓词对每种常驻形态都红（本地不�
   }
 });
 
-test("零数据静态层没有任何常驻动画 / 常驻循环（AC-A-34 / docs/02 §5）", () => {
+test("零数据静态层没有任何常驻动画 / 常驻循环（AC-A-09 / docs/02 §5）", () => {
   const bad = [];
   for (const f of files) {
     if (animRe().test(f.text)) bad.push(`${f.rel} → 共享规则 ${ANIM_RULE_ID}`);

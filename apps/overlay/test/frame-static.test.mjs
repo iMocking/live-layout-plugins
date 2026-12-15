@@ -45,6 +45,37 @@ function slotBboxes(markup) {
   return out;
 }
 
+/**
+ * 喂数据替换的锚（评审 E 项，2026-12-15）：`String.replace` 在**锚不命中时原样返回**，
+ * 于是「包围盒不变」变成 `after===before` 的恒真式 —— markup 一漂移这条就静默空转。
+ * 所以替换要过一道自检：结果必须真的动了，且动出来的是夹具值。
+ */
+const CELLS_ANCHOR = /<div class="lh-cells"[\s\S]*?<\/div>\n  <\/div>/;
+function feedCells(markup, loaded, fixture) {
+  const replaced = markup.replace(CELLS_ANCHOR, loaded);
+  return {
+    replaced,
+    anchorHit: replaced !== markup,
+    carriedFixture: replaced.includes(fixture),
+  };
+}
+
+/** 七格喂入夹具：7 位数字运行时拼（源码里留裸 7 连数字会撞 room-id-literal） */
+const BIG_LIKE = ["123", "456", "7"].join("");
+function loadedCellsMarkup() {
+  return hud.renderCells(
+    hud.withMetricValues({
+      likeTotal: BIG_LIKE,
+      guardCount: "88",
+      giftQualifiedCount: "9,999",
+      superChatCount: "1",
+      liveDuration: "10:59:59",
+      pinText: "这是一条明显超过单元格宽度的翻牌提问文本，用来证明文本长度不会推挤布局",
+      followCount: "0",
+    }),
+  );
+}
+
 /** 指标单元：值必须是空占位（em dash），不是 "0"、不是空白 */
 function placeholderViolations(markup) {
   const re = /<span class="lh-cell-value"[^>]*>([^<]*)<\/span>/g;
@@ -149,25 +180,36 @@ test("槽位几何只引用 --lh-slot-* 令牌变量（改令牌即可对位，T
 });
 
 test("喂入数据后包围盒逐像素不变：几何与文本无关（同宽同高断言）", () => {
-  const bigLike = ["123", "456", "7"].join(""); // 运行时拼，避免源码出现 7 连数字（room-id-literal）
-  const loaded = hud.renderCells(
-    hud.withMetricValues({
-      likeTotal: bigLike,
-      guardCount: "88",
-      giftQualifiedCount: "9,999",
-      superChatCount: "1",
-      liveDuration: "10:59:59",
-      pinText: "这是一条明显超过单元格宽度的翻牌提问文本，用来证明文本长度不会推挤布局",
-      followCount: "0",
-    }),
-  );
   // 值替换只发生在 .lh-cell-value 的文本上；section 的 data-bbox 一个字节都没变
   const before = slotBboxes(page);
-  const after = slotBboxes(page.replace(/<div class="lh-cells"[\s\S]*?<\/div>\n  <\/div>/, loaded));
-  assert.deepEqual(after, before);
-  assert.notEqual(loaded.indexOf(bigLike), -1, "夹具确实喂进去了");
+  const fed = feedCells(page, loadedCellsMarkup(), BIG_LIKE);
+  assert.equal(
+    fed.anchorHit,
+    true,
+    "喂数据的锚点没命中（.lh-cells 的 markup 漂移了）—— 这条已空转",
+  );
+  assert.equal(fed.carriedFixture, true, "替换结果里没有夹具值 = 替换发生在别处");
+  assert.notEqual(before.metrics, undefined, "页面上要读得到 metrics 槽的 data-bbox");
+  assert.deepEqual(slotBboxes(fed.replaced), before, "喂入数据后 data-bbox 不得漂移");
+  assert.notEqual(fed.replaced.indexOf(BIG_LIKE), -1, "夹具确实喂进去了");
   // 网格列数是固定 1fr，不随内容变化
   assert.match(page, /grid-template-columns: repeat\(7, 1fr\)/);
+});
+
+test("反例：喂数据锚点漂移时自检会红，不会退化成恒真（评审 E 项）", () => {
+  // 只改 .lh-cells 那个 div 的类名：锚点断了，但 section 的 data-bbox 一个字节都没动。
+  const drifted = page.replace('<div class="lh-cells"', '<div class="lh-cells lh-cells--v2"');
+  assert.notEqual(drifted, page, "构造漂移样本的锚点本身没命中（页面 markup 变了）");
+  const fed = feedCells(drifted, loadedCellsMarkup(), BIG_LIKE);
+  // 旧形制在这份样本上是**恒真**的：替换根本没发生，两侧读到的 bbox 自然「逐像素不变」。
+  assert.deepEqual(
+    slotBboxes(fed.replaced),
+    slotBboxes(drifted),
+    "没替换成功时读数当然相同 —— 这条正是空转的样子",
+  );
+  // 新加的两条自检必须把这种「相同」报出来（正向用例里断的是 true，这里是 false）：
+  assert.equal(fed.anchorHit, false, "漂移样本没能骗到 anchorHit 自检 = 它不是恒真的探针");
+  assert.equal(fed.carriedFixture, false, "夹具值没进替换结果却自称替换成功");
 });
 
 test("T-1.4 接缝：withMetricValues 未提供的键保持 em dash", () => {
@@ -319,7 +361,18 @@ function iconMarkupViolations(markup, expect) {
     if (!/focusable="false"/.test(attrs)) bad.push('图标 SVG 缺 focusable="false"');
     if (!/viewBox="0 0 24 24"/.test(attrs)) bad.push("图标 SVG 不是 24 网格 viewBox");
     if (/<text[\s>]/.test(inner)) bad.push("图标 SVG 里出现文本节点（图形不许自带字）");
-    if (/\s(?:fill|stroke)=/.test(attrs + inner)) bad.push("图标 SVG 上有内联 fill / stroke");
+    // 内联取色的来路不止属性位那一条（评审 D 项，2026-12-15）：
+    //   `fill="…"` / `stroke="…"` / `color="…"`（presentation attribute）与 `style="…"`
+    //   （内联样式压过 hud.css 的 currentColor 继承链，且色值就此变成第二处来源）。
+    // 刻意**不**拦 `stroke-width="9"` / `fill-rule="…"` / `stroke-linecap` 这类几何属性，两条理由：
+    //   1. 形状上它们不是取色 —— 颜色词后面跟的是连字符，谓词一放宽就会把假警报写进锁里；
+    //   2. 危害上它们也不构成旁路 —— presentation attribute 的优先级低于作者样式表，
+    //      icons.ts 的 renderMetricIcon 发出 `<path class="lh-ic-line">`，而 hud.css 的
+    //      `.lh-ic-line, .lh-ic-thin`（stroke-width / stroke-linecap 都在那里）压住它。
+    // 也就是说：拦取色词是拦「色值来源」，不是拦「SVG 上任何带值的属性」。
+    if (/\s(?:style\s*=|(?:fill|stroke|color)[\s=])/.test(attrs + inner)) {
+      bad.push("图标 SVG 上有内联取色（fill / stroke / color / style）");
+    }
   }
   return bad;
 }
@@ -456,12 +509,42 @@ test("反例：SVG 卫生检查抓得住裸文本、缺 aria-hidden、内联取�
       .length >= 3,
     "缺 aria-hidden / focusable + 出现 <text> 三样都得报",
   );
-  const inlinePaint = [
-    '<svg class="lh-cell-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path stroke="',
-    PLANT_HEX,
-    '" d="M0 0" /></svg>',
-  ].join("");
-  assert.ok(iconMarkupViolations(inlinePaint, 1).length > 0, "内联 stroke 取色必须报");
+  /** 一具合规的图标壳，反例只往里插被禁的取色来路 */
+  const shell = (child) =>
+    [
+      '<svg class="lh-cell-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">',
+      child,
+      "</svg>",
+    ].join("");
+  const bypassArms = [
+    ["属性位 stroke", `<path stroke="${PLANT_HEX}" d="M0 0" />`],
+    ["属性位 fill", `<path fill="${PLANT_HEX}" d="M0 0" />`],
+    ["属性位 color", `<path color="red" d="M0 0" />`],
+    ["内联 style（fill）", '<path style="fill:red" d="M0 0" />'],
+    ["内联 style（stroke，单引号）", "<path style='stroke:blue' d=\"M0 0\" />"],
+    ["svg 根上带 style", `<svg class="lh-cell-icon" style="color:${PLANT_HEX}"></svg>`],
+  ];
+  for (const [label, child] of bypassArms) {
+    assert.ok(
+      iconMarkupViolations(shell(child), 1).some((v) => /内联取色/.test(v)),
+      `${label} 是内联取色的旁路，必须被检出`,
+    );
+  }
+  // 对照臂（评审 D 项的另一半）：**几何属性不是取色旁路**。裸 `stroke-width="9"` 的颜色词
+  // 后面跟的是连字符，且类样式（.lh-ic-*）压得过 presentation attribute，不构成第二处色值来源。
+  // 没有这条对照，谓词会被写成「见 stroke 就报」的恒红闸门。
+  assert.deepEqual(
+    iconMarkupViolations(shell('<path stroke-width="9" fill-rule="evenodd" d="M0 0" />'), 1),
+    [],
+    "stroke-width / fill-rule 不该被当成内联取色",
+  );
+  // 现盘绿证：图标源码本身（不是渲染结果）也不许留取色字面，图标面 widening 后仍零命中。
+  const iconSrc = readFileSync(fileURLToPath(new URL("hud/icons.ts", SRC)), "utf8");
+  assert.deepEqual(
+    (iconSrc.match(/\s(?:style\s*=|(?:fill|stroke|color)[\s=])/g) ?? []).slice(0, 3),
+    [],
+    "apps/overlay/src/hud/icons.ts 里有内联取色形制",
+  );
 });
 
 test("反例：线宽/取色检查对裸像素线宽与色值描边都会红", () => {

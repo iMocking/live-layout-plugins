@@ -294,7 +294,11 @@ export async function startGateway(
 
   const inboundApi: InboundApi = {
     async applyConfig(patch: GatewayConfigPatch) {
-      const result = applyPatch(effective, patch);
+      // 传 configDir 是让热改侧的名单路径也过 realpath 限域（REQ-46 / DEC-37）：不传就只有
+      // 词法退化（拒 `..` 与绝对形制），于是「词法看着在目录内、realpath 却在目录外」的形制
+      // —— 目录链 / junction —— 在这里被判接受、到装载侧才拒，两条入口对同一个值给出相反
+      // 判定，就是不对称本身。装载侧带的是同一个锚点（下面重读名单那处）。
+      const result = applyPatch(effective, patch, { configDir: paths.configDir });
       if (!result.ok) return { ok: false, issues: result.issues };
       effective = result.effective;
       registry.setGiftCoin(effective.giftCoin);

@@ -173,14 +173,43 @@ const RESIDENT_ANIMATION_PATTERN = new RegExp(
  * color-single-source 只在允许名单外**发现色值**，判不出「色值待在回落位」这个失效模式，
  * 也管不到 color-single-source 自己的豁免位（生成的 tokens.css），所以两条闸门各管一面。
  *
- * 命中口径（只认色值，不拦合法回落）：var 起头 + 自定义属性名 + 逗号 + 首个标记是
- * HEX / rgb 系 / hsl 系函数。数值与关键字回落（`var(--x, 0)`、`var(--x, none)`）不报。
+ * 命中口径（只认色值，不拦合法回落）：var 起头 + 可选空白 + 自定义属性名 + 逗号 + **首个标记**是
+ * HEX / rgb 系 / hsl 系函数 / 11 个具名色（与 CSS_NAMED_COLOR 同一套名单，见下面那条锁）。
+ * 数值与关键字回落（`var(--x, 0)`、`var(--x, none)`）不报。
+ *
+ * 两处**刻意不扩**的边界（2026-12-15 实测后登记，不是漏网）：
+ *  1. **回落在第二位之后才出现色值**（三参数形：属性名、一个非色值 token、再一个色值）不报。
+ *     这种写法本身就不符合 var() 的两参数文法，替换后的整串都不是合法值 ⇒ 声明无论回落位上
+ *     摆没摆色值都会失效，属于「写法错了」而不是本条要拦的「假保险」。要拦就得数逗号，
+ *     而数逗号的谓词会把同行两个独立 var（第一个数值回落、第二个色值回落）串成一条命中，
+ *     换来的是假红 —— 判为误报源，不扩。
+ *  2. `transparent` / `currentColor` / `inherit` 这类关键字回落不报：它们是合法回落值，
+ *     也不是「第二处色值来源」（不绑定具体颜色）。
  * 形制一律拼串，理由同 CRLF_OR_BOM：本文件在 source 作用域且这条规则不设豁免，
  * 注释里写全就会被自己（以及 color-single-source）判红。
  */
 const HEX_BODY = ["[0-9a-fA-F]", "{3,8}"].join("");
-const VAR_OPEN = ["var\\s*\\(", "--[\\w-]+\\s*,\\s*"].join("");
-const COLOR_FALLBACK_HEAD = [`#${HEX_BODY}`, "rgba?\\s*\\(", "hsla?\\s*\\("].join("|");
+/**
+ * `var` 与属性名、括号与属性名之间都要容空白：`var( --x, #hex )`（同一行里多打空格）
+ * 早先整条漏判 —— 那是真绕过，零代价修掉，所以这里放 `\\s*` 而不是收紧名单。
+ *
+ * **行级限制（登记）**：本谓词与 scripts/lib/scan.mjs 的 scanText 一样按**单行**匹配，
+ * 所以 `var(` 与回落色值被换行分开时仍不报。改这点要动扫描器（跨行窗口），
+ * 不是这条规则的形状；由 `test/repo-scan.test.mjs` 的登记臂把读数钉在案面上。
+ */
+const VAR_OPEN = ["var\\s*\\(\\s*", "--[\\w-]+\\s*,\\s*"].join("");
+/**
+ * 具名色名单与 CSS_NAMED_COLOR **必须同一套**：两边名单分叉，就会出现「同一处写法
+ * color-single-source 报红、var-color-fallback 不报」的口径差。这条一致性由
+ * `test/repo-scan.test.mjs` 的「具名色名单同源」断言锁住（改一处就会红）。
+ */
+const NAMED_COLOR_ALT = "red|blue|green|white|black|gray|grey|cyan|magenta|yellow";
+const COLOR_FALLBACK_HEAD = [
+  `#${HEX_BODY}`,
+  "rgba?\\s*\\(",
+  "hsla?\\s*\\(",
+  `(?:${NAMED_COLOR_ALT})\\b`,
+].join("|");
 const VAR_COLOR_FALLBACK = new RegExp(`${VAR_OPEN}(?:${COLOR_FALLBACK_HEAD})`, "gi");
 
 /** 定时器常驻循环（set 与 Interval 相邻拼出）；RAF 复用上面那条的拼串 */
@@ -263,9 +292,22 @@ export const SCAN_RULES: readonly ScanRule[] = Object.freeze([
   rule({
     id: "browser-resident-loop",
     title: "浏览器实现面的常驻循环（定时器 / RAF）",
-    trace: "REQ-8 / DEC-6 / AC-A-34",
+    // AC-A-34 是「非根路径静态托管」，与常驻循环无关（2026-12-15 评审指出误锚）；
+    // 常驻循环的验收面是 AC-A-09 —— 上面那条动画规则用的也是它。
+    trace: "REQ-8 / DEC-6 / AC-A-09",
     // 只作用于 browser 档（apps/overlay/src/**）：Node 侧的网关心跳合法，靠**分档**排除，
     // 不靠 exemptFiles —— 给某个 app 写死豁免前缀等于把闸门换成装饰（见 scripts/lib/scan.mjs）。
+    //
+    // **已知不覆盖（登记，不是豁免）**：本条只认「`set` 与 `Interval` 相邻的调用形」与
+    // 「RAF 调用形」两种字面。以下常驻循环形态今日一律不咬，2026-12-15 逐条实测确认：
+    //   1. 自递归的一次性定时器（自己在回调里再调一次的 setTimeout 形态）；
+    //   2. 别名 / 属性取用后再调用（把全局函数塞进变量、间接调用）；
+    //   3. Worker / worker 线程内的循环（扫描面是源码文本，运行环境不在射程内）；
+    //   4. `for(;;)` 一类的同步死循环；
+    //   5. queueMicrotask 自续、MessageChannel 回路。
+    // 拦这些要么上 AST、要么真跑一遍，都不是文本闸门的分寸。**这条注释不构成放行**：
+    // 形态 1 / 2 若改成第 3 节那条动画规则的调用形（RAF 字面）仍会被咬，
+    // 且上屏面的常驻循环还有 REQ-8 的人工评审与 docs/02 §5 的动效预算兜着。
     scopes: ["browser"],
     pattern: BROWSER_LOOP_PATTERN,
     hint: "上屏面只能事件驱动：一次限时脉冲后回基线（docs/02 §5）；一次性 setTimeout / requestIdleCallback 不在禁令内",

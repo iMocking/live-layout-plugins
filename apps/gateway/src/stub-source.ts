@@ -224,7 +224,12 @@ export class StubSource implements RoomEventSource {
     // 幂等：重复 start 视为重启（先收尾再排程），不抛
     if (this.runningFlag) await this.stop();
     this.ctx = ctx;
-    this.enhancerEnabled = ctx.enhancer.enabled === true;
+    // ctx.enhancer 由契约保证必存（packages/shared/src/source.ts 的 SourceContext.enhancer，
+    // 双开关是 REQ-19 / DEC-11 的形状；生产侧唯一组装点是 server.ts 里 attachSource() 的
+    // `const context: SourceContext`，它从 effective.enhancer 逐字段填，不存在缺字段这条路径）。
+    // 这里不再写 `=== true`：那层比较把一个类型为 boolean 的字段当成「可能缺字段」来兜底，
+    // 等于在实现里私设一条契约外的宽松口径（缺字段应当当场报错，而不是静默按关闭跑）。
+    this.enhancerEnabled = ctx.enhancer.enabled;
     this.giftCoinValue = Math.max(1, Math.trunc(this.giftCoinValue));
     this.timeline = buildStubTimeline({ seed: ctx.seed, giftCoin: this.giftCoinValue });
     for (const handle of [...this.timers]) this.scheduler.clearTimeout(handle);
