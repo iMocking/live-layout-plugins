@@ -1,0 +1,14 @@
+# 统一换行与编码：Windows 上 Git Bash 的 sed/grep 会把 CRLF 误读为 LF，
+# 因此约定一律 LF + 无 BOM，并由 scripts/lint.mjs 扫描断言。
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false

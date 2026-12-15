@@ -1,0 +1,19 @@
+{
+  "name": "@live-layout/overlay",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "观众可见层（Vite + TypeScript SPA，不持密钥；docs/02 §2）。M0 只有令牌与画布骨架。",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@live-layout/shared": "*"
+  },
+  "devDependencies": {
+    "vite": "^7.3.8"
+  }
+}

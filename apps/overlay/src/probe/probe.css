@@ -1,0 +1,81 @@
+/*
+ * B-1 探针样式（docs/04 B-1；probe.ts 的对应层）。
+ * - 底色必须透明：探针的意义就是验证浏览器源的真 alpha（A-1）。
+ * - 「粗红边框」的红 = alert 令牌（偏红的达标强调色，REQ-4 单一来源；此处不写色值字面量）。
+ * - 令牌自定义属性由 src/probe/main.ts 导入 tokens.css 提供，本文件只用 var()。
+ */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+
+.lh-probe-stage {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--lh-canvas-w);
+  height: var(--lh-canvas-h);
+}
+
+.lh-probe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+}
+
+.lh-probe-bar {
+  fill: var(--lh-alert-fill);
+}
+
+.lh-probe-tick {
+  stroke: var(--lh-alert-fill);
+  stroke-width: var(--lh-line-hairline);
+}
+
+.lh-probe-tick-major {
+  stroke-width: var(--lh-line-thin);
+}
+
+.lh-probe-num {
+  fill: var(--lh-ink-fill);
+  font-size: var(--lh-font-xs);
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  text-anchor: middle;
+}
+
+.lh-probe-safe {
+  fill: none;
+  stroke: var(--lh-glow-pulse);
+  stroke-width: var(--lh-line-thin);
+  stroke-dasharray: 16 10;
+}
+
+.lh-probe-cross {
+  stroke: var(--lh-glow-pulse);
+  fill: var(--lh-glow-pulse);
+  stroke-width: var(--lh-line-thin);
+}
+
+.lh-probe-note {
+  fill: var(--lh-ink-fill);
+  font-size: var(--lh-font-sm);
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  text-anchor: middle;
+}
+
+.lh-probe-status {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + var(--lh-font-lg));
+  transform: translateX(-50%);
+  font-size: var(--lh-font-sm);
+  color: var(--lh-ink-fill);
+  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  white-space: nowrap;
+}

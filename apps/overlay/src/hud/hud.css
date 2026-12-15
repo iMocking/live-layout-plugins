@@ -1,0 +1,127 @@
+/*
+ * T-1.3 · HUD 槽位样式（docs/02 §5「槽位」：槽位是数据，几何全部取自生成的 --lh-slot-* 令牌）
+ *
+ * 反布局位移（AC-A-15 / REQ-14 / DEC-12）：
+ * - section 的 left/top/width/height 只引用 --lh-slot-{name}-*；
+ * - 指标单元是固定 1fr 网格 + min-width:0 + ellipsis，文本长度不改变包围盒；
+ * - T-1.4 数据绑定只替换 .lh-cell-value 的 textContent。
+ */
+.lh-slot {
+  position: absolute;
+  pointer-events: none;
+}
+
+.lh-slot--title {
+  left: var(--lh-slot-title-x);
+  top: var(--lh-slot-title-y);
+  width: var(--lh-slot-title-w);
+  height: var(--lh-slot-title-h);
+  z-index: var(--lh-slot-title-z);
+}
+
+.lh-slot--metrics {
+  left: var(--lh-slot-metrics-x);
+  top: var(--lh-slot-metrics-y);
+  width: var(--lh-slot-metrics-w);
+  height: var(--lh-slot-metrics-h);
+  z-index: var(--lh-slot-metrics-z);
+}
+
+.lh-slot--feed {
+  left: var(--lh-slot-feed-x);
+  top: var(--lh-slot-feed-y);
+  width: var(--lh-slot-feed-w);
+  height: var(--lh-slot-feed-h);
+  z-index: var(--lh-slot-feed-z);
+  background: var(--lh-surface-fill);
+}
+
+.lh-slot--status {
+  left: var(--lh-slot-status-x);
+  top: var(--lh-slot-status-y);
+  width: var(--lh-slot-status-w);
+  height: var(--lh-slot-status-h);
+  z-index: var(--lh-slot-status-z);
+}
+
+/* 槽位外壳装饰 svg：与 section 同宽同高，改槽位令牌时只动该槽位（REQ-5） */
+.lh-chrome {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+}
+
+.lh-ch-line {
+  fill: none;
+  stroke: var(--lh-frame-stroke);
+  stroke-width: var(--lh-line-thin);
+}
+
+.lh-ch-hair {
+  fill: none;
+  stroke: var(--lh-hairline-stroke);
+  stroke-width: var(--lh-line-hairline);
+}
+
+.lh-ch-panel {
+  fill: var(--lh-surface-alt-fill);
+  fill-opacity: var(--lh-alpha-scrim);
+  stroke: var(--lh-hairline-stroke);
+  stroke-width: var(--lh-line-hairline);
+}
+
+.lh-ch-dash {
+  fill: none;
+  stroke: var(--lh-hairline-stroke);
+  stroke-width: var(--lh-line-hairline);
+  stroke-dasharray: 6 4;
+}
+
+.lh-ch-dot {
+  fill: var(--lh-glow-soft);
+}
+
+/* 指标网格：列数由渲染层内联（数据来自白名单长度），单元格宽度 = 1fr，恒定 */
+.lh-cells {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  gap: var(--lh-radius-sm);
+  align-items: stretch;
+}
+
+.lh-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.lh-cell + .lh-cell {
+  border-left: var(--lh-line-hairline) solid var(--lh-hairline-stroke);
+}
+
+.lh-cell-label {
+  font-size: var(--lh-font-xs);
+  color: var(--lh-ink-dim-fill);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.lh-cell-value {
+  font-size: var(--lh-font-lg);
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--lh-ink-fill);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* 调试态的槽位名标签在 debug/debug.ts 线框层里，这里没有生产逻辑之外的节点 */

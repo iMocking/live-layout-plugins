@@ -1,0 +1,557 @@
+/**
+ * 广播中枢（T-1.2 / docs/02 §3.1、DEC-18、DEC-21 / REQ-12 / REQ-24 / REQ-25）
+ *
+ * 职责边界：
+ *   - **seq 在连接上**：§3.1 写的是「单连接内单调递增」，所以每条 envelope 发给某个连接前
+ *     由这里重编 seq；数据源自带的 seq 只用于源内调试。中枢另维护一个全局 `busSeq`
+ *     作为环形缓冲的索引，两者不要混为一谈。
+ *   - **同一事实喂两个视图**（REQ-25）：事件对所有连接广播**同一份内容**，
+ *     overlay / ops 的差异只体现在各自 DOM（DEC-2 的物理分区是渲染层的事，不是传输层的）。
+ *     阈值与名单的裁剪因此发生在客户端（T-1.5），而不是这里。
+ *   - **重连对齐**：`session.hello` 之后立刻补一条 `session.snapshot`，
+ *     其 `payload.seq` 等于该快照 envelope 自己的 seq，于是客户端可用
+ *     「下一条实时 envelope 的 seq === snapshot.seq + 1」断言自己没有漏帧。
+ *   - **一切畸形都是计数，不是断线**（REQ-24 / REQ-13）：未知 type、高版本、非 JSON、
+ *     方向不符一律静默忽略并计入状态。
+ */
+import {
+  CONTROL_TYPES,
+  ENVELOPE_VERSION,
+  SUPPORTED_ENVELOPE_VERSIONS,
+  classifyEnvelope,
+  toEnvelope,
+  type ConfigIssue,
+  type Envelope,
+  type LinkStatus,
+  type MetricMap,
+  type Normalized,
+  type ViewKind,
+} from "@live-layout/shared/server";
+import { GatewayLogger, silentLogger } from "./logging.js";
+import { candidateRefId } from "./timeline.js";
+import { effectiveView, type EffectiveRuntime, type GatewayConfigPatch } from "./runtime-config.js";
+
+export const HUB_RING_CAPACITY = 500;
+/** 每个视图只保留最新一条连接（DEC-21：本地 WS overlay / ops 各 1，最多 2） */
+export const MAX_CONNECTIONS_PER_VIEW = 1;
+/** 未声明 hello 的连接上限（探针、测试、刚握手到一半的页面） */
+export const MAX_UNDECLARED_CONNECTIONS = 2;
+
+export interface HubClient {
+  readonly id: number;
+  readonly remoteAddress: string;
+  view: ViewKind | null;
+  declaredVersion: number | null;
+  helloTs: number | null;
+  connectedTs: number;
+  lastSeenTs: number;
+  lastPongTs: number | null;
+  seq: number;
+  framesSent: number;
+  bytesQueued: number;
+  alive: boolean;
+  closed: boolean;
+  send(text: string): void;
+  close(code: number, reason: string): void;
+}
+
+export interface HubCounters {
+  receivedFromSource: number;
+  framesSent: number;
+  bytesSent: number;
+  eventsByType: Record<string, number>;
+  ignoredUnknownType: number;
+  ignoredBadVersion: number;
+  ignoredMalformed: number;
+  inboundMalformedJson: number;
+  inboundUnknownType: number;
+  helloMissing: number;
+  helloUnsupportedVersion: number;
+  connectionsReplaced: number;
+  connectionsRejectedBudget: number;
+  configApplied: number;
+  configRejected: number;
+  filterReloaded: number;
+  pinsApplied: number;
+  pinsUnknownRef: number;
+  heartbeatsSent: number;
+  statusMessages: number;
+}
+
+export interface RingEntry {
+  busSeq: number;
+  ts: number;
+  envelope: Envelope;
+  /** 事件类消息的载荷（控制类为 null） */
+  event: Normalized | null;
+}
+
+export interface HubOptions {
+  now?: () => number;
+  logger?: GatewayLogger;
+  getEffective: () => EffectiveRuntime;
+  getSourceStatus: () => LinkStatus;
+  getSourceMetrics: () => MetricMap;
+  capacity?: number;
+}
+
+export interface InboundConfigResult {
+  ok: boolean;
+  changed?: string[];
+  restartSource?: boolean;
+  issues?: ConfigIssue[];
+}
+
+export type InboundPinResult = { ok: true; envelope: Envelope } | { ok: false; reason: string };
+
+export interface InboundApi {
+  applyConfig(patch: GatewayConfigPatch): Promise<InboundConfigResult>;
+  pin(refId: string): InboundPinResult;
+}
+
+export type InboundOutcome =
+  | { kind: "hello"; view: ViewKind | null; v: number | null }
+  | { kind: "snapshot-sent"; seq: number }
+  | { kind: "config"; ok: boolean }
+  | { kind: "pin"; ok: boolean }
+  | { kind: "ignored"; reason: string }
+  | { kind: "malformed"; reason: string };
+
+function zeroCounters(): HubCounters {
+  return {
+    receivedFromSource: 0,
+    framesSent: 0,
+    bytesSent: 0,
+    eventsByType: {},
+    ignoredUnknownType: 0,
+    ignoredBadVersion: 0,
+    ignoredMalformed: 0,
+    inboundMalformedJson: 0,
+    inboundUnknownType: 0,
+    helloMissing: 0,
+    helloUnsupportedVersion: 0,
+    connectionsReplaced: 0,
+    connectionsRejectedBudget: 0,
+    configApplied: 0,
+    configRejected: 0,
+    filterReloaded: 0,
+    pinsApplied: 0,
+    pinsUnknownRef: 0,
+    heartbeatsSent: 0,
+    statusMessages: 0,
+  };
+}
+
+export class Hub {
+  readonly counters: HubCounters = zeroCounters();
+  private readonly clients = new Map<number, HubClient>();
+  private readonly anonymous = new Set<number>();
+  private readonly ring: RingEntry[] = [];
+  private readonly candidates = new Map<string, RingEntry>();
+  private readonly candidateOrdinal: Record<"chat.cmd" | "chat.raw", number> = {
+    "chat.cmd": 0,
+    "chat.raw": 0,
+  };
+  private busSeq = 0;
+  private lastPin: { refId: string; ts: number; busSeq: number } | null = null;
+  private lastError: { ts: number; code: string; detail: string } | null = null;
+  private sessionEndedTs: number | null = null;
+  private readonly now: () => number;
+  private readonly log: GatewayLogger;
+  private readonly capacity: number;
+
+  constructor(private readonly opts: HubOptions) {
+    this.now = opts.now ?? (() => Date.now());
+    this.log = opts.logger ?? silentLogger();
+    this.capacity = Math.max(20, opts.capacity ?? HUB_RING_CAPACITY);
+  }
+
+  /* ---------------- 连接生命周期 ---------------- */
+
+  /** socket 刚建立（还没 hello） */
+  addClient(client: HubClient): { ok: boolean; reason?: string } {
+    if (this.anonymous.size >= MAX_UNDECLARED_CONNECTIONS) {
+      this.counters.connectionsRejectedBudget += 1;
+      this.noteError("budget", `未声明 session.hello 的连接已达上限 ${MAX_UNDECLARED_CONNECTIONS}`);
+      return {
+        ok: false,
+        reason: `未声明 session.hello 的连接已达上限 ${MAX_UNDECLARED_CONNECTIONS}（DEC-21 的连接预算）`,
+      };
+    }
+    this.clients.set(client.id, client);
+    this.anonymous.add(client.id);
+    this.log.info("transport.ws", "连接建立", { clientId: client.id, view: "unannounced" });
+    return { ok: true };
+  }
+
+  removeClient(id: number, why: string): void {
+    const client = this.clients.get(id);
+    this.anonymous.delete(id);
+    if (!client) return;
+    this.clients.delete(id);
+    this.log.info("transport.ws", "连接关闭", { clientId: id, view: client.view ?? "unannounced", why });
+  }
+
+  clientCount(): number {
+    return this.clients.size;
+  }
+
+  /** 同视图只保留最新一条：刷新页面时「先释放再取」，而不是把新页面挡在门外（DEC-21） */
+  private enforceViewBudget(client: HubClient, view: ViewKind): void {
+    for (const other of [...this.clients.values()]) {
+      if (other === client || other.view !== view) continue;
+      this.clients.delete(other.id);
+      this.counters.connectionsReplaced += 1;
+      this.log.info("hub", "同视图新连接替换旧连接", {
+        view,
+        replacedClientId: other.id,
+        clientId: client.id,
+      });
+      other.closed = true;
+      try {
+        other.close(1000, "replaced-by-new-view-connection");
+      } catch {
+        /* 已经死了的 socket 关不掉不算错 */
+      }
+    }
+  }
+
+  /* ---------------- 出站 ---------------- */
+
+  /** 数据源事件 → 记账 → 按连接重编 seq 广播 */
+  broadcastEvent(envelope: Envelope): void {
+    this.counters.receivedFromSource += 1;
+    const ts = Number.isFinite(envelope.ts) && envelope.ts > 0 ? envelope.ts : this.now();
+    const entry = this.remember(ts, envelope);
+    if (!entry) return;
+    this.fanout(entry);
+    const payload = envelope.payload as { state?: string };
+    if (envelope.type === "metric.live" && payload.state === "started") {
+      // 候选编号按场次计，桩里编排好的 pin.ask 因此总能对上
+      this.candidateOrdinal["chat.cmd"] = 0;
+      this.candidateOrdinal["chat.raw"] = 0;
+      this.candidates.clear();
+      this.sessionEndedTs = null;
+    }
+    if (envelope.type === "metric.live" && payload.state === "ended") {
+      this.sessionEndedTs = ts;
+      this.broadcastControl("session.end", { reason: "LIVE_END" });
+    }
+  }
+
+  /** LinkStatus → `link.status` 控制 envelope（§3.1：控制类消息走同一条连接） */
+  publishStatus(status: LinkStatus): void {
+    this.counters.statusMessages += 1;
+    this.broadcastControl("link.status", {
+      degraded: status.degraded,
+      reasonCode: status.reasonCode ?? null,
+      status,
+    });
+    this.log.info("hub", status.degraded ? "链路降级" : "链路正常", {
+      state: status.state,
+      reasonCode: status.reasonCode ?? "none",
+    });
+  }
+
+  broadcastControl(type: string, payload: Record<string, unknown>): void {
+    const envelope: Envelope = {
+      v: ENVELOPE_VERSION,
+      seq: 0,
+      ts: this.now(),
+      source: "gateway",
+      type,
+      payload,
+    };
+    const entry = this.remember(envelope.ts, envelope);
+    if (!entry) return;
+    this.fanout(entry);
+  }
+
+  /** 只发给一条连接（快照） */
+  sendDirect(client: HubClient, type: string, payload: Record<string, unknown>, seq: number): void {
+    const envelope: Envelope = {
+      v: ENVELOPE_VERSION,
+      seq,
+      ts: this.now(),
+      source: "gateway",
+      type,
+      payload,
+    };
+    const text = JSON.stringify(envelope);
+    try {
+      client.send(text);
+      client.framesSent += 1;
+      client.seq = seq;
+      client.lastSeenTs = this.now();
+      this.counters.framesSent += 1;
+      this.counters.bytesSent += Buffer.byteLength(text, "utf8");
+    } catch (error) {
+      this.noteError("send-failed", `${type}: ${(error as Error).message}`);
+    }
+  }
+
+  private remember(ts: number, envelope: Envelope): RingEntry | null {
+    this.busSeq += 1;
+    const canonical: Envelope = { ...envelope, seq: this.busSeq };
+    // 网关自产消息也过自己的闸门：否则 AC-A-24「序列化为类型定义的合法实例」无从断言
+    const verdict = classifyEnvelope(canonical);
+    if (!verdict.accepted) {
+      this.counters.ignoredMalformed += 1;
+      this.noteError("self-envelope-rejected", verdict.detail);
+      return null;
+    }
+    const isControl = (CONTROL_TYPES as readonly string[]).includes(canonical.type);
+    const entry: RingEntry = {
+      busSeq: this.busSeq,
+      ts,
+      envelope: canonical,
+      event: isControl ? null : ({ t: canonical.type, ...(canonical.payload as object) } as Normalized),
+    };
+    this.ring.push(entry);
+    while (this.ring.length > this.capacity) this.ring.shift();
+    if (entry.event && (entry.event.t === "chat.cmd" || entry.event.t === "chat.raw")) {
+      const type = entry.event.t;
+      this.candidateOrdinal[type] += 1;
+      this.candidates.set(candidateRefId(type, this.candidateOrdinal[type]), entry);
+    }
+    return entry;
+  }
+
+  private fanout(entry: RingEntry): void {
+    const type = entry.envelope.type;
+    this.counters.eventsByType[type] = (this.counters.eventsByType[type] ?? 0) + 1;
+    for (const client of [...this.clients.values()]) {
+      if (client.closed) continue;
+      const perConnection: Envelope = { ...entry.envelope, seq: ++client.seq };
+      const text = JSON.stringify(perConnection);
+      try {
+        client.send(text);
+      } catch (error) {
+        this.noteError("send-failed", `${type}: ${(error as Error).message}`);
+        this.log.warn("transport.ws", "发送失败，关闭该连接", { clientId: client.id, type });
+        client.closed = true;
+        client.close(1011, "send-failed");
+        continue;
+      }
+      client.framesSent += 1;
+      client.lastSeenTs = this.now();
+      this.counters.framesSent += 1;
+      this.counters.bytesSent += Buffer.byteLength(text, "utf8");
+    }
+  }
+
+  /**
+   * session.snapshot 的载荷（全部已知指标 + 最近 N 条事件）。
+   * `seq` 由调用方给出：它就是快照 envelope 自己的连接内序号，
+   * 客户端据此判断「下一条实时消息是不是紧接其后」。
+   */
+  snapshotPayloadFor(clientId: number, seq: number): Record<string, unknown> {
+    const effective = this.opts.getEffective();
+    const window = Math.min(this.ring.length, Math.max(1, effective.opsBuffer));
+    const events = this.ring
+      .slice(-window)
+      .filter((e) => e.event !== null)
+      .map((e) => e.event as Normalized);
+    return {
+      seq,
+      metrics: { ...this.opts.getSourceMetrics() },
+      events,
+      // —— 网关侧扩展：契约里的 session.snapshot 没有这三项（已登记为缺口）——
+      config: effectiveView(effective),
+      link: this.opts.getSourceStatus(),
+      session: {
+        busSeq: this.busSeq,
+        buffered: this.ring.length,
+        window,
+        endedTs: this.sessionEndedTs,
+      },
+    };
+  }
+
+  /** 翻牌：把候选事件转成 pin.ask 事件（REQ-12 / DEC-19） */
+  buildPin(refId: string): InboundPinResult {
+    const candidate = this.candidates.get(refId);
+    if (!candidate || !candidate.event) {
+      return { ok: false, reason: `未知候选编号 ${refId || "(空)"}` };
+    }
+    const event = candidate.event;
+    if (event.t !== "chat.cmd" && event.t !== "chat.raw") {
+      return { ok: false, reason: "该候选不是提问类消息" };
+    }
+    const message: Normalized = { t: "pin.ask", actor: event.actor, text: event.text, refId };
+    const envelope = toEnvelope(message, { seq: 0, ts: this.now(), source: "gateway" });
+    return { ok: true, envelope };
+  }
+
+  /* ---------------- 入站 ---------------- */
+
+  /**
+   * 处理一条入站消息。返回判定结果，**永不抛**（抛就等于让页面断线）。
+   */
+  async handleInbound(clientId: number, raw: string, api: InboundApi): Promise<InboundOutcome> {
+    const client = this.clients.get(clientId);
+    if (!client) return { kind: "ignored", reason: "client-gone" };
+    client.lastSeenTs = this.now();
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch (error) {
+      this.counters.inboundMalformedJson += 1;
+      this.noteError("inbound-json", (error as Error).message);
+      this.log.warn("transport.ws", "入站消息不是合法 JSON，已忽略", {
+        clientId,
+        bytes: Buffer.byteLength(raw, "utf8"),
+      });
+      return { kind: "malformed", reason: "not-json" };
+    }
+
+    const verdict = classifyEnvelope(parsed);
+    if (!verdict.accepted) {
+      if (verdict.reason === "unsupported-version") this.counters.ignoredBadVersion += 1;
+      else if (verdict.reason === "unknown-type") this.counters.inboundUnknownType += 1;
+      else this.counters.inboundMalformedJson += 1;
+      this.log.warn("transport.ws", `入站 envelope 被忽略（${verdict.reason}）`, {
+        clientId,
+        detail: verdict.detail,
+      });
+      return { kind: "ignored", reason: verdict.reason };
+    }
+
+    const envelope = verdict.envelope as Envelope;
+    if (envelope.type === "session.hello") return this.applyHello(client, envelope);
+
+    if (envelope.type === "config.apply") {
+      const patch = (envelope.payload as { patch?: GatewayConfigPatch }).patch ?? {};
+      const result = await api.applyConfig(patch);
+      if (result.ok) {
+        this.counters.configApplied += 1;
+        if (patch.filter) this.counters.filterReloaded += 1;
+        this.log.info("config", "热加载已应用", {
+          clientId,
+          changed: (result.changed ?? []).join(","),
+          restartSource: result.restartSource === true,
+        });
+      } else {
+        this.counters.configRejected += 1;
+        const paths = (result.issues ?? []).map((i) => i.path).join(",");
+        this.noteError("config-apply", paths);
+        this.log.warn("config", "补丁被拒绝", { clientId, fields: paths });
+      }
+      return { kind: "config", ok: result.ok };
+    }
+
+    if (envelope.type === "action.pin") {
+      const refId = String((envelope.payload as { refId?: unknown }).refId ?? "");
+      const pinned = api.pin(refId);
+      if (pinned.ok) {
+        this.counters.pinsApplied += 1;
+        this.lastPin = { refId, ts: this.now(), busSeq: this.busSeq };
+        this.log.info("pin", "翻牌已广播", { clientId, refId });
+        this.broadcastEvent(pinned.envelope);
+      } else {
+        this.counters.pinsUnknownRef += 1;
+        this.noteError("pin-unknown-ref", pinned.reason);
+        this.log.warn("pin", "翻牌被忽略", { clientId, refId, detail: pinned.reason });
+      }
+      return { kind: "pin", ok: pinned.ok };
+    }
+
+    // 其余已知 type 都是下行方向；上行发过来不算错误，只计数并保持连接（REQ-24）
+    this.counters.inboundUnknownType += 1;
+    this.log.warn("transport.ws", "收到方向不符的已知类型，已忽略", { clientId, type: envelope.type });
+    return { kind: "ignored", reason: "wrong-direction" };
+  }
+
+  private applyHello(client: HubClient, envelope: Envelope): InboundOutcome {
+    const payload = envelope.payload as { view?: unknown; v?: unknown };
+    const view = payload.view === "overlay" || payload.view === "ops" ? payload.view : null;
+    const declaredVersion =
+      typeof payload.v === "number" && Number.isFinite(payload.v) ? payload.v : null;
+
+    if (view === null) {
+      this.counters.helloMissing += 1;
+      this.noteError("hello-view", "session.hello 的 view 不是 overlay / ops");
+      this.log.warn("transport.ws", "握手的 view 无法识别，按未声明处理", { clientId: client.id });
+    } else {
+      this.anonymous.delete(client.id);
+      client.view = view;
+      this.enforceViewBudget(client, view);
+    }
+    // 高于支持表的声明版本：连接继续服务，只计数（REQ-24「忽略并保持可用」）
+    if (declaredVersion !== null && !SUPPORTED_ENVELOPE_VERSIONS.includes(declaredVersion)) {
+      this.counters.helloUnsupportedVersion += 1;
+      this.log.warn("transport.ws", "客户端声明了不受支持的契约版本，网关继续服务", {
+        clientId: client.id,
+        declaredVersion,
+        supported: SUPPORTED_ENVELOPE_VERSIONS.join(","),
+      });
+    }
+    client.declaredVersion = declaredVersion;
+    client.helloTs = this.now();
+
+    const snapshotSeq = client.seq + 1;
+    const snapshot = this.snapshotPayloadFor(client.id, snapshotSeq);
+    this.sendDirect(client, "session.snapshot", snapshot, snapshotSeq);
+    this.log.info("transport.ws", "握手完成并补发快照", {
+      clientId: client.id,
+      view: view ?? "unannounced",
+      declaredVersion: declaredVersion ?? "none",
+      snapshotSeq,
+      events: (snapshot.events as Normalized[]).length,
+    });
+    return { kind: "snapshot-sent", seq: snapshotSeq };
+  }
+
+  /* ---------------- 观测 ---------------- */
+
+  private noteError(code: string, detail: string): void {
+    this.lastError = { ts: this.now(), code, detail };
+  }
+
+  clientSummaries(): Record<string, unknown>[] {
+    const now = this.now();
+    return [...this.clients.values()].map((c) => ({
+      id: c.id,
+      view: c.view ?? "unannounced",
+      declaredVersion: c.declaredVersion ?? null,
+      hello: c.helloTs !== null,
+      connectedSec: Math.max(0, Math.floor((now - c.connectedTs) / 1000)),
+      sinceLastPongSec: c.lastPongTs === null ? null : Math.max(0, Math.floor((now - c.lastPongTs) / 1000)),
+      sinceHelloSec: c.helloTs === null ? null : Math.max(0, Math.floor((now - c.helloTs) / 1000)),
+      seq: c.seq,
+      framesSent: c.framesSent,
+      bytesQueued: c.bytesQueued,
+      alive: c.alive,
+    }));
+  }
+
+  stats(): Record<string, unknown> {
+    return {
+      busSeq: this.busSeq,
+      buffered: this.ring.length,
+      capacity: this.capacity,
+      candidates: this.candidates.size,
+      candidateRefIds: [...this.candidates.keys()],
+      counters: { ...this.counters, eventsByType: { ...this.counters.eventsByType } },
+      lastPin: this.lastPin,
+      lastError: this.lastError,
+      sessionEndedTs: this.sessionEndedTs,
+      connections: this.clientCount(),
+      budget: { perView: MAX_CONNECTIONS_PER_VIEW, undeclared: MAX_UNDECLARED_CONNECTIONS },
+    };
+  }
+
+  /** 最近若干条（测试与 ops 面板用） */
+  recent(n: number): RingEntry[] {
+    return this.ring.slice(-n);
+  }
+
+  ringEvents(): Normalized[] {
+    return this.ring.filter((e) => e.event !== null).map((e) => e.event as Normalized);
+  }
+
+  candidateIds(): string[] {
+    return [...this.candidates.keys()];
+  }
+}

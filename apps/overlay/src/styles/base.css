@@ -1,0 +1,33 @@
+/*
+ * T-1.3 · 画布基线样式（docs/02 §5、REQ-5 / REQ-14 / DEC-4 / docs/04 B-1 前置）
+ * - 背景必须透明：直播姬浏览器源要把下层游戏画面透出来（A-1 探针的前提）。
+ * - 无滚动条、无重排：画布固定 1920×1080，窄视口只做等比缩放（letterbox.ts）。
+ * - 这里不出现任何色值字面量；颜色一律走 tokens.css 生成的自定义属性（REQ-4）。
+ */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+}
+
+body {
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--lh-ink-fill);
+  text-rendering: optimizeLegibility;
+}
+
+/* 画布本体：由 --lh-canvas-* 令牌定尺寸，JS 只写 transform（等比缩放），不写宽高 */
+#stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--lh-canvas-w);
+  height: var(--lh-canvas-h);
+  margin-left: calc(var(--lh-canvas-w) / -2);
+  margin-top: calc(var(--lh-canvas-h) / -2);
+  transform-origin: 50% 50%;
+}

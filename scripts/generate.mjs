@@ -1,0 +1,85 @@
+/**
+ * 派生文件生成器（T-0.2 / T-0.4）
+ *
+ * 令牌 → overlay 的 CSS 自定义属性；配置字段表 → 不含真实值的示例配置与示例密钥文件。
+ * 单一来源都在 `packages/shared/src`，这里的三个产物一律**不许手改**（文件头有 GENERATED 标记）。
+ *
+ *   node scripts/generate.mjs          写入
+ *   node scripts/generate.mjs --check  只比对，漂移则退出码 1（lint/test 用它）
+ *
+ * 不用脚手架工具：docs/02 DEC-14 要「脚本，不是编排」。
+ */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  exampleConfigDocument,
+  exampleSecretsDocument,
+  renderTokensCss,
+} from "@live-layout/shared/server";
+import { REPO_ROOT } from "./lib/repo.mjs";
+
+/** 产物清单：相对路径 → 生成函数 */
+export const ARTIFACTS = [
+  {
+    rel: "apps/overlay/src/tokens/tokens.css",
+    label: "overlay CSS 自定义属性（令牌唯一出口，REQ-4）",
+    render: () => renderTokensCss(),
+  },
+  {
+    rel: "config/overlay.config.example.json",
+    label: "示例配置（逐字段说明、无真实值，T-0.4）",
+    render: () => `${JSON.stringify(exampleConfigDocument(), null, 2)}\n`,
+  },
+  {
+    rel: "config/secrets.example.json",
+    label: "示例密钥文件（只有占位符，真值不进仓库，REQ-1）",
+    render: () => `${JSON.stringify(exampleSecretsDocument(), null, 2)}\n`,
+  },
+];
+
+function current(abs) {
+  try {
+    return readFileSync(abs, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+export function check() {
+  const drift = [];
+  for (const a of ARTIFACTS) {
+    const abs = join(REPO_ROOT, a.rel);
+    const want = a.render();
+    const got = current(abs);
+    if (got === null) drift.push({ ...a, why: "文件不存在" });
+    else if (got !== want) drift.push({ ...a, why: "内容与 shared 的令牌/字段表不一致" });
+  }
+  return drift;
+}
+
+function main() {
+  const asCheck = process.argv.includes("--check");
+  if (!asCheck) {
+    for (const a of ARTIFACTS) {
+      const abs = join(REPO_ROOT, a.rel);
+      mkdirSync(dirname(abs), { recursive: true });
+      writeFileSync(abs, a.render(), "utf8");
+      console.log(`written ${a.rel}  ${a.label}`);
+    }
+    console.log(`\n共 ${ARTIFACTS.length} 个派生文件。改令牌或配置字段表后重新运行 npm run gen。`);
+    return 0;
+  }
+
+  const drift = check();
+  if (drift.length === 0) {
+    console.log(`[PASS] 派生文件与 shared 的单一来源一致（${ARTIFACTS.length} 个）`);
+    return 0;
+  }
+  for (const d of drift) console.log(`[FAIL] ${d.rel} ${d.why}`);
+  console.log("\n下一步：npm run gen 重新生成；不要手改产物。");
+  return 1;
+}
+
+if (process.argv[1] && process.argv[1].replace(/\\/g, "/").endsWith("scripts/generate.mjs")) {
+  process.exitCode = main();
+}

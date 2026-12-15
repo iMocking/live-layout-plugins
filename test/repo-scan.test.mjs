@@ -1,0 +1,275 @@
+/**
+ * T-0.5 负向扫描本身的可信度（docs/03 T-0.5 / 闸门 G0，REQ-1 / REQ-21 / AC-A-01 / AC-A-25）
+ *
+ * 这个文件管两件事，缺一不可：
+ *
+ * 1. **绿**：仓库源码面（作者手写文件）上，房间号形态与密钥形态的字面量命中必须是 0。
+ * 2. **红得起来**：一次永远不会变红的扫描不是闸门。这里既在内存里为**每一条规则**植入
+ *    一个样本并要求命中（规则不会被静默写坏或写空），也在仓库外的临时目录里植入
+ *    假房间号 / 假密钥，用同一个 `scanRepo()` 走一遍真实文件路径，要求命中后再删除。
+ *
+ * 顺带把 DEFECT 1 的修法钉住：文本扫描的事实来源是源码面，构建产物被显式排除，
+ * 且真正扫到的文件数必须非零 —— 否则「0 命中」可能只是「0 文件」。
+ *
+ * 注意：本文件自己就在 source 作用域里。所有看起来违规的样本都是**运行时拼出来的**，
+ * 源码里不留任何连续的字面量（这也是本工程一贯的写法，见 scripts/lib/repo.mjs 头注释）。
+ */
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { SCAN_RULES, looksLikeRealValue } from "@live-layout/shared/dev";
+import { isBuildOutput } from "../scripts/lib/repo.mjs";
+import { scanRepo, scanText, scopesOf } from "../scripts/lib/scan.mjs";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const scratch = [];
+
+after(() => {
+  while (scratch.length > 0) rmSync(scratch.pop(), { recursive: true, force: true });
+});
+
+/** 6~10 位纯数字（房间号形态）——拼出来，别在本文件里留裸数字 */
+const FAKE_ROOM_ID = ["7", "5", "1", "8", "0", "0", "1"].join("");
+/** 密钥形态的赋值右值：字母 + 数字、长度 ≥ 6，长得像真 access_secret */
+const FAKE_SECRET = ["f4", "ce", "b7", "d1", "e9"].join("");
+const SECRET_KEY = ["access", "secret"].join("_");
+const ROOM_KEY = ["room", "id"].join("_");
+/** 28 字符以上的字母数字混合串（高熵 token 形态） */
+const FAKE_HIGH_ENTROPY = ["a1b2", "c3d4", "e5f6", "a7b8", "c9d0", "e1f2", "a3b4", "c5"].join("");
+/** 竖屏形态（本文件在 source 作用域里，所以一律运行时拼接） */
+const FAKE_TALL = ["1080", "x", "1920"].join("");
+const FAKE_WORD = ["port", "rait"].join("");
+/** 竖屏那条规则的 id 本身含同一个词，所以 id 也要拼出来 —— 这就是「规则会扫到自己名字」的那个坑 */
+const PORTRAIT_RULE = `${FAKE_WORD}-layout`;
+/** 常驻循环动画声明 */
+const FAKE_LOOP = ["animation-iteration-cou", "nt: infin", "ite"].join("");
+/** 非 npm 包管理器名（DEC-14 / A-9） */
+const FAKE_PM = ["pn", "pm"].join("");
+
+/** 仓库外临时夹具：本文件的所有负例都在这里，跑完即删 */
+function tempDir(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  scratch.push(dir);
+  assert.equal(
+    resolve(dir).startsWith(resolve(REPO_ROOT) + (process.platform === "win32" ? "\\" : "/")),
+    false,
+    "临时夹具必须落在仓库外，否则会污染扫描面",
+  );
+  return dir;
+}
+
+/* ------------------------------------------------------------------ *
+ * 1. 源码面必须是绿的
+ * ------------------------------------------------------------------ */
+
+test("源码面扫描非空：真的扫到了文件，构建产物全部排除在外", () => {
+  const { scanned, excluded } = scanRepo();
+  assert.ok(scanned.length >= 40, `扫描面过窄（${scanned.length} 个文件），闸门不可信`);
+  assert.ok(
+    scanned.every((f) => !isBuildOutput(f.rel)),
+    "扫描面里不该有构建产物",
+  );
+  assert.ok(
+    excluded.every((rel) => isBuildOutput(rel)),
+    "excluded 只能包含构建产物路径",
+  );
+  // 手写面的关键目录一个都不能少，否则「绿」来自漏扫
+  const roots = new Set(scanned.map((f) => f.rel.split("/")[0]));
+  for (const need of ["apps", "packages", "scripts", "config", "docs", "test"]) {
+    assert.ok(roots.has(need), `扫描面缺少 ${need}/ —— 检查 scripts/lib/repo.mjs 的遍历`);
+  }
+  const sharedSrc = scanned.filter((f) => f.rel.startsWith("packages/shared/src/"));
+  assert.ok(sharedSrc.length >= 10, "packages/shared/src 没有被完整扫到");
+});
+
+test("房间号 / 密钥形态字面量在源码面命中为 0（AC-A-01）", () => {
+  const { findings } = scanRepo();
+  const literal = findings.filter(
+    (h) => h.ruleId === "room-id-literal" || h.ruleId === "secret-shaped-literal",
+  );
+  assert.deepEqual(literal, [], `仓库里不应有裸房间号 / 裸密钥：${JSON.stringify(literal)}`);
+  const shapes = findings.filter((h) => h.ruleId === "high-entropy-token");
+  assert.deepEqual(shapes, [], `仓库里不应有疑似密钥的长随机串：${JSON.stringify(shapes)}`);
+});
+
+test("源码面全部规则零命中（G0 的完整口径，不只是字面量两条）", () => {
+  const { findings } = scanRepo();
+  assert.deepEqual(findings, [], `仓库扫描必须全绿：${JSON.stringify(findings.slice(0, 8))}`);
+});
+
+test("构建产物的排除是真的排除了，不是碰巧没产物", () => {
+  const root = tempDir("llp-dist-");
+  mkdirSync(join(root, "apps", "overlay", "dist", "assets"), { recursive: true });
+  mkdirSync(join(root, "apps", "overlay", "src"), { recursive: true });
+  const line = `export const stageNumber = ${FAKE_ROOM_ID};\n`;
+  writeFileSync(join(root, "apps", "overlay", "dist", "assets", "index-x.js"), line, "utf8");
+  writeFileSync(join(root, "apps", "overlay", "src", "main.ts"), line, "utf8");
+  assert.equal(isBuildOutput("apps/overlay/dist/assets/index-x.js"), true);
+  assert.equal(isBuildOutput("apps/overlay/src/main.ts"), false);
+  assert.equal(isBuildOutput("packages/shared/dist/index.js"), true);
+  assert.equal(isBuildOutput("packages/shared/src/index.ts"), false);
+
+  const { findings, scanned, excluded } = scanRepo({ root });
+  const rels = scanned.map((f) => f.rel);
+  assert.ok(rels.includes("apps/overlay/src/main.ts"), "源码面要扫到");
+  assert.equal(
+    rels.some((r) => r.includes("/dist/")),
+    false,
+    "产物面不该扫到",
+  );
+  assert.deepEqual(excluded, ["apps/overlay/dist/assets/index-x.js"]);
+  assert.deepEqual(
+    findings.map((h) => h.file),
+    ["apps/overlay/src/main.ts"],
+    "同一段内容：源码里报、产物里不报，才说明排除生效且规则本身能红",
+  );
+});
+
+/* ------------------------------------------------------------------ *
+ * 2. 每条规则都红得起来（内存样本）
+ * ------------------------------------------------------------------ */
+
+const SAMPLES = {
+  "room-id-literal": `const stageNumber = ${FAKE_ROOM_ID};\n`,
+  "secret-shaped-literal": `${SECRET_KEY} = "${FAKE_SECRET}"\n`,
+  "high-entropy-token": `const blob = "${FAKE_HIGH_ENTROPY}";\n`,
+  "crlf-or-bom": "first\r\nsecond",
+  "resident-infinite-animation": `.a { ${FAKE_LOOP}; }\n`,
+  [PORTRAIT_RULE]: `const ratio = "${FAKE_TALL}"; // ${FAKE_WORD}\n`,
+  "pnpm-in-setup-path": `{ "scripts": { "i": "${FAKE_PM} install" } }\n`,
+};
+
+test("规则表结构可依赖：每条都有 id / 中文说明 / 溯源 / 作用域 / 提示", () => {
+  assert.ok(SCAN_RULES.length >= 7, "规则条数不该变少");
+  const ids = new Set();
+  for (const r of SCAN_RULES) {
+    assert.match(r.id, /^[a-z][a-z0-9-]+$/, `规则 id 形态不对：${r.id}`);
+    assert.equal(ids.has(r.id), false, `规则 id 重复：${r.id}`);
+    ids.add(r.id);
+    assert.ok(r.title.length >= 4, `${r.id} 缺标题`);
+    assert.ok(r.hint.length >= 8, `${r.id} 缺可执行提示`);
+    assert.match(r.trace, /REQ|AC|DEC|docs|editorconfig/, `${r.id} 没有溯源`);
+    assert.ok(r.scopes.length >= 1, `${r.id} 没有任何作用域，永远不会命中`);
+    assert.ok(r.pattern instanceof RegExp && r.pattern.global, `${r.id} 的 pattern 要是全局正则`);
+  }
+  for (const need of Object.keys(SAMPLES)) {
+    assert.ok(ids.has(need), `规则缺失：${need}`);
+  }
+});
+
+test("每条规则对植入样本都真的变红（扫不红的规则不是闸门）", () => {
+  for (const rule of SCAN_RULES) {
+    const sample = SAMPLES[rule.id];
+    assert.ok(sample !== undefined, `没有为 ${rule.id} 准备反例样本，无法证明它红得起来`);
+    const hits = scanText(sample, { scopes: [...rule.scopes], file: "<planted>" });
+    assert.ok(
+      hits.some((h) => h.ruleId === rule.id),
+      `${rule.id} 对它自己的样本没反应：${JSON.stringify(hits)}`,
+    );
+  }
+});
+
+test("豁免只给规则表自己的源码，普通源码同样本照样红", () => {
+  const sample = `const ratio = "${FAKE_TALL}"; // ${FAKE_WORD}\n`;
+  assert.ok(
+    scanText(sample, { scopes: ["source"], file: "apps/overlay/src/whatever.ts" }).some(
+      (h) => h.ruleId === PORTRAIT_RULE,
+    ),
+    "普通源码文件要命中",
+  );
+  assert.deepEqual(
+    scanText(sample, { scopes: ["source"], file: "packages/shared/src/scan-rules.ts" }),
+    [],
+    "规则表自己的源码必须豁免，否则规则只能靠删自己才过",
+  );
+});
+
+test("requiresRealValue 的判别力：占位值放行、真值形态拦下", () => {
+  assert.equal(looksLikeRealValue(`<你的${SECRET_KEY}>`), false);
+  assert.equal(looksLikeRealValue("primary"), false);
+  assert.equal(looksLikeRealValue(""), false);
+  assert.equal(looksLikeRealValue(FAKE_SECRET), true);
+  const benign = `${ROOM_KEY}: "primary",\n`;
+  assert.deepEqual(
+    scanText(benign, { scopes: ["source"], file: "<inline>" }).filter(
+      (h) => h.ruleId === "secret-shaped-literal",
+    ),
+    [],
+    `引用名不该被判成密钥：${benign}`,
+  );
+});
+
+/* ------------------------------------------------------------------ *
+ * 3. 仓库外临时文件植入假值 —— 真的被抓到，然后删掉
+ * ------------------------------------------------------------------ */
+
+test("仓库外的假凭据被同一个扫描器抓到（负例走真实文件路径）", () => {
+  const root = tempDir("llp-plant-");
+  mkdirSync(join(root, "config"), { recursive: true });
+  const planted = {
+    room: { idRef: FAKE_ROOM_ID, codeRef: FAKE_SECRET },
+    _doc: { "room.idRef": "这里塞的是真值，应该被扫出来" },
+  };
+  writeFileSync(
+    join(root, "config", "overlay.config.local.json"),
+    JSON.stringify(planted, null, 2),
+    "utf8",
+  );
+  writeFileSync(join(root, "leak.md"), `${SECRET_KEY} = "${FAKE_SECRET}"\n`, "utf8");
+
+  assert.deepEqual(scopesOf("config/overlay.config.local.json", "{}"), ["config"]);
+
+  const { findings, scanned } = scanRepo({ root });
+  assert.equal(scanned.length, 2);
+  const byRule = new Set(findings.map((h) => h.ruleId));
+  assert.ok(byRule.has("room-id-literal"), `假房间号没被抓到：${JSON.stringify(findings)}`);
+  assert.ok(byRule.has("secret-shaped-literal"), `假密钥没被抓到：${JSON.stringify(findings)}`);
+  assert.ok(
+    findings.some((h) => h.file === "config/overlay.config.local.json" && h.line > 0),
+    "命中要带可定位的文件与行号",
+  );
+  assert.ok(
+    findings.every((h) => typeof h.hint === "string" && h.hint.length > 0),
+    "每条命中都要给出修复提示",
+  );
+
+  rmSync(root, { recursive: true, force: true });
+  assert.equal(existsSync(root), false, "夹具用完要真的删掉，别把假凭据留在临时目录里");
+  assert.equal(scratch.includes(root), true, "删之前它一直在待清理清单里（after 兜底）");
+});
+
+test("同一个夹具里的合法引用名写法不会被误判（规则不是越狠越好）", () => {
+  const root = tempDir("llp-plant-ok-");
+  writeFileSync(
+    join(root, "clean.json"),
+    JSON.stringify({ room: { idRef: "primary", codeRef: "host" }, t: "<你的房间号>" }, null, 2),
+    "utf8",
+  );
+  const { findings } = scanRepo({ root });
+  assert.deepEqual(findings, [], `合法引用名被误判：${JSON.stringify(findings)}`);
+});
+
+test("字节级判定走 Node 而不是 shell：CRLF 与 BOM 都抓得住", () => {
+  const root = tempDir("llp-eol-");
+  const crlfFile = join(root, "crlf.ts");
+  const bomFile = join(root, "bom.ts");
+  writeFileSync(crlfFile, "const a = 1;\r\nconst b = 2;\r\n");
+  writeFileSync(bomFile, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("x = 1;\n")]));
+
+  const crlfHits = scanText(readFileSync(crlfFile, "utf8"), {
+    scopes: ["source"],
+    file: "crlf.ts",
+  });
+  assert.ok(
+    crlfHits.some((h) => h.ruleId === "crlf-or-bom"),
+    "CRLF 必须被抓到，否则跨平台字节判定形同虚设",
+  );
+  const bomHits = scanText(readFileSync(bomFile, "utf8"), { scopes: ["source"], file: "bom.ts" });
+  assert.ok(
+    bomHits.some((h) => h.ruleId === "crlf-or-bom"),
+    "BOM 必须被抓到（Git Bash 的文本管道会把它吃掉，所以判定只能在 Node 侧做）",
+  );
+});

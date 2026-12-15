@@ -1,0 +1,18 @@
+# 产物与第三方内容不做格式化判定
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# 契约文档由人工维护，不改写
+docs/
+
+# 生成物：由 npm run gen（scripts/generate.mjs）从 packages/shared 令牌与字段表生成
+apps/overlay/src/tokens/tokens.css
+config/overlay.config.example.json
+config/secrets.example.json
+
+# 锁文件由 npm 自己写：它把每个数组元素单独成行，而本工程的 printWidth 会把短数组折行
+# （实测 prettier 要改写 1610 行里的 1577 行）。任何一次 npm install 都会把它写回去，
+# 于是 lint:format 会随安装抖动 —— 这不是代码风格问题，是「谁是文件的主人」问题。
+package-lock.json

@@ -1,0 +1,120 @@
+/**
+ * 仓库文件遍历（只给脚本与测试用）
+ *
+ * Windows 注意：Git Bash 的 sed/grep/cat 会把 CRLF 误读成 LF，所以字节级判定一律走 Node 的
+ * readFileSync；本模块统一用 Node 读文件并把路径规范化为正斜杠。
+ */
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** 不进入遍历的目录 */
+export const SKIP_DIRS = new Set(["node_modules", ".git", ".qoder", "coverage", ".pnpm"]);
+
+/** 不做内容扫描的文件（锁文件里全是哈希，与「零秘密」无关，改用文件名断言） */
+export const SKIP_FILES = new Set(["package-lock.json"]);
+
+/**
+ * 构建产物（`npm run build` / `vite build` 派生）——**负向文本扫描的事实来源不包括它们**。
+ *
+ * 为什么要在扫描面里显式排除：规则表与配置/密钥模块一旦被打包进 `apps/overlay/dist`，
+ * `scripts/lint.mjs` 就会扫到「规则自己的定义」，出现「只有删掉规则才能过闸」的自污染；
+ * 产物可随 `npm run build` 任意重建，也不是可修复的作者意图。产物本身该由专门的
+ * **纯净性断言**（test/bundle-purity.test.mjs 直接读 dist 的字节，禁止 token 出现）把关。
+ *
+ * 排除集合与 `.gitignore` / `.prettierignore` 对 `dist/` 的处理保持一致：
+ *   - `apps/<app>/dist/**`    （overlay、gateway 各自的产物）
+ *   - `packages/<pkg>/dist/**`（shared 的编译产物）
+ *   - 根级 `dist/**`          （兜底，任何 workspace 之外的构建输出）
+ *   - `node_modules/**`       （已在 SKIP_DIRS 中，遍历阶段就跳，这里保留同样的语义）
+ */
+const BUILD_OUTPUT_PATTERNS = [
+  /^apps\/[^/]+\/dist\//,
+  /^packages\/[^/]+\/dist\//,
+  /^dist\//,
+  /^node_modules\//,
+];
+
+/** rel 为相对仓库根的正斜杠路径 */
+export function isBuildOutput(rel) {
+  const posix = toPosix(rel);
+  return BUILD_OUTPUT_PATTERNS.some((re) => re.test(posix));
+}
+
+const TEXT_EXT = new Set([
+  ".ts",
+  ".tsx",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".json",
+  ".jsonc",
+  ".md",
+  ".css",
+  ".html",
+  ".txt",
+  ".yaml",
+  ".yml",
+]);
+const DOT_TEXT = new Set([".gitignore", ".editorconfig", ".prettierrc", ".prettierignore"]);
+
+export function toPosix(p) {
+  return p.split("\\").join("/");
+}
+
+export function listFiles(root = REPO_ROOT) {
+  const out = [];
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    let entries = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const abs = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIP_DIRS.has(entry.name)) stack.push(abs);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const rel = toPosix(relative(root, abs));
+      if (SKIP_FILES.has(rel.split("/").pop())) continue;
+      const dotfile = entry.name.startsWith(".") && !entry.name.includes(".");
+      const ext = entry.name.includes(".") ? `.${entry.name.split(".").pop()}` : "";
+      if (TEXT_EXT.has(ext) || DOT_TEXT.has(entry.name) || dotfile) out.push({ rel, abs });
+    }
+  }
+  return out.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+/** 文本文件头若干字节（用于 BOM 判定） */
+export function readBytes(abs) {
+  return readFileSync(abs);
+}
+
+export function readText(abs) {
+  return readFileSync(abs, "utf8");
+}
+
+export function isBinary(buf) {
+  const n = Math.min(buf.length, 512);
+  for (let i = 0; i < n; i += 1) if (buf[i] === 0) return true;
+  return false;
+}
+
+export function hasBom(buf) {
+  return buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+}
+
+export function fileExists(rel, root = REPO_ROOT) {
+  try {
+    return statSync(join(root, rel)).isFile();
+  } catch {
+    return false;
+  }
+}

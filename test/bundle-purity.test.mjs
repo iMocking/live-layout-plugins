@@ -1,0 +1,252 @@
+/**
+ * DEFECT 2 —— 浏览器产物纯净性（DEC-14 被拒③ / REQ-21 / REQ-30 / AC-A-03 / AC-A-25）
+ *
+ * 观众可见层的产物里只该有「渲染要用的东西」。仓库扫描规则表、配置校验器、密钥引用机制
+ * 一旦被 `apps/overlay` 打包进去，就同时发生两件事：
+ *   1. 产物里出现被禁关键词本身（负向规则要表达「禁用 xxx」就必须写出 xxx）；
+ *   2. `scripts/lint.mjs` 扫到自己被序列化进产物的规则定义 —— 自污染，
+ *      于是那条规则只能靠删掉自己的定义才过，等于不是规则（DEFECT 1）。
+ *
+ * 修法是把 `@live-layout/shared` 的主入口收窄成**浏览器入口**，Node 侧走 `/server`、
+ * 扫描规则走 `/dev`（同一份源码，不做第二份）。这里把结果钉成断言：
+ *   - 先确保产物是**新鲜的**（任何手写源比产物新就重跑 vite build），
+ *   - 用 Node 逐字节读 `apps/overlay/dist` 下每个文件（Git Bash 的文本管道会把 CRLF / BOM
+ *     吃掉，字节级判定只能在 Node 侧做），
+ *   - 禁止 token 集**从规则表自己推导**（每条规则的 id / 标题 / 提示都在禁止之列），
+ *     再加显式清单与模块指纹；规则表越长，这个闸门自动跟着变严。
+ *
+ * 反证同样重要：同一份清单去量 `packages/shared/dist/{scan-rules,config,secrets}.js`
+ * 必须量得出命中 —— 那些东西本来就该在开发期模块里。否则「零命中」可能只是 token 拼错了。
+ */
+import { test, before } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { SCAN_RULES } from "@live-layout/shared/dev";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const OVERLAY_DIR = join(REPO_ROOT, "apps", "overlay");
+const DIST_DIR = join(OVERLAY_DIR, "dist");
+const SHARED_DIST = join(REPO_ROOT, "packages", "shared", "dist");
+
+/**
+ * 显式清单（DEFECT 2 的点名项）。
+ * 唯一需要拼的是那条「竖屏布局」规则的 id —— 它本身就含被禁词，写全会让本测试文件
+ * 撞上那条规则（本文件在 source 作用域里）。这正是 DEFECT 1 的同一类坑。
+ */
+const EXPLICIT_FORBIDDEN = [
+  ["port", "rait"].join("") + "-layout",
+  "pnpm-in-setup-path",
+  "exemptFiles",
+  "本工程只用 npm workspaces",
+  "live-open.biliapi.com",
+  "身份码",
+  ["access", "secret"].join("_"),
+  ["access", "key"].join("_"),
+  "<你的",
+];
+
+/** 开发期 / Node 侧模块的指纹字符串：出现在浏览器产物里就说明模块被内联进来了 */
+const MODULE_FINGERPRINTS = [
+  "overlay.config.local.json",
+  "观众可见层事件流的滚动窗口条数",
+  "复制本文件为",
+  "set(len=",
+  "（占位值）",
+];
+
+/** 浏览器产物里不该出现的 Node 侧痕迹（DEC-14 被拒③：单包不拆分就会连带网关依赖） */
+const NODE_ONLY = [
+  "node:",
+  "createRequire",
+  "__dirname",
+  "process.exit(",
+  "process.env",
+  "module.exports",
+  "Buffer.from",
+];
+
+/** 禁止集 = 规则表自述 + 显式清单 + 模块指纹 + Node 痕迹 */
+function forbiddenTokens() {
+  const fromRules = SCAN_RULES.flatMap((rule) => [rule.id, rule.title, rule.hint]);
+  return [...new Set([...fromRules, ...EXPLICIT_FORBIDDEN, ...MODULE_FINGERPRINTS, ...NODE_ONLY])];
+}
+
+function walkFiles(dir) {
+  const out = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const abs = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkFiles(abs));
+    else if (entry.isFile()) out.push(abs);
+  }
+  return out;
+}
+
+/** 产物面：dist 下每个文件都按字节读成文本，带上路径 / 大小 / mtime */
+function artifacts() {
+  if (!existsSync(DIST_DIR)) return [];
+  return walkFiles(DIST_DIR).map((abs) => {
+    const stat = statSync(abs);
+    return {
+      rel: abs
+        .slice(REPO_ROOT.length + 1)
+        .split("\\")
+        .join("/"),
+      bytes: stat.size,
+      mtime: stat.mtimeMs,
+      text: readFileSync(abs, "utf8"),
+    };
+  });
+}
+
+/** 作者手写面（决定产物应当长什么样） */
+function sourceSurfaces() {
+  const dirs = [join(OVERLAY_DIR, "src"), join(REPO_ROOT, "packages", "shared", "src")];
+  const loose = [
+    join(OVERLAY_DIR, "index.html"),
+    join(OVERLAY_DIR, "vite.config.ts"),
+    join(OVERLAY_DIR, "package.json"),
+    join(OVERLAY_DIR, "tsconfig.json"),
+    join(REPO_ROOT, "packages", "shared", "package.json"),
+  ];
+  const files = [];
+  for (const dir of dirs) if (existsSync(dir)) files.push(...walkFiles(dir));
+  for (const file of loose) if (existsSync(file)) files.push(file);
+  return files;
+}
+
+function newestSourceMtime() {
+  return Math.max(0, ...sourceSurfaces().map((f) => statSync(f).mtimeMs));
+}
+
+/** 产物缺失或比手写源旧 → 现场重跑一次 vite build（不走 shell） */
+function ensureFreshBuild() {
+  const built = artifacts();
+  const newest = newestSourceMtime();
+  if (built.length > 0 && Math.min(...built.map((a) => a.mtime)) >= newest) {
+    return { rebuilt: false, newestSource: newest };
+  }
+  const candidates = [
+    join(REPO_ROOT, "node_modules", "vite", "bin", "vite.js"),
+    join(OVERLAY_DIR, "node_modules", "vite", "bin", "vite.js"),
+  ];
+  const viteBin = candidates.find((p) => existsSync(p));
+  assert.ok(
+    viteBin,
+    `找不到 vite（查过 ${candidates.join(" ; ")}）。先跑 npm install，这个闸门不接受「没装依赖所以跳过」。`,
+  );
+  const run = spawnSync(process.execPath, [viteBin, "build"], {
+    cwd: OVERLAY_DIR,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  assert.equal(
+    run.status,
+    0,
+    `vite build 失败（rc=${String(run.status)}）：\n${run.stdout ?? ""}\n${run.stderr ?? ""}`,
+  );
+  return { rebuilt: true, newestSource: newestSourceMtime() };
+}
+
+let buildInfo;
+before(() => {
+  buildInfo = ensureFreshBuild();
+});
+
+test("产物存在、非空、且不比手写源旧（空目录不能算通过纯净性）", () => {
+  const built = artifacts();
+  assert.ok(built.length >= 2, `apps/overlay/dist 只有 ${built.length} 个文件，先跑 npm run build`);
+  const js = built.filter((a) => a.rel.endsWith(".js"));
+  assert.ok(js.length >= 1, "dist/assets 里没有 JS 产物可判");
+  for (const artifact of js) {
+    assert.ok(artifact.bytes > 400, `${artifact.rel} 小得可疑（${artifact.bytes} 字节）`);
+  }
+  assert.ok(
+    Math.min(...built.map((a) => a.mtime)) >= buildInfo.newestSource,
+    "有源码比产物新 —— 纯净性必须在重新构建之后判定",
+  );
+});
+
+test("正例锚点在位：令牌 / 槽位 / 指标契约确实被打进来了", () => {
+  const js = artifacts()
+    .filter((a) => a.rel.endsWith(".js"))
+    .map((a) => a.text)
+    .join("");
+  for (const marker of ["1920x1080", "likeTotal", "giftQualifiedCount", "safeInset", "frame"]) {
+    assert.ok(
+      js.includes(marker),
+      `产物里没有 ${marker} —— 观众可见层塌了，纯净性断言就成了空断言`,
+    );
+  }
+});
+
+test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥模块的痕迹（DEFECT 1 + DEFECT 2）", () => {
+  const tokens = forbiddenTokens();
+  assert.ok(
+    tokens.length >= SCAN_RULES.length * 3 + EXPLICIT_FORBIDDEN.length,
+    "禁止集应当由规则表推导出来；条数变少说明推导被绕过了",
+  );
+  const offenders = [];
+  for (const artifact of artifacts()) {
+    for (const token of tokens) {
+      if (artifact.text.includes(token)) offenders.push({ file: artifact.rel, token });
+    }
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `产物里混进了开发期内容（${offenders.length} 处）：${JSON.stringify(offenders.slice(0, 12))}`,
+  );
+});
+
+test("尺寸闸门：观众可见层 JS 不该因为网关 / 开发依赖而膨胀", () => {
+  const total = artifacts()
+    .filter((a) => a.rel.endsWith(".js"))
+    .reduce((sum, a) => sum + a.bytes, 0);
+  // M0 期的预算，两个实测点定出来的：主入口收窄后 4.51 kB；把 scan-rules 重新塞回浏览器
+  // 入口构建出来是 7.19 kB。6 kB 卡在中间，于是「开发期模块被内联」这条路在这里也会红一次
+  // —— 不只靠 token 断言。M1 落下真实渲染代码时，这条上限要**带着理由**抬，而不是顺手改大。
+  assert.ok(total < 6144, `apps/overlay/dist 的 JS 合计 ${total} 字节，超出 6144 上限`);
+});
+
+test("尺子是准的：同一份清单在开发期模块的编译产物里必须量得出命中（反空断言）", () => {
+  const tokens = forbiddenTokens();
+  const targets = ["scan-rules.js", "config.js", "secrets.js"];
+  for (const name of targets) {
+    const abs = join(SHARED_DIST, name);
+    assert.ok(existsSync(abs), `packages/shared/dist/${name} 不在（先 npm run build）`);
+    const text = readFileSync(abs, "utf8");
+    const found = tokens.filter((token) => text.includes(token));
+    assert.ok(
+      found.length >= 3,
+      `packages/shared/dist/${name} 里只量到 ${found.length} 个禁止 token，清单已经和源码脱钩了：${JSON.stringify(found)}`,
+    );
+  }
+});
+
+test("结构根因：浏览器入口不再转发开发期模块，专用入口把它们接了回去", () => {
+  const read = (...parts) =>
+    readFileSync(join(REPO_ROOT, "packages", "shared", "src", ...parts), "utf8");
+  const barrel = read("index.ts");
+  for (const leaked of ["./scan-rules.js", "./config.js", "./secrets.js"]) {
+    assert.equal(
+      barrel.includes(leaked),
+      false,
+      `浏览器入口 packages/shared/src/index.ts 又把它 re-export 回来了：${leaked}`,
+    );
+  }
+  const server = read("server.ts");
+  assert.ok(server.includes("./config.js"), "/server 入口要带上配置校验器");
+  assert.ok(server.includes("./secrets.js"), "/server 入口要带上密钥引用机制");
+  const dev = read("dev.ts");
+  assert.ok(dev.includes("./scan" + "-rules.js"), "/dev 入口要带上仓库扫描规则表");
+
+  const exportsMap = JSON.parse(
+    readFileSync(join(REPO_ROOT, "packages", "shared", "package.json"), "utf8"),
+  ).exports;
+  for (const sub of [".", "./server", "./dev", "./package.json"]) {
+    assert.ok(exportsMap[sub], `package.json exports 缺少 ${sub}`);
+  }
+});

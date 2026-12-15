@@ -1,0 +1,103 @@
+/**
+ * T-1.3 · 安全区与槽位几何（REQ-6 / DEC-4 / docs/03 T-0.2 验收延续；AC-A-06 / AC-A-07）
+ *
+ * `--safe-inset: 5%` 必须真正参与槽位坐标：主页面的每个几何数字都能从
+ * `TOKENS.safeInset` + 画布尺寸推导出来。同样先植入反例，证明这些推导会红。
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { HUD_SLOTS, SAFE_INSET, TOKENS, safeAreaViolations, safeRect } from "@live-layout/shared";
+
+const SRC = new URL("../src/", import.meta.url);
+const tokensCss = readFileSync(fileURLToPath(new URL("tokens/tokens.css", SRC)), "utf8");
+const geo = await import(new URL("geometry.ts", SRC));
+const letterbox = await import(new URL("letterbox.ts", SRC));
+
+/** 从生成的 tokens.css 里抽一个自定义属性的值 */
+function cssVar(name) {
+  const m = new RegExp(`--${name}:\\s*([^;]+);`).exec(tokensCss);
+  return m ? m[1].trim() : null;
+}
+
+/** 反例用：把某槽位挪出安全区后，shared 的越界检查必须报出来 */
+test("反例：越出安全区的槽位会被 safeAreaViolations 抓到", () => {
+  const tampered = { ...HUD_SLOTS, feed: { ...HUD_SLOTS.feed, w: HUD_SLOTS.feed.w + 100 } };
+  assert.ok(safeAreaViolations(tampered).some((v) => v.startsWith("feed:")));
+  assert.deepEqual(safeAreaViolations(HUD_SLOTS), []);
+});
+
+test("反例：内缩比例被改成别的值时，本文件的推导会失败", () => {
+  const derived = (inset) => Math.round(TOKENS.canvas.width * inset);
+  assert.notEqual(
+    derived(0.1),
+    safeRect().x,
+    "10% 内缩不得等于当前 96px —— 说明断言真的绑在 5% 上",
+  );
+  assert.equal(derived(SAFE_INSET), safeRect().x);
+});
+
+test("安全区 = 画布内缩 5%：左右各 96、上下各 54（REQ-6 / AC-A-07）", () => {
+  assert.equal(SAFE_INSET, 0.05);
+  const s = safeRect();
+  assert.equal(s.x, Math.round(TOKENS.canvas.width * SAFE_INSET));
+  assert.equal(s.y, Math.round(TOKENS.canvas.height * SAFE_INSET));
+  assert.equal(s.w, TOKENS.canvas.width - s.x * 2);
+  assert.equal(s.h, TOKENS.canvas.height - s.y * 2);
+  assert.deepEqual([s.x, s.y, s.w, s.h], [96, 54, 1728, 972]);
+});
+
+test("生成的令牌把 --safe-inset 与派生坐标一起交给 CSS（docs/02 §5 裸名别名）", () => {
+  assert.equal(cssVar("lh-safe-inset"), "5%");
+  assert.equal(cssVar("safe-inset"), "var(--lh-safe-inset)");
+  assert.equal(cssVar("lh-safe-x"), "96px");
+  assert.equal(cssVar("lh-safe-y"), "54px");
+  assert.equal(cssVar("lh-safe-w"), "1728px");
+  assert.equal(cssVar("lh-safe-h"), "972px");
+});
+
+test("frame 槽位 = 安全区矩形；其余槽位全部落在其中（REQ-5 / REQ-6）", () => {
+  const f = HUD_SLOTS.frame;
+  assert.deepEqual([f.x, f.y, f.w, f.h], [96, 54, 1728, 972]);
+  assert.deepEqual(safeAreaViolations(HUD_SLOTS), []);
+  for (const name of ["title", "metrics", "feed", "status"]) {
+    const b = HUD_SLOTS[name];
+    assert.ok(b.x >= f.x && b.y >= f.y, `${name} 左上越界`);
+    assert.ok(b.x + b.w <= f.x + f.w && b.y + b.h <= f.y + f.h, `${name} 右下越界`);
+  }
+});
+
+test("tokens.css 的槽位变量与 HUD_SLOTS 表逐项一致（生成物漂移即失败）", () => {
+  for (const [name, b] of Object.entries(HUD_SLOTS)) {
+    assert.equal(cssVar(`lh-slot-${name}-x`), `${b.x}px`, `${name}.x`);
+    assert.equal(cssVar(`lh-slot-${name}-y`), `${b.y}px`, `${name}.y`);
+    assert.equal(cssVar(`lh-slot-${name}-w`), `${b.w}px`, `${name}.w`);
+    assert.equal(cssVar(`lh-slot-${name}-h`), `${b.h}px`, `${name}.h`);
+    assert.equal(cssVar(`lh-slot-${name}-z`), String(b.z), `${name}.z`);
+  }
+});
+
+test("几何组合层不引入第二处数字来源：常量全部由令牌推导", () => {
+  assert.equal(geo.CANVAS.width, TOKENS.canvas.width);
+  assert.equal(geo.INSET.x, safeRect().x);
+  assert.equal(geo.RIGHT, safeRect().x + safeRect().w);
+  assert.equal(geo.BOTTOM, safeRect().y + safeRect().h);
+  assert.equal(geo.CHAMFER, TOKENS.radius.xl * 2);
+  assert.equal(geo.BRACKET_ARM, geo.INSET.x);
+  assert.equal(geo.slotBboxAttr("title"), "136,94,1160,60");
+});
+
+test("八边形/括号路径：整数坐标、无 6 位以上连续数字（room-id-literal 的自保）", () => {
+  const d = geo.octagonPath(96, 54, 1728, 972, 56);
+  assert.match(d, /^M 152 54 H 1768 L 1824 110 V 970 L 1768 1026 H 152 L 96 970 V 110 Z$/);
+  assert.ok(!/[0-9]{6}/.test(d), "路径里不得出现 6 连数字");
+});
+
+test("窄视口是等比缩放（letterbox），不是重排；只缩不放（DEC-4 / AC-A-08）", () => {
+  assert.equal(letterbox.fitScale(1920, 1080), 1);
+  assert.equal(letterbox.fitScale(3840, 2160), 1, "大屏不放大：保持页面像素 1:1");
+  assert.equal(letterbox.fitScale(1280, 720), 1280 / 1920);
+  assert.equal(letterbox.fitScale(800, 1400), 800 / 1920, "窄视口按宽缩放，比例不变");
+  assert.ok(Number.isNaN(letterbox.fitScale(0, 0)) === false);
+});

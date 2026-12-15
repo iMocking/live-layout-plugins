@@ -1,0 +1,28 @@
+# 依赖与产物
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+coverage/
+package-lock.json
+
+# 真实配置、密钥、名单：绝不进仓库（REQ-1 / REQ-27 / DEC-22）
+*.local.json
+*.local.jsonc
+*.local.txt
+*.local.bak
+# 同上，按 docs/02-技术方案.md §6 的具体路径再显式列一遍，改名时不易漏
+config/overlay.config.local.json
+config/secrets.local.json
+config/danmaku-filter.local.txt
+
+# 本机层持久化（rundown / 场次状态，M2 起写入）
+data/
+logs/
+*.log
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

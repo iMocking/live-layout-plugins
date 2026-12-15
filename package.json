@@ -1,0 +1,38 @@
+{
+  "name": "live-layout-plugins",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "哔哩哔哩直播姬直播布局叠加插件（npm workspaces monorepo，见 docs/）",
+  "engines": {
+    "node": ">=22.12.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "build": "npm run build:shared && npm run build:gateway && npm run build:overlay",
+    "build:shared": "npm run build --workspace @live-layout/shared",
+    "build:gateway": "npm run build --workspace @live-layout/gateway",
+    "build:overlay": "npm run build --workspace @live-layout/overlay",
+    "typecheck": "npm run build:shared && npm run typecheck:shared && npm run typecheck:gateway && npm run typecheck:overlay",
+    "typecheck:shared": "npm run typecheck --workspace @live-layout/shared",
+    "typecheck:gateway": "npm run typecheck --workspace @live-layout/gateway",
+    "typecheck:overlay": "npm run typecheck --workspace @live-layout/overlay",
+    "gen": "node scripts/generate.mjs",
+    "gen:check": "node scripts/generate.mjs --check",
+    "lint": "npm run lint:format && npm run lint:repo",
+    "lint:format": "prettier --check .",
+    "lint:repo": "node scripts/lint.mjs",
+    "format": "prettier --write .",
+    "test": "npm run build && node --test \"packages/shared/test/*.test.mjs\" \"apps/gateway/test/*.test.mjs\" \"apps/overlay/test/*.test.mjs\" \"test/*.test.mjs\"",
+    "test:only": "node --test \"packages/shared/test/*.test.mjs\" \"apps/gateway/test/*.test.mjs\" \"apps/overlay/test/*.test.mjs\" \"test/*.test.mjs\"",
+    "doctor": "node scripts/doctor.mjs",
+    "dev:overlay": "npm run dev --workspace @live-layout/overlay",
+    "start:gateway": "node apps/gateway/dist/main.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "prettier": "^3.10.3",
+    "typescript": "^7.0.2"
+  }
+}
