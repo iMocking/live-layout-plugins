@@ -65,7 +65,9 @@ npm run doctor
 | 类型     | `npm run typecheck`     | 三单元零错误                                                |
 | 格式     | `npm run lint:format`   | Prettier（`docs/` 与生成物、锁文件在 `.prettierignore` 内） |
 | 仓库机检 | `node scripts/lint.mjs` | 9 条扫描规则 + 表外的 `color-single-source` = **10 条检查** |
-| 自动化   | `npm test`              | 全部用例绿（当前 223 条，`node --test`）                    |
+| 自动化   | `npm test`              | 全部用例绿（现读 228 条 / 19 件，`node --test`）            |
+
+用例数只在一个口径下有意义：对四个测试目录（`test/`、`apps/gateway/test/`、`apps/overlay/test/`、`packages/shared/test/`）数行首的 `test(` 声明，现读 105 + 37 + 46 + 40 = 228，与 `node --test` 汇总行的 `tests` 同形。这个数字随每批用例变动（上一版写的是 223），引用前现读，别把它当不变量。
 
 一条纪律：每道闸门都必须**能响**。新增判据要配一次注入红证与一条对照臂，绿 run 只证明当时的步骤表。为了让门禁变绿而放宽规则、加豁免、删断言或抬高阈值，一律视为缺陷而不是修复。
 
@@ -105,6 +107,6 @@ npm run doctor
 
 ## 开发约定
 
-- 提交、推送、发布、部署只在明确授权下进行；历史 append-only，不改写已推送提交（要修就补一笔并点名缺陷）。
+- 提交、推送、发布、部署只在授权下进行；本仓已给出「**每个阶段收口即提交并推送**」的常任授权，其余动作（发布、部署、清理历史、改 git 配置）仍需逐项授权。历史 append-only，不改写已推送提交（要修就补一笔并点名缺陷）。
 - 不放宽、豁免或删除任何 lint / 门禁规则来换取绿。
-- 状态类文案写「现读于何时」，过期就按实测改写并留历史时点；`docs/` 四件由 Leader 合并， specialist 棒不并写。
+- 状态类文案写「现读于何时」，过期就按实测改写并留历史时点；`docs/` 四件由 Leader 合并，specialist 棒不并写。
