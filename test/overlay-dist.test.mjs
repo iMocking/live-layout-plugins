@@ -2,7 +2,7 @@
  * M1 · overlay 产物闸门（docs/03 T-1.3 验收「产物无位图」；docs/04 B-1 / AC-A-05）
  *
  * 对 `dist/overlay`（build:overlay 的 outDir，2026-12-15 起产物集中在仓库根）做逐字节检查：
- *  - 两个入口都在：index.html（画面）+ probe.html（B-1 透明探针，静态托管可用）；
+ *  - 只断两枚上屏 / 探针入口的挂载点：index.html（画面）+ probe.html（B-1 探针）；ops.html 的产物断言在 ops-entry 那件；
  *  - 零位图：既按扩展名判，也按魔数判（防止被改名的位图蒙混过关）；
  *  - 无内联位图（data:image/…）；
  *  - CSS 令牌完整落地（--lh-safe-inset 5% 与槽位变量随产物走）；
@@ -105,7 +105,7 @@ function bitmapExtensionHits(list) {
 
 // ---------------------------------------------------------------- 真实产物
 
-test("build:overlay 产物存在且含两个入口（画面 + B-1 探针）", () => {
+test("build:overlay 产物存在且含画面 / 探针两枚入口的挂载点（ops.html 由 ops-entry 断）", () => {
   assert.ok(
     files.length >= 4,
     `dist/overlay 里只有 ${files.length} 个文件 —— 先跑 npm run build:overlay`,
