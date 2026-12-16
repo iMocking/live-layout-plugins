@@ -7,6 +7,9 @@
  * - 本页**不上屏**，所以允许不透明底与页面滚动；观众可见层那条「无滚动、画布定尺」的纪律
  *   （styles/base.css）不约束本机层，反之这里的样式也不进上屏产物（分区判据）。
  * - 无常驻动画、无循环动效：状态色只在事件驱动下变化（AC-A-09 同口径）。
+ * - T-2.2 / T-2.3 起本文件另带面板体样式（工具条、控件、表、滚动区、读数区）：形制按签核样机
+ *   复刻，态色只引用生成的派生令牌（`--lh-frame-stroke` / `--lh-degraded-fill` /
+ *   `--lh-alert-fill` 等），本文件不做 `color-mix`、不出现色值字面量。
  * - 字体栈与 styles/base.css 同值：那份样式带着画布定位与 overflow:hidden，本机层不能整体复用，
  *   所以只把这一行重复过来；改字体栈要两处一起改（登记：这是本文件唯一一处刻意的重复）。
  */
@@ -26,6 +29,14 @@ body {
   --lh-ops-gap: calc(var(--lh-font-xs) / 3);
   --lh-ops-gap-2: calc(var(--lh-font-xs) / 2);
   --lh-ops-edge: var(--lh-hairline-stroke);
+  /* 面板态色别名：只引用生成的派生令牌，不引入新色值，也不做色值算术（REQ-4） */
+  --lh-ops-mark: var(--lh-frame-stroke);
+  --lh-ops-mark-warn: var(--lh-degraded-fill);
+  --lh-ops-mark-bad: var(--lh-alert-fill);
+  --lh-ops-field-bg: var(--lh-color-surface);
+  --lh-ops-hover-bg: var(--lh-surface-alt-fill);
+  --lh-ops-active-bg: var(--lh-surface-alt-fill);
+  --lh-ops-row-pad: calc(var(--lh-font-xs) / 6);
   display: flex;
   flex-direction: column;
   min-height: 100vh;
@@ -169,9 +180,260 @@ body {
   font-size: var(--lh-ops-fs-0);
 }
 
+/* ------------------------------------------------------------------ *
+ * T-2.2 / T-2.3 · 面板体（工具条 / 控件 / 表 / 滚动区 / 读数区）
+ * 形制取自签核样机 ops-preview.html，颜色一律走上面的 --lh-* / --lh-ops-* 别名。
+ * 状态外显都带非色道：进行中级有左边轨 + 读数区点名「第 N 条」，完成行有删除线，
+ * 校验问题行有下轨 + 读数区逐条列出——色只作强化，不作唯一通道。
+ * ------------------------------------------------------------------ */
+
+.lh-ops-body {
+  display: grid;
+  gap: var(--lh-ops-gap);
+  align-content: start;
+  padding: var(--lh-ops-gap-2);
+}
+
+.lh-ops-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lh-ops-gap) var(--lh-ops-gap-2);
+}
+
+.lh-ops-lbl {
+  color: var(--lh-ink-dim-fill);
+  font-size: var(--lh-ops-fs-0);
+}
+
+/* 内容宽（不拉伸），紧凑高度与输入框同轨，保证工具条一行内的控件等高 */
+.lh-ops-btn {
+  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  border-radius: var(--lh-radius-sm);
+  background: var(--lh-ops-hover-bg);
+  color: var(--lh-ink-fill);
+  font: inherit;
+  font-size: var(--lh-ops-fs-0);
+  padding: 0 var(--lh-ops-gap);
+  min-height: calc(var(--lh-font-xs) * 1.25);
+  cursor: pointer;
+}
+
+.lh-ops-btn:hover {
+  border-color: var(--lh-ops-mark);
+}
+
+.lh-ops-btn:disabled {
+  color: var(--lh-ink-dim-fill);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.lh-ops-btn--sm {
+  min-height: var(--lh-font-xs);
+  font-size: calc(var(--lh-ops-fs-0) * 0.92);
+}
+
+.lh-ops-btn--danger {
+  color: var(--lh-ops-mark-bad);
+}
+
+.lh-ops-inp {
+  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  border-radius: var(--lh-radius-sm);
+  background: var(--lh-ops-field-bg);
+  color: var(--lh-ink-fill);
+  font: inherit;
+  font-size: var(--lh-ops-fs-0);
+  padding: 0 var(--lh-ops-gap);
+  min-height: calc(var(--lh-font-xs) * 1.25);
+  min-width: 0;
+  width: 100%;
+}
+
+.lh-ops-inp--time {
+  width: calc(var(--lh-font-xs) * 4);
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-ops-inp--select {
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.lh-ops-inp[type="checkbox"] {
+  width: var(--lh-font-xs);
+  min-height: auto;
+  accent-color: var(--lh-color-primary);
+}
+
+/* 焦点环画在容器上（不在控件上加 outline:none）：键盘操作者要看得见当前位 */
+.lh-ops-btn:focus-visible,
+.lh-ops-inp:focus-visible,
+.lh-ops-dm:focus-visible {
+  outline: var(--lh-line-thin) solid var(--lh-ops-mark);
+  outline-offset: 1px;
+}
+
+/* 表体自己滚：表头随滚动保持可见（长清单看不到列名是运营面的硬伤） */
+.lh-ops-scroller {
+  overflow: auto;
+  max-height: 44vh;
+  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  border-radius: var(--lh-radius-sm);
+}
+
+.lh-ops-scroller--feed {
+  max-height: 52vh;
+}
+
+.lh-ops-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--lh-ops-fs-0);
+}
+
+.lh-ops-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--lh-ops-field-bg);
+  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  color: var(--lh-ink-dim-fill);
+  font-weight: 600;
+  text-align: left;
+  padding: var(--lh-ops-row-pad) var(--lh-ops-gap);
+}
+
+.lh-ops-table td {
+  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  padding: var(--lh-ops-row-pad) var(--lh-ops-gap);
+  vertical-align: middle;
+}
+
+.lh-ops-th-time,
+.lh-ops-table td:first-child {
+  width: calc(var(--lh-font-xs) * 4.6);
+}
+
+.lh-ops-th-check,
+.lh-ops-th-act {
+  width: calc(var(--lh-font-xs) * 3);
+}
+
+.lh-ops-cell-center {
+  text-align: center;
+}
+
+.lh-ops-rd-row--done .lh-ops-inp {
+  color: var(--lh-ink-dim-fill);
+  text-decoration: line-through;
+}
+
+.lh-ops-rd-row--now td {
+  background: var(--lh-ops-active-bg);
+}
+
+.lh-ops-rd-row--now td:first-child {
+  box-shadow: inset var(--lh-line-thin) 0 0 var(--lh-ops-mark);
+}
+
+.lh-ops-rd-row--bad .lh-ops-inp {
+  border-color: var(--lh-ops-mark-bad);
+}
+
+/* 弹幕行：时刻 / 来源 / 正文 / 动作四列，紧凑等高 */
+.lh-ops-dm {
+  display: grid;
+  grid-template-columns: calc(var(--lh-font-xs) * 4.6) calc(var(--lh-font-xs) * 4.8) minmax(0, 1fr) auto;
+  gap: var(--lh-ops-gap);
+  align-items: baseline;
+  padding: var(--lh-ops-row-pad) var(--lh-ops-gap-2);
+  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  font-size: var(--lh-ops-fs-0);
+}
+
+.lh-ops-dm-t {
+  color: var(--lh-ink-dim-fill);
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-ops-dm-src {
+  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  border-radius: var(--lh-radius-sm);
+  padding: 0 var(--lh-ops-gap);
+  font-size: calc(var(--lh-ops-fs-0) * 0.9);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.lh-ops-dm-src--open {
+  color: var(--lh-ink-fill);
+}
+
+.lh-ops-dm-src--unofficial {
+  border-color: var(--lh-ops-mark-warn);
+  color: var(--lh-ops-mark-warn);
+}
+
+.lh-ops-dm-src--cmd {
+  border-style: dashed;
+  color: var(--lh-ink-dim-fill);
+}
+
+.lh-ops-dm-txt {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lh-ops-dm-who {
+  color: var(--lh-ink-dim-fill);
+}
+
+.lh-ops-dm-act {
+  justify-self: end;
+}
+
+.lh-ops-blank {
+  color: var(--lh-ink-dim-fill);
+  font-size: var(--lh-ops-fs-0);
+  padding: var(--lh-ops-gap-2);
+}
+
+/* 读数区：等高的成对行（键列定宽，值列吃剩余宽度） */
+.lh-ops-read {
+  display: grid;
+  gap: var(--lh-ops-row-pad);
+  border-top: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  padding-top: var(--lh-ops-gap);
+  font-size: var(--lh-ops-fs-0);
+}
+
+.lh-ops-read-r {
+  display: grid;
+  grid-template-columns: calc(var(--lh-font-xs) * 5) minmax(0, 1fr);
+  gap: var(--lh-ops-gap);
+  align-items: baseline;
+}
+
+.lh-ops-read-k {
+  color: var(--lh-ink-dim-fill);
+}
+
+.lh-ops-read-v b {
+  font-weight: 600;
+  color: var(--lh-ink-fill);
+}
+
 /* 窄窗口（叠在直播姬窗口旁边用）塌成单列，窄栏下三列会把每格压到读不了 */
 @media (max-width: 1100px) {
   .lh-ops-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* 单列下面板变宽、页面变长：滚动容器放宽一档，行形制不动（列宽已按最窄档位取） */
+  .lh-ops-scroller {
+    max-height: 60vh;
   }
 }

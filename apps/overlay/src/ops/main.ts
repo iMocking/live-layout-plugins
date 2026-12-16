@@ -1,26 +1,32 @@
 /**
- * T-2.1 · 本机层入口脚本（挂载薄壳）+ T-1.7 · 收帧接线（只收不画）。
+ * T-2.1 · 本机层入口脚本（挂载壳）+ T-1.7 · 收帧接线 + T-2.2 / T-2.3 · 两块面板挂载。
  *
- * 装三样东西：生成的令牌（与观众可见层同一份来源）、本机层自己的 chrome 样式、分区壳；
- * 然后建一条 `view:"ops"` 的连接，把入站帧交给 `collect.ts` 的内存态。
+ * 装四样东西：生成的令牌（与观众可见层同一份来源）、本机层自己的 chrome 样式、分区壳、
+ * 然后是当日计划与普通弹幕两块面板（`panels.ts`）；连接由 `link/client.ts` 建，
+ * 视图声明 `view:"ops"`，入站帧交 `collect.ts` 的内存态，面板订阅它。
  *
- * 这一棒到「能收帧」为止：本文件**不渲染任何面板**，也不 fetch `/status`。
- * 面板的数据绑定属于 T-2.2 ～ T-2.8；配置写回属于 T-2.4 / T-2.2。
- * 与上屏面同一条纪律：无常驻定时器、无循环动画（REQ-8 / AC-A-09），端点拿不到就停在
- * `unconfigured` 且不建连（link/endpoint.ts）。
+ * 顺序是刻意的：**先有壳与面板，再开连接**——链路连不上（`?gw=` 给了空端口）时页面仍是一份
+ * 完整表单，读数区显示 `unconfigured`，这是 REQ-14 在本机层的同一条不变量。
+ * 与上屏面同一条纪律：无常驻定时器、无循环动画（REQ-8 / AC-A-09），面板的外显一律由
+ * 「帧到达 / 操作发生」驱动；端点拿不到就停在 `unconfigured` 且不建连（link/endpoint.ts）。
+ *
+ * 本文件仍不 fetch `/status`：被拒来源计数（顶栏 `data-lh-ops="rejected"`）的唯一可消费源是
+ * 那个只读端点，归 T-2.7（理由写在 panels.ts 文件头，本棒不自行发明口径）。
  */
 import "../tokens/tokens.css";
 import "./ops.css";
 import { createLinkClient } from "../link/client.ts";
 import { resolveGatewayUrl } from "../link/endpoint.ts";
 import { createOpsCollector } from "./collect.ts";
+import type { OpsRoot } from "./dom.ts";
 import { mountOps } from "./ops.ts";
+import { mountOpsPanels } from "./panels.ts";
 
 mountOps(document);
 
 /**
- * 本机层的运行数据面：一条连接 + 一份内存态。
- * 导出来是给下一棒的面板直接取用（`opsCollector.subscribe(render)`），
+ * 本机层的运行数据面：一条连接 + 一份内存态 + 两块面板。
+ * 导出来是给控制台与后续切片直接取用（`opsCollector.subscribe(render)`），
  * 不是为了再挂一个全局——页面里没有第二个消费者。
  */
 export const opsCollector = createOpsCollector();
@@ -34,6 +40,30 @@ export const opsLink = createLinkClient({
   onPhase: (change) => {
     opsCollector.setPhase(change.phase);
   },
+});
+
+/**
+ * 剪贴板通道：本机层唯一直接依赖的浏览器能力，注入给面板，`panels.ts` 因此仍可在 Node 里断言。
+ * 非安全上下文（`http://` 且无剪贴板 API）时给话术，不抛——复制失败不该带崩面板。
+ */
+function copyToClipboard(text: string): Promise<string> {
+  const clip: Clipboard | undefined = navigator.clipboard;
+  if (typeof clip?.writeText !== "function") {
+    return Promise.resolve("复制不可用：此浏览器的运行环境未提供剪贴板写入接口");
+  }
+  const chars = Array.from(text).length;
+  return clip.writeText(text).then(
+    () => `已复制正文（${String(chars)} 字）`,
+    () => "复制失败：写入剪贴板被拒（权限或非安全上下文）",
+  );
+}
+
+export const opsPanels = mountOpsPanels({
+  root: document as unknown as OpsRoot,
+  collector: opsCollector,
+  send: (type, payload) => opsLink.send(type, payload),
+  phase: () => opsLink.phase,
+  clipboard: copyToClipboard,
 });
 
 opsLink.start();

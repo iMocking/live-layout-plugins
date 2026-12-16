@@ -1,0 +1,365 @@
+/**
+ * T-2.2 / T-2.3 · 本机层两块面板的挂载与事件接线 —— 唯一读写 DOM 的一层
+ *
+ * 分工（决定了为什么这一层可以这么薄）：
+ *  - `rundown.ts` / `feedlist.ts` 是**纯模型 + markup 字符串**：能在 Node 里直接断言，不需要假 DOM；
+ *  - `collect.ts` 是**唯一的数据源**：面板不 fetch、不建连、不自己算窗口，写帧只经入口注入的
+ *    `send`（`link/client.ts` 的那一条连接，DEC-21 每视图一条）；
+ *  - 本文件只做三件事：把壳写进挂载点、把 DOM 事件翻成模型动作、把模型读数写回容器。
+ *
+ * 三条刻意的设计：
+ *  1. **表体只在集合变化时重写**。文本框里每敲一个字都重写 `tbody` 会把光标与焦点打掉（样机
+ *     `renderRundown` 的注释同一理由）；所以键入路径只换行上的状态类与读数区，回显 / 增删 /
+ *     复制这类结构变化才整段重写，且重写前比一次行序列指纹（`rundownRowSignature`）——
+ *     重连补发同一份内容不会白白重建节点。指纹每次重画都刷新：键入过的正文本来就在 DOM 里，
+ *     不该在下次结构刷新时再被算成「内容变了」。
+ *  2. **事件走委托**：监听器挂在面板容器上，按 `data-lh-ops-act` / `data-lh-ops-key` +
+ *     `data-lh-ops-field` 分派。可操作的节点自己带属性（按钮 / 输入框 / 下拉），不需要 `closest`，
+ *     于是 `OpsElement` 只声明面板真正碰到的成员（同 `link/transport.ts` 的最小接口手法）。
+ *  3. **顶栏脏计数经 `syncDirtyChip` 写**，返回 false（锚点被改）时在本面板读数里点名，
+ *     不静默丢掉「待提交 N 项」这件事。
+ *
+ * 顶栏另一枚 `data-lh-ops="rejected"`（被拒来源计数）**本棒不接**，理由是口径而不是省事：
+ * 它唯一的可消费源是网关 `/status` 的拒绝计数（DEC-51 明确「被来源拒时不发下行帧」，
+ * 所以帧流里根本没有这件事），而 `/status` 的只读外显归 T-2.7。本棒若自行 fetch 再发明一份
+ * 口径，就会出现「ops 页里有两条取数路径」——那正是 T-2.7 要收口的东西。这一枚保持壳里的
+ * `hidden`（未被本文件触碰），机检见 apps/overlay/test/ops-rundown.test.mjs 的「挂载后仍 hidden」。
+ */
+import type { OpsCollector } from "./collect.ts";
+import {
+  OPS_ANCHORS,
+  clockText,
+  minutesOfDay,
+  syncDirtyChip,
+  type OpsElement,
+  type OpsField,
+  type OpsRoot,
+  type OpsUIEvent,
+} from "./dom.ts";
+import {
+  createFeedListModel,
+  feedRowSignature,
+  renderFeedRead,
+  renderFeedRows,
+  renderFeedShell,
+  type FeedListModel,
+} from "./feedlist.ts";
+import {
+  createRundownModel,
+  renderRundownRead,
+  renderRundownRows,
+  renderRundownShell,
+  rundownRowSignature,
+  type RundownField,
+  type RundownModel,
+} from "./rundown.ts";
+
+/** 保存帧型：整表替换的唯一写通道（DEC-51），载荷键 `rev` / `items` 由网关 `hub.ts` 定义 */
+export const RUNDOWN_SAVE_TYPE = "rundown.save";
+
+/**
+ * 面板内部的锚点表（壳由本仓 `render*Shell()` 产出）。
+ * 名字与壳字面的配对由 apps/overlay/test/ops-rundown.test.mjs 与 ops-feed.test.mjs 钉住：
+ * 改壳忘改这里，`missing()` 会列出缺位而不是静默画在空气里。
+ */
+export const PANEL_ANCHORS = Object.freeze({
+  rdBody: '[data-lh-ops="rundown-body"]',
+  rdRead: '[data-lh-ops="rundown-read"]',
+  rdClock: '[data-lh-ops-value="rd-clock"]',
+  feedBox: '[data-lh-ops="feed-box"]',
+  feedRead: '[data-lh-ops="feed-read"]',
+  feedCount: '[data-lh-ops-value="feed-count"]',
+  feedDropped: '[data-lh-ops-value="feed-dropped"]',
+  feedPause: '[data-lh-ops-act="pause"]',
+});
+
+/** 滚动区「本来就在底部」的判定余量（亚像素与滚动条宽度不让它刚好等于 0） */
+export const FEED_STICK_PX = 24;
+
+/** 复制通道：返回回执文本，同步或 Promise 都接（剪贴板 API 属环境，由入口注入，本模块不碰） */
+export type OpsCopyChannel = (text: string) => string | Promise<string>;
+
+export interface OpsPanelsOptions {
+  /** 挂载根：页面传 `document`，测试传假根（只用 querySelector 与元素成员） */
+  root: OpsRoot;
+  collector: OpsCollector;
+  /** 上行帧出口（`opsLink.send`）：返回 false = 这一帧没写出去 */
+  send: (type: string, payload: Record<string, unknown>) => boolean;
+  /** 链路阶段读数（`opsLink.phase`）：面板只念它，不自己判连接状态 */
+  phase?: () => string;
+  now?: () => number;
+  clipboard?: OpsCopyChannel;
+}
+
+export interface OpsPanels {
+  /** 缺位的锚点名（空 = 壳与接线对齐）；非空时面板仍会画能画的部分 */
+  missing(): string[];
+  /** 从内存态重画一次（订阅里已自动调；入口在连接建立后想立刻对齐可用它） */
+  refresh(): void;
+  /** 退订内存态（本棒的页面不卸载面板，留给测试与后续切片） */
+  dispose(): void;
+  rundownModel(): RundownModel;
+  feedModel(): FeedListModel;
+}
+
+/** 面板容器上换掉的壳样式：占位说明格与真实面板体的区别只在 class */
+function adoptMount(el: OpsElement): void {
+  el.classList.remove("lh-ops-slot");
+  el.classList.add("lh-ops-body");
+}
+
+function fieldText(el: OpsElement, field: string): string | boolean {
+  const box = el as OpsField;
+  if (field === "done") return box.checked === true;
+  return typeof box.value === "string" ? box.value : "";
+}
+
+/**
+ * 挂载两块面板。返回的句柄把模型暴露出去：测试据此断言「编辑 → 保存 → 回显」这条链，
+ * 页面里没有第二个消费者（同 `main.ts` 导出 opsCollector 的理由）。
+ */
+export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
+  const now = opts.now ?? (() => Date.now());
+  const readPhase = opts.phase ?? (() => "unknown");
+  const collector = opts.collector;
+  const rd = createRundownModel();
+  const feed = createFeedListModel(collector);
+  const missing: string[] = [];
+
+  const rdMount = opts.root.querySelector(OPS_ANCHORS.mountFor("rundown"));
+  const feedMount = opts.root.querySelector(OPS_ANCHORS.mountFor("feed"));
+
+  if (rdMount === null) missing.push("mount:rundown");
+  else rdMount.innerHTML = renderRundownShell();
+  if (feedMount === null) missing.push("mount:feed");
+  else feedMount.innerHTML = renderFeedShell();
+  if (rdMount) adoptMount(rdMount);
+  if (feedMount) adoptMount(feedMount);
+
+  const pick = (scope: OpsElement | null, sel: string, name: string): OpsElement | null => {
+    if (scope === null) return null;
+    const hit = scope.querySelector(sel);
+    if (hit === null) missing.push(name);
+    return hit;
+  };
+  const rdBody = pick(rdMount, PANEL_ANCHORS.rdBody, "rundown-body");
+  const rdRead = pick(rdMount, PANEL_ANCHORS.rdRead, "rundown-read");
+  const rdClock = pick(rdMount, PANEL_ANCHORS.rdClock, "rd-clock");
+  const feedBox = pick(feedMount, PANEL_ANCHORS.feedBox, "feed-box");
+  const feedRead = pick(feedMount, PANEL_ANCHORS.feedRead, "feed-read");
+  const feedCount = pick(feedMount, PANEL_ANCHORS.feedCount, "feed-count");
+  const feedDropped = pick(feedMount, PANEL_ANCHORS.feedDropped, "feed-dropped");
+  const feedPause = pick(feedMount, PANEL_ANCHORS.feedPause, "feed-pause");
+
+  /** 顶栏 chip 的接线状态：missing 时在本面板读数里点名 */
+  let chipMissing = false;
+  let copyNote = "";
+  let lastRdSig = "";
+  let lastFeedSig = "";
+  let lastRundownStates = -1;
+  /** 上一次重画时看到的链路相位：相位单独变化也要刷新读数，否则读数会停在旧相位 */
+  let lastPhase = "";
+
+  function paintRowStates(active: string | null, bad: ReadonlySet<string>): void {
+    if (rdMount === null) return;
+    for (const row of rd.rows()) {
+      const tr = rdMount.querySelector(`[data-lh-ops-row="${row.key}"]`);
+      if (tr === null) continue;
+      if (row.done) tr.classList.add("lh-ops-rd-row--done");
+      else tr.classList.remove("lh-ops-rd-row--done");
+      if (row.key === active) tr.classList.add("lh-ops-rd-row--now");
+      else tr.classList.remove("lh-ops-rd-row--now");
+      if (bad.has(row.key)) tr.classList.add("lh-ops-rd-row--bad");
+      else tr.classList.remove("lh-ops-rd-row--bad");
+    }
+  }
+
+  /**
+   * `rewrite` 为真才允许重建表体（增 / 删 / 复制 / 权威回显这四条路才是集合变化）。
+   * 键入路径只换状态类与读数：重写 `tbody` 会连输入节点一起换掉，光标与焦点都没了。
+   */
+  function paintRundown(rewrite: boolean): void {
+    const at = now();
+    const active = rd.activeKey(minutesOfDay(at));
+    const bad = new Set(rd.issues().map((issue) => issue.key));
+    if (rdBody !== null) {
+      const sig = rundownRowSignature(rd.rows());
+      if (rewrite && sig !== lastRdSig) {
+        rdBody.innerHTML = renderRundownRows(rd.rows(), { activeKey: active, badKeys: bad });
+      }
+      // 键入路径不重写，但指纹要跟上：DOM 里的正文就是刚敲进去的那一份。漏掉这一步，
+      // 下一次结构刷新会「以为」内容变了而白白重建节点（光标与选区都会丢）。
+      lastRdSig = sig;
+    }
+    paintRowStates(active, bad);
+    if (rdClock !== null) rdClock.textContent = `本机 ${clockText(at)}`;
+    chipMissing = !syncDirtyChip(opts.root, rd.dirtyCount());
+    if (rdRead !== null) {
+      rdRead.innerHTML = renderRundownRead(rd, {
+        nowLabel: clockText(at),
+        activeKey: active,
+        phase: readPhase(),
+        chipMissing,
+      });
+    }
+  }
+
+  function paintFeed(): void {
+    const rows = feed.rows();
+    const sig = feedRowSignature(rows);
+    if (feedBox !== null && sig !== lastFeedSig) {
+      const stick =
+        feedBox.scrollHeight - feedBox.scrollTop - feedBox.clientHeight <= FEED_STICK_PX;
+      feedBox.innerHTML = renderFeedRows(rows, feed.source());
+      // 只有本来就在底部才跟随新行：往上翻历史的人不该被刚到的弹幕拽回底部
+      if (stick) feedBox.scrollTop = feedBox.scrollHeight;
+      lastFeedSig = sig;
+    }
+    if (feedCount !== null) {
+      feedCount.textContent = `${String(feed.buffered())} / ${String(feed.limit())}`;
+    }
+    if (feedDropped !== null) feedDropped.textContent = `丢弃最旧 ${String(feed.dropped())}`;
+    // 按钮自己说清下一步是什么（REQ-16 是「暂停/继续」两态）；状态读数区已说「已暂停」，
+    // 但停留在「暂停」字面上的按钮会让人以为按下去是继续暂停。
+    if (feedPause !== null) feedPause.textContent = feed.paused() ? "继续" : "暂停";
+    if (feedRead !== null) feedRead.innerHTML = renderFeedRead(feed, copyNote, readPhase());
+  }
+
+  function saveRundown(): void {
+    const plan = rd.savePlan();
+    if (!plan.ok) {
+      rd.markSaveBlocked(plan.issues.length);
+      paintRundown(false);
+      return;
+    }
+    if (opts.send(RUNDOWN_SAVE_TYPE, { rev: plan.rev, items: plan.items })) rd.markSaveSent(plan);
+    else rd.markSendFailed();
+    paintRundown(false);
+  }
+
+  function reportCopy(outcome: string | Promise<string>): void {
+    const settle = (note: string): void => {
+      copyNote = note;
+      paintFeed();
+    };
+    if (typeof outcome === "string") settle(outcome);
+    else outcome.then(settle, () => settle("复制失败：写入剪贴板被拒"));
+  }
+
+  function copyRow(key: string): void {
+    const text = feed.copyText(key);
+    if (text === null) {
+      copyNote = "复制失败：该行已不在当前视图（缓冲已滚动或筛选已改）";
+      paintFeed();
+      return;
+    }
+    if (opts.clipboard === undefined) {
+      copyNote = "复制未接：入口未注入剪贴板通道（本模块不自己碰环境 API）";
+      paintFeed();
+      return;
+    }
+    reportCopy(opts.clipboard(text));
+  }
+
+  function onRundownEvent(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    const act = el.dataset.lhOpsAct;
+    if (act === "add") {
+      rd.add();
+      paintRundown(true);
+      return;
+    }
+    if (act === "remove") {
+      const key = el.dataset.lhOpsKey;
+      if (typeof key === "string" && rd.remove(key)) paintRundown(true);
+      return;
+    }
+    if (act === "copy-session") {
+      rd.copyAsNewSession();
+      paintRundown(true);
+      return;
+    }
+    if (act === "save") {
+      saveRundown();
+    }
+  }
+
+  function onRundownInput(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    const key = el.dataset.lhOpsKey;
+    const field = el.dataset.lhOpsField;
+    if (typeof key !== "string") return;
+    if (field !== "time" && field !== "title" && field !== "note" && field !== "done") return;
+    rd.setField(key, field as RundownField, fieldText(el, field));
+    // 键入不改集合：只换状态类与读数，输入框与光标留在原处
+    paintRundown(false);
+  }
+
+  function onFeedEvent(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    const act = el.dataset.lhOpsAct;
+    if (act === "pause") {
+      feed.togglePause();
+      paintFeed();
+      return;
+    }
+    if (act === "copy") {
+      const key = el.dataset.lhOpsKey;
+      if (typeof key === "string") copyRow(key);
+    }
+  }
+
+  function onFeedChange(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    if (el.dataset.lhOpsField !== "source") return;
+    const value = (el as OpsField).value;
+    feed.setSource(typeof value === "string" ? value : "");
+    paintFeed();
+  }
+
+  /**
+   * 内存态推一次：新的 `rundown.state` 才重定基线；只有相位变化的帧走「只刷新读数」那条路，
+   * 否则计划面板的「链路」一行会永远停在建立基线那一次的相位（弹幕面板每次都重画，没这个问题）。
+   * REQ-8 无常驻循环：这里只被「帧到达 / 操作发生」驱动。
+   */
+  function syncFromCollector(): void {
+    const states = collector.counters().rundownStates;
+    const phase = readPhase();
+    if (states !== lastRundownStates) {
+      lastRundownStates = states;
+      rd.ingest(collector.rundown());
+      paintRundown(true);
+    } else if (phase !== lastPhase) {
+      paintRundown(false);
+    }
+    lastPhase = phase;
+    paintFeed();
+  }
+
+  if (rdMount !== null) {
+    rdMount.addEventListener("click", onRundownEvent);
+    rdMount.addEventListener("input", onRundownInput);
+  }
+  if (feedMount !== null) {
+    feedMount.addEventListener("click", onFeedEvent);
+    feedMount.addEventListener("change", onFeedChange);
+  }
+
+  const unsubscribe = collector.subscribe(syncFromCollector);
+  // 挂载即对齐一次：握手补发的 rundown.state 可能已经躺在内存态里
+  syncFromCollector();
+
+  return {
+    missing: () => [...missing],
+    refresh: syncFromCollector,
+    dispose: () => {
+      unsubscribe();
+    },
+    rundownModel: () => rd,
+    feedModel: () => feed,
+  };
+}

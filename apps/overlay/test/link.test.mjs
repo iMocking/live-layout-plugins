@@ -258,6 +258,10 @@ test("new WebSocket 在整个 src 下只命中 transport.ts 一个文件（接�
     "ops/main.ts",
     "ops/ops.ts",
     "ops/collect.ts",
+    "ops/dom.ts",
+    "ops/rundown.ts",
+    "ops/feedlist.ts",
+    "ops/panels.ts",
     "feed/feed.ts",
     "hud/hud.ts",
   ];
@@ -348,7 +352,18 @@ test("normalizeEndpoint 接受三种抄法、拒掉空值与外来 scheme", () =
 
 test("overlay 运行面不含写死的开发端口常量（T-4.2 产物审计，剥注释后扫字面）", () => {
   const devPorts = [/\b5173\b/, /\b5174\b/, /\b5310\b/, /\b5311\b/];
-  const files = ["link/endpoint.ts", "link/client.ts", "main.ts", "ops/main.ts", "ops/collect.ts"];
+  const files = [
+    "link/endpoint.ts",
+    "link/client.ts",
+    "main.ts",
+    "ops/main.ts",
+    "ops/collect.ts",
+    // 面板只经 send 与注入的端点读数，不许自带地址
+    "ops/dom.ts",
+    "ops/rundown.ts",
+    "ops/feedlist.ts",
+    "ops/panels.ts",
+  ];
   for (const rel of files) {
     const code = stripComments(read(rel));
     for (const re of devPorts) {

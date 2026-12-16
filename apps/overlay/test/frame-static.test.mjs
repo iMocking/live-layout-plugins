@@ -245,6 +245,11 @@ test("src 下（除 link/transport.ts）不存在 WS/fetch/RAF/setInterval —�
     "ops/main.ts",
     "ops/ops.ts",
     "ops/collect.ts",
+    // T-2.2 / T-2.3 的面板运行面：按上面那句话的规矩一起进来（这里也不许有建连与常驻循环）
+    "ops/dom.ts",
+    "ops/rundown.ts",
+    "ops/feedlist.ts",
+    "ops/panels.ts",
   ];
   const banned = [
     /new\s+WebSocket\b/,

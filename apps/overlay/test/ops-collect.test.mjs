@@ -7,7 +7,9 @@
  *  1. **收得到**（正向）：快照三项扩展、全量事件、当日计划单播、计数与订阅都齐备 —— 下一棒
  *     不需要再改链路层；
  *  2. **不越界**（反向）：本层不写 DOM、不引用上屏渲染模块、不请求 /status、无常驻定时器；
- *     顶栏两枚 chip（脏计数 / 被拒来源）**没有**被伪造接上（现读没有可消费的计数源）。
+ *     顶栏两枚 chip 都不由这里写（脏计数是 T-2.2 面板的草稿差异，被拒来源仍留空待 T-2.7）。
+ *     —— 「本棒不画面板」这条边界在 T-2.2 / T-2.3 已翻正：面板的存在由 ops-rundown.test.mjs
+ *     与 ops-feed.test.mjs 正面锁，本文件只保证**收帧侧**没有被画面板的需求拖着摸 DOM。
  *
  * 分区判据（`lh-ops` 标记只在本机层出现、上屏入口 0 命中）由 ops-entry.test.mjs 负责，
  * 本文件只补收帧侧的新文件；DOM 判据同样跑在模块层 / 源码层（AC-A-16 已登记的欠账）。
@@ -433,7 +435,7 @@ test("ops/collect.ts 是纯内存态：没有 DOM 成员、没有上屏渲染模
   );
 });
 
-test("ops/main.ts 的接线形状：一条 view:ops 连接 + 一份内存态，无 fetch、无面板渲染", () => {
+test("ops/main.ts 的接线形状：一条 view:ops 连接 + 一份内存态 + 面板只经句柄挂载，无 fetch、无常驻循环", () => {
   const code = stripComments(read("ops/main.ts"));
   assert.equal(/view:\s*"ops"/.test(code), true, "本机层没按 ops 视图握手");
   assert.equal(code.includes("fetch("), false, "ops/main.ts 请求了端点（壳不该请求 /status）");
@@ -441,6 +443,14 @@ test("ops/main.ts 的接线形状：一条 view:ops 连接 + 一份内存态，�
   assert.equal(/createOpsCollector\(/.test(code), true);
   assert.equal(/createLinkClient\(/.test(code), true);
   assert.equal(code.includes("renderCells"), false);
+  // 面板是挂载进来的，不是入口自己画的：入口里不出现行级 markup 与容器查询
+  assert.equal(
+    code.includes("mountOpsPanels"),
+    true,
+    "入口没挂载面板（两块面板失去了唯一的装配点）",
+  );
+  assert.equal(code.includes("querySelector"), false, "入口自己摸 DOM 节点：绘制职责漏到了装配层");
+  assert.equal(/<div class="lh-ops-(dm|rd)"/.test(code), false, "入口里出现了行级标记");
   assert.equal(/setInterval|requestAnimationFrame/.test(code), false, "本机层入口有常驻循环");
   // 端点解析与上屏同一函数：不给本机层编一个默认地址
   assert.equal(
@@ -489,22 +499,24 @@ test("按 main.ts 的形制接一条 ops 连接：握手声明视图、入站帧
   );
 });
 
-test("顶栏两枚 chip 未被伪造：hidden 仍在，且没有任何写读数的代码（缺口按实登记）", () => {
+test("顶栏两枚 chip 的现况：脏计数由面板写、被拒来源仍留空，收帧侧一律不伪造读数", () => {
   const opsCode = read("ops/ops.ts");
+  // 壳里两枚都仍是 hidden：脏计数只在真有未提交差异时由面板揭开（无改动就不该显示「待提交 0 项」），
+  // 被拒来源则整块未接。两者的「壳不改」都由下面 ops-rundown.test.mjs 的挂载后读数正面锁住。
   assert.equal(
     /data-lh-ops="dirty"\s+hidden/.test(opsCode),
     true,
-    "脏计数 chip 已被接上（本棒不写面板）",
+    "脏计数 chip 的初始 hidden 被改动（无脏改动时它会一直亮着）",
   );
   assert.equal(
     /data-lh-ops="rejected"\s+hidden/.test(opsCode),
     true,
-    "被拒来源 chip 已被接上（数据源在 /status）",
+    "被拒来源 chip 已被接上（数据源在 /status，属 T-2.7）",
   );
-  // 收帧侧没有提供这两枚计数：脏计数要面板编辑态，被拒来源只在网关 /status（DEC-51 不发回执帧）
+  // 收帧侧没有提供这两枚计数：脏计数活在面板的编辑态，被拒来源只在网关 /status（DEC-51 不发回执帧）
   const collector = opsCollect.createOpsCollector({ now: () => 1700000000000 });
   const shape = Object.keys(collector.counters()).sort();
-  assert.equal(shape.includes("dirty"), false);
+  assert.equal(shape.includes("dirty"), false, "内存态伪造了一个脏计数：它只能来自面板的草稿差异");
   assert.equal(shape.includes("rejected"), false);
   assert.deepEqual(shape, [
     "dropped",
@@ -517,6 +529,22 @@ test("顶栏两枚 chip 未被伪造：hidden 仍在，且没有任何写读数�
     "snapshots",
     "unhandled",
   ]);
+  // 写 chip 的位置只许有一处，且在面板层：入口与收帧侧都不许自己摸顶栏
+  assert.equal(
+    stripComments(read("ops/main.ts")).includes("dirtyChip"),
+    false,
+    "入口直接写了顶栏 chip",
+  );
+  assert.equal(
+    stripComments(read("ops/collect.ts")).includes("dirty"),
+    false,
+    "收帧侧出现了脏计数",
+  );
+  assert.equal(
+    /syncDirtyChip\(\s*opts\.root/.test(stripComments(read("ops/panels.ts"))),
+    true,
+    "脏计数的写点调用丢了（只剩 import 不算接上）",
+  );
   // 反例：空占位词汇仍然出现在壳上（不是伪造的 0 读数）
   assert.equal(opsCode.includes('data-lh-ops-value="dirty">0<'), true, "壳上的占位读数被改动");
 });
