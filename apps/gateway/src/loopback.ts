@@ -1,6 +1,11 @@
 /**
  * 环回绑定闸门（T-1.2 / DEC-18 / DEC-26 / REQ-21 / REQ-30 / AC-A-23）
  *
+ * 本文件管两道**本机准入**，同一口径的两个面：
+ *   - 地址面：`evaluateBind()` / `statusAllowed()` —— 谁能连上来（只允许环回）。
+ *   - 来源面：`CONFIG_WRITE_ORIGINS` / `configWriteAllowed()` —— 连上来之后，
+ *     哪个页面来源被允许写配置（REQ-47 / AC-A-54，帧级判定，不在握手上打死连接）。
+ *
  * 网关持密钥、持本机控制权，因此**只允许绑环回地址**：
  *   - `127.0.0.1`（IPv4 环回，唯一默认值）
  *   - `::1`（IPv6 环回字面量）
@@ -10,7 +15,7 @@
  * 这里的判定是纯函数，能被单测直接证伪；`server.ts` 在真正 `listen()` 之前调用它，
  * 并在每个入站连接上再检查一次 `socket.remoteAddress`（纵深防御）。
  */
-import { DEFAULT_PORTS, LOOPBACK_HOST } from "@live-layout/shared/server";
+import { DEFAULT_PORTS, devServerUrl, LOOPBACK_HOST } from "@live-layout/shared/server";
 
 export interface BindTarget {
   host: string;
@@ -116,3 +121,55 @@ export function statusAllowed(remoteAddress: string | undefined): boolean {
 
 export const LOOPBACK_ONLY_NOTE =
   "本端点只绑 127.0.0.1；非环回对端一律拒绝（docs/04 AC-A-23 / AC-A-28）";
+
+/* ---------------- 配置写入的来源准入（REQ-47 / DEC-37 / AC-A-54） ---------------- */
+
+/**
+ * 允许发 `config.apply` 的**浏览器来源**白名单 —— 增删成员只在这里做。
+ *
+ * 为什么环回绑定挡不住这件事：DEC-18 只保证「不在本机之外」，挡不住「在同一台机器上的
+ * 另一个页面」。浏览器发起 WebSocket 握手时**一定**带 `Origin`（且页面无法伪造），所以
+ * 同机任意网页原本都能往网关打热改补丁。本名单把写权限收窄到本机自己的页面来源。
+ *
+ * 判定发生在**帧级**（`hub.ts` 的 `config.apply` 分支），不在握手/升级阶段打死连接 ——
+ * 「握手期直拒」会把 REQ-23 的三档视图与 `MAX_UNDECLARED_CONNECTIONS` 那套既有判据一起
+ * 改动，用户 2026-12-15 已驳回该备选（docs/04 AC-A-54 记着两条被驳的形制）。
+ *
+ * 与 DEC-18 同一口径：只认环回字面量。`http://localhost:5173` 这种要看 hosts 文件的拼法
+ * **不在名单内**（`isLoopbackHost()` 同样拒 `localhost`），本机页面一律按 127.0.0.1 打开。
+ *
+ * ⚠ **清单已知不全**：直播姬内嵌页那个 Origin 尚未实测（A-2 / A-12 一族）。实测到之后往
+ * 这个数组里加一条即可，别在别处再抄一份字面量；在它进名单之前 AC-A-54 记「形制对但清单
+ * 不全」，按未闭合处理。
+ */
+export const CONFIG_WRITE_ORIGINS: readonly string[] = Object.freeze([
+  /** 本机 Vite 开发服务器：调试页与配置台预览都从这里起（docs/02 §1，端口取自 shared/ports.ts 的 `devServerUrl()`） */
+  devServerUrl(),
+]);
+
+/**
+ * 网关自己托管的那页面（`/` 索引页与探针，见 `server.ts` 的 HTTP 段）与实际服务端口同源，
+ * 所以按端口算而不是写死默认值 —— `--port` / `--loose-port` 换了落点，名单要跟着走。
+ */
+export function gatewayConfigOrigin(port: number, host: string = LOOPBACK_HOST): string {
+  return `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
+}
+
+/** 白名单全集 = 静态成员 + 本进程的网关源（一处装配，帧级判定与 `/status` 共用同一份） */
+export function configWriteOrigins(port: number, host?: string): readonly string[] {
+  return Object.freeze([...CONFIG_WRITE_ORIGINS, gatewayConfigOrigin(port, host)]);
+}
+
+/**
+ * 帧级来源判定。没有 `Origin` 头 = **不是浏览器**（`ws` 客户端、测试脚本、本机 CLI 都不带
+ * 这个头）→ 放行。这不是留口子：Origin 对非浏览器客户端毫无防伪性，本机任何进程都能自称
+ * 白名单里的源，而本机进程本来就有本机权限。这条闸门挡的是「同机的另一个网页」，
+ * 那里的 `Origin` 由浏览器强制带上、页面改不了。
+ */
+export function configWriteAllowed(
+  origin: string | null | undefined,
+  origins: readonly string[] = CONFIG_WRITE_ORIGINS,
+): boolean {
+  if (origin === null || origin === undefined) return true;
+  return origins.includes(origin);
+}

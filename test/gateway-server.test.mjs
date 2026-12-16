@@ -1,6 +1,6 @@
 /**
  * T-1.2 真 socket 通路（docs/03 T-1.2 / docs/02 §3.1 / REQ-12 / REQ-13 / REQ-19 / REQ-21 /
- * REQ-24 / REQ-25 / REQ-34 / DEC-21 / AC-A-23 / AC-A-26 / AC-A-28）
+ * REQ-24 / REQ-25 / REQ-34 / REQ-47 / DEC-21 / DEC-37 / AC-A-23 / AC-A-26 / AC-A-28 / AC-A-54）
  *
  * 这一组跑的是**真的网关 + 真的 `ws` 客户端**：握手、快照补历史、热加载、翻牌广播、
  * 心跳 ping/pong、状态端点的脱敏自检，都必须在网络通路上成立，而不只在 Hub 的假连接里成立。
@@ -26,11 +26,15 @@ import { WebSocket } from "ws";
 import { ENVELOPE_VERSION, toEnvelope } from "@live-layout/shared/server";
 import {
   CLOSE_POLICY,
+  CONFIG_WRITE_ORIGINS,
   GatewayLogger,
   LOG_EXPORT_PATH,
   ManualScheduler,
   STATUS_PATH,
   WS_PATH,
+  configWriteAllowed,
+  configWriteOrigins,
+  gatewayConfigOrigin,
   gatewayPaths,
   startGateway,
 } from "../dist/gateway/index.js";
@@ -897,4 +901,124 @@ test("横幅的 ws 行只有一个 /ws 尾段，且与 /status、`/` 索引页�
     printed,
     "索引页与横幅的 ws 地址不同源",
   );
+});
+
+/* ------------------------------------------------------------------ *
+ * 8. 配置写权限的来源门槛（REQ-47 / DEC-37 / AC-A-54）
+ *
+ * 网关只绑环回（DEC-18），但**同机的另一个网页**照样能连上来改配置：浏览器发起 WS 握手
+ * 必带 `Origin`，而这条腿原本不看它。形制按用户 2026-12-15 的裁决：**Origin 白名单 +
+ * `config.apply` 帧级拒 + 计数进 `/status`**，不在握手/升级阶段打死连接（那条被驳回，
+ * 因为它会连带改动 REQ-23 的三档视图与 `MAX_UNDECLARED_CONNECTIONS` 预算语义）。
+ *
+ * 白名单成员一律从 `loopback.ts` 的符号取，测试里不抄字面量 —— 抄了就意味着这条用例
+ * 会在名单增员时假红，而真正该红的是行为。
+ * ------------------------------------------------------------------ */
+
+const configFrame = (patch, seq) => ({
+  v: ENVELOPE_VERSION,
+  seq,
+  ts: Date.now(),
+  source: UP,
+  type: "config.apply",
+  payload: { patch },
+});
+
+/** 形状完全合法的一条补丁（含名单热加载）——两臂打的是**同一个对象** */
+const LEGAL_PATCH = {
+  feed: { maxItems: 6 },
+  filter: { path: "names.origin.local.txt", reload: true },
+};
+
+test("跨源 Origin 的 config.apply 被帧级拒：计数进 /status、配置与名单不动、连接保留，同源对照臂同一条补丁照常生效", async () => {
+  const { port, paths } = await boot();
+  const selfOrigin = gatewayConfigOrigin(port);
+  /** 同机另一个页面的来源：环回、但不是本项目任何一个源 */
+  const FOREIGN = "http://127.0.0.1:60606";
+
+  // 弹药自证：反例真在名单外、对照臂真在名单内，否则下面的红绿都无意义
+  assert.equal(configWriteAllowed(FOREIGN, configWriteOrigins(port)), false, "反例形制失效");
+  assert.equal(configWriteAllowed(selfOrigin, configWriteOrigins(port)), true, "对照臂形制失效");
+  writeFileSync(join(paths.configDir, "names.origin.local.txt"), `${FAKE_NICK}\n`, "utf8");
+
+  const before = await status(port);
+  assert.deepEqual(
+    before.transport.configOrigins,
+    [...CONFIG_WRITE_ORIGINS, selfOrigin],
+    "/status 外显的白名单与代码里的成员不同源",
+  );
+  assert.equal(before.hub.counters.configRejectedOrigin, 0, "起点计数不为 0，后面的增量无从归因");
+
+  const foreign = await handshaked(port, "overlay", { headers: { Origin: FOREIGN } });
+  foreign.rec.send(configFrame(LEGAL_PATCH, 11));
+  const rejected = await waitStatus(
+    port,
+    (b) => (b.hub.counters.configRejectedOrigin === 1 ? b : null),
+    "跨源补丁被来源门槛拦下（计数 +1）",
+  );
+
+  assert.equal(
+    rejected.config.feed.maxItems,
+    before.config.feed.maxItems,
+    "跨源补丁竟改到了生效值",
+  );
+  assert.deepEqual(rejected.filter, before.filter, "跨源补丁竟动到了名单装载结果");
+  assert.equal(rejected.config.filter.path, before.config.filter.path, "跨源补丁竟改到了名单路径");
+  // 归因要分得开：这条是**来源**拒，不是形状拒（形状层根本没被调用）
+  assert.equal(rejected.hub.counters.configApplied, 0);
+  assert.equal(rejected.hub.counters.configRejected, 0, "来源拒串进了形状拒的计数");
+  assert.equal(rejected.hub.lastError.code, "config-origin");
+  assert.equal(rejected.hub.lastError.detail, FOREIGN);
+  // 帧级 ≠ 策略违规：连接留着、还在收帧，视图占用也没被记成本机视图
+  assert.equal(foreign.rec.closed, null, "跨源写配置不得断线");
+  assert.equal(foreign.rec.socket.readyState, WebSocket.OPEN);
+  const seen = (await status(port)).transport.clients.find((c) => c.view === "overlay");
+  assert.ok(seen, "被拦的连接不该从状态端点的客户端清单里消失");
+  assert.equal(seen.alive, true, "被拦的连接在状态里应当仍是活的");
+  assert.ok(seen.framesSent > 0, "连接留着但不再收帧 = 实际已被打死");
+
+  // 对照臂：同一条补丁、同一个网关，换一个白名单内的来源就必须成功（防恒红闸门）
+  const local = await handshaked(port, "ops", { headers: { Origin: selfOrigin } });
+  local.rec.send(configFrame(LEGAL_PATCH, 12));
+  const applied = await waitStatus(
+    port,
+    (b) =>
+      b.config.feed.maxItems === 6 && b.filter.exists === true && b.filter.rules === 1 ? b : null,
+    "同源同一条补丁应当生效并载入 1 条名单",
+  );
+  assert.equal(applied.hub.counters.configApplied, 1);
+  assert.equal(applied.hub.counters.configRejected, 0);
+  assert.equal(applied.hub.counters.configRejectedOrigin, 1, "同源那条不该再进来源拒的数");
+  assert.equal(applied.hub.counters.filterReloaded, 1);
+  assert.equal(local.rec.closed, null);
+});
+
+test("来源门槛只在帧级起作用：无 Origin 头的本机客户端照旧写得上，跨源只读连接照常收快照不被断线", async () => {
+  const { port } = await boot();
+
+  // 无 Origin 头 = 非浏览器客户端（本机脚本 / 测试面）：照旧放行，且不进来源拒的数
+  const headless = await handshaked(port, "overlay");
+  headless.rec.send(configFrame({ feed: { maxItems: 5 } }, 21));
+  const after = await waitStatus(
+    port,
+    (b) => (b.config.feed.maxItems === 5 ? b : null),
+    "无 Origin 头的本机客户端应当写得进配置",
+  );
+  assert.equal(after.hub.counters.configApplied, 1);
+  assert.equal(after.hub.counters.configRejectedOrigin, 0, "门槛把本机脚本面也挡了 = 口径写错");
+
+  // 跨源但**只读**的连接：握手、快照、视图占用一概不受本条影响（REQ-23 一字不改）
+  const FOREIGN = "https://some-other-page.invalid";
+  assert.equal(configWriteAllowed(FOREIGN, configWriteOrigins(port)), false);
+  const reader = await handshaked(port, "ops", { headers: { Origin: FOREIGN } });
+  assert.equal(reader.snapshot.type, "session.snapshot", "跨源连接的补历史被改掉了");
+  assert.equal(reader.rec.closed, null);
+  const view = await status(port);
+  assert.deepEqual(
+    view.transport.clients.map((c) => c.view).sort(),
+    ["ops", "overlay"],
+    "三档视图的占用口径被本条顺带改变了",
+  );
+  assert.equal(view.transport.perView, 1, "每视图一条连接的预算被改");
+  assert.equal(view.transport.undeclaredBudget, 2, "未声明连接预算被改");
 });

@@ -36,6 +36,7 @@ import {
   bindFromGatewayUrl,
   evaluateBind,
   statusAllowed,
+  configWriteOrigins,
   type BindTarget,
 } from "./loopback.js";
 import { Hub, type HubClient, type InboundApi, type InboundOutcome } from "./hub.js";
@@ -128,6 +129,8 @@ export interface StatusPayload {
     connections: number;
     perView: number;
     undeclaredBudget: number;
+    /** 被允许写 `config.apply` 的来源（REQ-47 / AC-A-54；成员含义见 loopback.ts） */
+    configOrigins: string[];
     clients: Record<string, unknown>[];
   };
   heartbeat: {
@@ -197,12 +200,20 @@ export async function startGateway(
     note: (role, fields) => logger.debug("source.stub", `时间线步骤 ${role}`, fields),
   });
 
+  /**
+   * 对外实际端口（来源白名单要用它算网关自己的源）。先取请求值，`listen()` 之后按
+   * `server.address()` 校正 —— 用盒子而不是 const，是为了让 `hub` 在 `listen()` 之前
+   * 就能拿到一个可延迟求值的取值函数（TDZ 会让 const 版本在构造期炸掉）。
+   */
+  const served = { host: decision.host, port: decision.port };
+
   const hub = new Hub({
     now,
     logger,
     getEffective: () => effective,
     getSourceStatus: () => currentSourceStatus(),
     getSourceMetrics: () => currentSourceMetrics(),
+    getConfigOrigins: () => configWriteOrigins(served.port, served.host),
   });
 
   const server = createServer((req, res) => {
@@ -354,6 +365,9 @@ export async function startGateway(
         connections: clients.size,
         perView: 1,
         undeclaredBudget: 2,
+        // 配置写准入的本机来源白名单（REQ-47 / AC-A-54）：成员与含义的唯一来源是
+        // loopback.ts 的 CONFIG_WRITE_ORIGINS，这里只是把它现算出来给本机看，别再抄一份
+        configOrigins: [...configWriteOrigins(served.port, served.host)],
         clients: hub.clientSummaries(),
       },
       heartbeat: {
@@ -483,10 +497,16 @@ export async function startGateway(
 
   /* ---------------- WebSocket ---------------- */
 
-  function makeHubClient(socket: WebSocket, id: number, peer: string): HubClient {
+  function makeHubClient(
+    socket: WebSocket,
+    id: number,
+    peer: string,
+    origin: string | null,
+  ): HubClient {
     const client: HubClient = {
       id,
       remoteAddress: peer,
+      origin,
       view: null,
       declaredVersion: null,
       helloTs: null,
@@ -517,7 +537,9 @@ export async function startGateway(
   wss.on("connection", (socket: WebSocket, req: IncomingMessage) => {
     const peer = req.socket.remoteAddress ?? "unknown";
     const id = nextClientId++;
-    const client = makeHubClient(socket, id, peer);
+    // Origin 只在帧级用于配置写准入（REQ-47 / AC-A-54）：这里**不**因为来源而拒绝连接
+    const origin = typeof req.headers.origin === "string" ? req.headers.origin : null;
+    const client = makeHubClient(socket, id, peer, origin);
 
     const admitted = hub.addClient(client);
     if (!admitted.ok) {
@@ -699,6 +721,8 @@ export async function startGateway(
 
   const address = server.address() as AddressInfo | null;
   const realPort = address?.port ?? bound.port;
+  // 来源白名单按**实际**端口算（`--loose-port` 下请求值可能不是落点）
+  served.port = realPort;
   if (realPort !== bound.port && (options.strictPort ?? true)) {
     // 不会发生（显式端口不会顺延），留着做防御：默认端口变了就说明有第二个网关
     logger.warn("bind", "实际端口与请求端口不一致", { requested: bound.port, actual: realPort });

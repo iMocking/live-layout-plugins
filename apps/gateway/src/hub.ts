@@ -13,6 +13,9 @@
  *     「下一条实时 envelope 的 seq === snapshot.seq + 1」断言自己没有漏帧。
  *   - **一切畸形都是计数，不是断线**（REQ-24 / REQ-13）：未知 type、高版本、非 JSON、
  *     方向不符一律静默忽略并计入状态。
+ *   - **配置写入还要过来源门槛**（REQ-47 / AC-A-54）：`config.apply` 这一条腿在派发给入站
+ *     API 之前先看连接带的 `Origin`；不在本机白名单就整帧拒 + 计数，**连接照旧保留**
+ *     （白名单与判定都在 `loopback.ts`，这里只负责在帧级用它）。
  */
 import {
   CONTROL_TYPES,
@@ -28,6 +31,7 @@ import {
   type ViewKind,
 } from "@live-layout/shared/server";
 import { GatewayLogger, silentLogger } from "./logging.js";
+import { CONFIG_WRITE_ORIGINS, configWriteAllowed } from "./loopback.js";
 import { candidateRefId } from "./timeline.js";
 import { effectiveView, type EffectiveRuntime, type GatewayConfigPatch } from "./runtime-config.js";
 
@@ -40,6 +44,12 @@ export const MAX_UNDECLARED_CONNECTIONS = 2;
 export interface HubClient {
   readonly id: number;
   readonly remoteAddress: string;
+  /**
+   * 握手时那帧 `Origin`（REQ-47 / AC-A-54）。浏览器一定带、非浏览器客户端一定不带，
+   * 所以**缺省 = 本机脚本面**，`configWriteAllowed()` 按放行处理；`null` 是显式的「无来源」，
+   * 与之同义。可选是刻意的：中枢的单测夹具与假连接不必为此多写一行。
+   */
+  readonly origin?: string | null;
   view: ViewKind | null;
   declaredVersion: number | null;
   helloTs: number | null;
@@ -71,6 +81,13 @@ export interface HubCounters {
   connectionsRejectedBudget: number;
   configApplied: number;
   configRejected: number;
+  /**
+   * 因**来源不在本机白名单**而被帧级拒的配置写入帧（REQ-47 / AC-A-54）。
+   * 与 `configRejected` 分开数：那条是形状/取值不合法（AC-A-53 的判据按它断），
+   * 这条是「形状完全合法但换手的页面不是本机自己的」—— 混在一起就没法回答
+   * 「我改不动配置是因为我写错了还是因为我不该改」。
+   */
+  configRejectedOrigin: number;
   filterReloaded: number;
   pinsApplied: number;
   pinsUnknownRef: number;
@@ -93,6 +110,12 @@ export interface HubOptions {
   getSourceStatus: () => LinkStatus;
   getSourceMetrics: () => MetricMap;
   capacity?: number;
+  /**
+   * 当前允许写配置的本机来源。网关的真实端口要等 `listen()` 才知道（`--port` /
+   * `--loose-port`），所以这里给的是**取值函数**而不是快照；缺省时退回静态名单
+   * `CONFIG_WRITE_ORIGINS`（`apps/gateway/src/loopback.ts` 的唯一来源）。
+   */
+  getConfigOrigins?: () => readonly string[];
 }
 
 export interface InboundConfigResult {
@@ -134,6 +157,7 @@ function zeroCounters(): HubCounters {
     connectionsRejectedBudget: 0,
     configApplied: 0,
     configRejected: 0,
+    configRejectedOrigin: 0,
     filterReloaded: 0,
     pinsApplied: 0,
     pinsUnknownRef: 0,
@@ -428,6 +452,20 @@ export class Hub {
     if (envelope.type === "session.hello") return this.applyHello(client, envelope);
 
     if (envelope.type === "config.apply") {
+      // 来源门槛（REQ-47 / AC-A-54）：**帧级**拒，不动连接 —— 握手期直拒会连带改掉 REQ-23
+      // 的三档视图与未声明连接预算，那正是被驳回的形制。计数走 hub.counters，经 /status 可见。
+      const origins = this.opts.getConfigOrigins?.() ?? CONFIG_WRITE_ORIGINS;
+      if (!configWriteAllowed(client.origin, origins)) {
+        this.counters.configRejectedOrigin += 1;
+        // detail 截断：Origin 是客户端自填的头，不能让它把状态端点撑大
+        this.noteError("config-origin", (client.origin ?? "(空)").slice(0, 80));
+        this.log.warn("config", "补丁来源不在本机白名单，整帧已拒", {
+          clientId,
+          origin: client.origin ?? "(空)",
+          allowed: origins.length,
+        });
+        return { kind: "config", ok: false };
+      }
       const patch = (envelope.payload as { patch?: GatewayConfigPatch }).patch ?? {};
       const result = await api.applyConfig(patch);
       if (result.ok) {
