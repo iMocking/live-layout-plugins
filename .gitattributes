@@ -1,0 +1,21 @@
+# 统一行尾：仓内文本件一律 LF。
+# 成因（2026-12-16 实测登记）：本机 `core.autocrlf = true` 且此前无本文件 ⇒ 提交进仓的 blob 是 LF，
+# 但干净克隆或任何一次 checkout / reset 会把工作树改成 CRLF；而仓库机检的 `crlf-or-bom` 档位
+# **含 doc 档**，于是换一台机器 clone 就六门开局即红。这里显式锁 LF，让克隆侧与本机侧同形制。
+* text=auto eol=lf
+
+# 二进制：不参与换行归一，逐字节保持原样。
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.pdf binary
+
+# 派生件与锁文件同样锁 LF：`npm run gen:check` 的判据是「与共享包单一来源逐字节一致」，
+# 行尾归一方向必须与生成器输出一致（生成器写 LF），否则该闸门会随 checkout 形制漂移。
+apps/overlay/src/tokens/tokens.css text eol=lf
+package-lock.json text eol=lf
