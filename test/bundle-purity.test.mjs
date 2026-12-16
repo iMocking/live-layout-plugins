@@ -24,7 +24,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { SCAN_RULES } from "@live-layout/shared/dev";
+import { SCAN_RULES, lineMatches, looksLikeRealValue } from "@live-layout/shared/dev";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OVERLAY_DIR = join(REPO_ROOT, "apps", "overlay");
@@ -242,6 +242,174 @@ test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥�
     [],
     `产物里混进了开发期内容（${offenders.length} 处）：${JSON.stringify(offenders.slice(0, 12))}`,
   );
+});
+
+/**
+ * F-2 · **值形制**审计（房间号 / 密钥字段 / 高熵串三族）——把源面那套形制判据搬到产物字节上。
+ *
+ * 补的正是上面那条禁集判据读不到的那一维：它按**具名 token** 扫产物，形制值一句都咬不住——往
+ * `dist/overlay` 注一枚七位数字或一串 32 字符的随机串，本文件其余判据全绿、`node scripts/lint.mjs`
+ * 10 条检查也全过。成因不在 lint 的谓词，而在扫描面：`scripts/lib/repo.mjs` 的 `isBuildOutput`
+ * 把 `dist/` 整片排除在规则面外（那是防「规则扫到自己被内联进产物」的自污染，不是给产物开的口子），
+ * 于是即便 `room-id-literal` / `secret-shaped-literal` 声明了 `dist` 档，仓库级 lint 也跑不到产物；
+ * `high-entropy-token` 连 `dist` 档都没声明。而 docs/04 的 AC-A-01 方法行写的是「对全仓（含
+ * `dist/`）扫描房间号与身份码形态的字面量」，T-4.2 的产出也含产物侧的密钥 / 房间号字面量审计
+ * ⇒ **这是要求未落，不是设计豁免**。
+ *
+ * 三条纪律：
+ *  1. **谓词一个字符都不改**：规则对象与 `looksLikeRealValue` / `lineMatches` 全取自
+ *     `@live-layout/shared/dev`（同一张 `SCAN_RULES`）。掩码扫描取到的值还要与 `lineMatches`
+ *     逐条对表，分叉即红——防止这里偷偷换一套更宽的判据，把「闸门加严」写成「闸门搬家」。
+ *  2. 三族按 **rule id** 现取，不按 `scopes.includes("dist")` 取：`high-entropy-token` 没声明
+ *     dist 档（那处缺口正是本判据要堵的），按档取会静默少一族；改名 / 删条由 `valueShapeRules()`
+ *     的对表拦住，不让审计面悄悄变空。
+ *  3. 偏移用**等长掩码**算：`strip` 掉的色值按同长度填空格，报出来的偏移才等于产物里的真实偏移
+ *     （源面 `lineMatches` 替换成一个空格、只取文本不取位置，所以两者取值必须一致——见第 1 条）。
+ *
+ * 覆盖边界（现读，别把这条审计读成「产物面都扫到了」）：本审计只扫根 `dist/overlay`。AC-A-01 要求
+ * 的产物面有**三处**（另有 `dist/gateway`、`packages/shared/dist` 原地未搬），那两面今日未接进来——
+ * 接的时候要把 `.map` 摘出去：2026-12-16 现读同一套谓词跑 `dist/gateway` 64 件 / `packages/shared/dist`
+ * 60 件都是 0 命中，但那 60 件里有 30 份 source map，其 `mappings` 是长串 base64 VLQ，字符类与
+ * `high-entropy-token` 重叠（形制上迟早会误报）。本文件扫的 overlay 产物 `sourcemap: false`，没有这一维。
+ */
+const VALUE_SHAPE_RULE_IDS = ["room-id-literal", "secret-shaped-literal", "high-entropy-token"];
+
+/** 规则表改名 / 删条会让这条审计静默变成空扫，先按 id 与 SCAN_RULES 对表 */
+function valueShapeRules() {
+  const missing = VALUE_SHAPE_RULE_IDS.filter((id) => !SCAN_RULES.some((r) => r.id === id));
+  assert.deepEqual(
+    missing,
+    [],
+    `这些值形制规则已不在 SCAN_RULES 里（产物审计会被静默缩小）：${missing.join(", ")}`,
+  );
+  return VALUE_SHAPE_RULE_IDS.map((id) => SCAN_RULES.find((r) => r.id === id));
+}
+
+/**
+ * 单文件扫描，返回 [{ ruleId, rel, at, valueAt, line, col, value }]。
+ * `at` = 整条命中起点、`valueAt` = 命中值起点，口径都是**该文件 utf8 解码后的字符偏移**
+ * （minified 产物基本是一行，故同时给 line / col 以便跳位置）。
+ */
+function shapeHitsInText(rule, text, rel) {
+  const re = new RegExp(rule.pattern.source, rule.pattern.flags);
+  const strip = rule.strip ? new RegExp(rule.strip.source, "g") : null;
+  const out = [];
+  let lineStart = 0;
+  text.split("\n").forEach((line, index) => {
+    const masked = strip ? line.replace(strip, (m) => " ".repeat(m.length)) : line;
+    for (const m of masked.matchAll(re)) {
+      const value = m[1] ?? m[2] ?? m[3] ?? m[0];
+      if (rule.requiresRealValue && !looksLikeRealValue(value)) continue;
+      const valueAt = masked.indexOf(value, m.index);
+      out.push({
+        ruleId: rule.id,
+        rel,
+        at: lineStart + m.index,
+        valueAt: valueAt < 0 ? null : lineStart + valueAt,
+        line: index + 1,
+        col: m.index + 1,
+        value,
+      });
+    }
+    lineStart += line.length + 1;
+  });
+  return out;
+}
+
+function shapeHits(list) {
+  const rules = valueShapeRules();
+  const hits = [];
+  for (const artifact of list) {
+    for (const rule of rules) hits.push(...shapeHitsInText(rule, artifact.text, artifact.rel));
+  }
+  return hits;
+}
+
+test("产物面按值形制扫描三族（房间号 / 密钥字段 / 高熵串）：现盘零命中，覆盖面与新鲜度带下限", () => {
+  const built = artifacts();
+  const count = (re) => built.filter((a) => re.test(a.rel)).length;
+  // 「产物缺失 / 空目录不算绿」沿用上面那条下限手法：三枚 HTML 入口与 assets 的 JS / CSS 都要在场。
+  // 数目掉下来是审计面被换掉，不是产物变干净了。
+  assert.ok(
+    count(/\.html$/) >= 3,
+    `dist/overlay 只有 ${count(/\.html$/)} 枚 HTML 入口，先跑 npm run build`,
+  );
+  // JS / CSS 的下限取**结构最小值**（三枚入口各一块），不取现盘读数 6 / 4：vite 怎么拆 chunk
+  // 是构建图细节，把它钉成下限会让一次合法的 chunk 合并变成假红。现盘是 6 块 JS + 4 块 CSS +
+  // 3 枚 HTML（2026-12-16 现读，共 13 件、无 .map），总量由下面的字节下限兜住。
+  assert.ok(count(/\.js$/) >= 3, `产物 JS 只有 ${count(/\.js$/)} 块，少于三枚入口`);
+  assert.ok(
+    count(/\.css$/) >= 3,
+    `产物 CSS 只有 ${count(/\.css$/)} 块：色值面（strip 的输入）没进审计，零命中就没有意义`,
+  );
+  const bytes = built.reduce((n, a) => n + a.bytes, 0);
+  assert.ok(bytes >= 20000, `产物总量 ${bytes} 字节，不像一次完整构建`);
+  assert.ok(
+    Math.min(...built.map((a) => a.mtime)) >= buildInfo.newestSource,
+    "有源码比产物新 —— 值形制审计必须在重新构建之后判定",
+  );
+  // 同源锁：掩码扫描取到的值必须与源面谓词逐条相等（两侧都跑，分叉就红）
+  for (const rule of valueShapeRules()) {
+    for (const artifact of built) {
+      const viaLine = [];
+      for (const line of artifact.text.split("\n")) viaLine.push(...lineMatches(rule, line));
+      assert.deepEqual(
+        shapeHitsInText(rule, artifact.text, artifact.rel).map((h) => h.value),
+        viaLine,
+        `${rule.id} 在 ${artifact.rel} 上与 lineMatches 取值分叉：这条产物审计自己换了判据`,
+      );
+    }
+  }
+  const hits = shapeHits(built);
+  assert.deepEqual(
+    hits.map((h) => [h.ruleId, h.rel, h.valueAt ?? h.at, h.value]),
+    [],
+    `产物里量到 ${hits.length} 处值形制命中（[规则, 产物, 偏移, 命中串]）：${JSON.stringify(
+      hits.slice(0, 8),
+    )}`,
+  );
+});
+
+test("值形制审计的尺子是准的：三族各注一枚形制值都咬得住，红句指得到产物与偏移", () => {
+  const host = artifacts()
+    .filter((a) => a.rel.endsWith(".js"))
+    .sort((x, y) => y.bytes - x.bytes)[0];
+  assert.ok(host && host.bytes > 1000, "找不到可当夹具的 JS 产物，这条判据就成了空断言");
+  // 夹具值一律拼接：本文件在仓库 source 扫描面里，写死的六位以上数字会撞自家 room-id-literal，
+  // 写全的长随机串会撞 high-entropy-token（下面那条分组夹具的注释是同一个理由）。
+  const needles = {
+    "room-id-literal": "7".repeat(7),
+    "secret-shaped-literal": ["room", "Id"].join("") + "=" + "9".repeat(7),
+    "high-entropy-token": ["a1B2", "C3d4"].join("").repeat(4),
+  };
+  // 切口落在**分号之后**：minified 产物里可能有 11 位以上的数字串（时间戳形制），把切口塞进
+  // 那种串中间会劈出新的六位段，测到的就是夹具而不是谓词。
+  const cut = host.text.indexOf(";", Math.floor(host.text.length / 2));
+  assert.ok(cut > 0, `${host.rel} 里找不到分号切口，夹具无法安全落地`);
+  for (const rule of valueShapeRules()) {
+    const needle = needles[rule.id];
+    assert.ok(needle, `${rule.id} 没有夹具值，反例臂是空跑`);
+    // 对照臂（未注入必须零命中）：否则「注一枚就红」说明底下本来就是红的
+    assert.deepEqual(
+      shapeHitsInText(rule, host.text, host.rel),
+      [],
+      `${rule.id} 在未注入的产物上已有命中，上面那条零命中判据此刻本就是红的`,
+    );
+    const mutated = host.text.slice(0, cut + 1) + needle + ";" + host.text.slice(cut + 1);
+    const hits = shapeHitsInText(rule, mutated, host.rel);
+    assert.equal(
+      hits.length,
+      1,
+      `${rule.id} 注入 ${JSON.stringify(needle)} 后量到 ${hits.length} 处（应为恰 1 处）：谓词或夹具失效`,
+    );
+    const at = hits[0].valueAt ?? hits[0].at;
+    assert.equal(
+      mutated.slice(at, at + hits[0].value.length),
+      hits[0].value,
+      `${rule.id} 报出的偏移 ${at} 指不到命中值`,
+    );
+    assert.equal(hits[0].rel, host.rel, "命中没带产物文件名，红句无法定位");
+  }
 });
 
 /**
