@@ -247,7 +247,8 @@ function classifyJs(rel) {
 }
 
 /** 两条上限的单位都是**未压缩磁盘字节**（`statSync().size`），gzip 只作记录、不作判定依据。 */
-const ON_AIR_LIMIT = 20480;
+// 20480 → 40960：**2026-12-16 用户裁决**（DEC-52），证据与 canary 代价写在下面那条测试的注释里。
+const ON_AIR_LIMIT = 40960;
 const PROBE_LIMIT = 4096;
 
 test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖而膨胀", () => {
@@ -277,6 +278,26 @@ test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖�
   //   上面那次 `npm run build` 的 16110），代码侧不许顺手改大，更不许为下一批预抬。
   // 不预抬给 React：用户已裁决「两端都用 React」，但**现在产物里没有 React**；
   //   M2b 播出面 React 化落地时必须用新的 `npm run build` 实测**重定基准**，而不是预留空间。
+  // ── 2026-12-16 本批抬到 40960（DEC-52，用户拍板；数值只能由用户改，这条纪律未动）──────
+  //   触发：画面侧运行数据通道（`src/link/` + `src/feed/`）落码后，播出面分组实测
+  //   **31409** 字节 = `index-C8pa6Qf1.js` 17783（gzip 6633）+ `client-CwrsjvtU.js` 7819（gzip 2952）
+  //   + `metrics-jSJOxMbI.js` 4838（gzip 2298）+ `geometry-D0D59Ppw.js` 969（gzip 480）；
+  //   gzip 合计 12363 ≈ 12.4 kB。分组归属以 `dist/overlay/index.html` 的 script 引用为准
+  //   （该页只引这四块），Leader 现读与成员读数逐件吻合；两次 `npm run build`（chunk mtime
+  //   2026-12-16T07:54:49Z 与 07:59:59Z）逐件字节与哈希名一致 ⇒ 上述数字可复算，不是单次快照。
+  //   vendor 依赖量仍为 **0**：上面那条 `node_modules` 断言照旧，另测七枚网关/落盘字面
+  //   （`引用名` / `overlay.config` / `CONFIG_WRITE` / `PERSIST_LIMITS` / `STATUS_WORDS` /
+  //   `configRejectedOrigin` / `writeFileSync`）在 `dist/overlay/assets/*.js` 上全部 0 命中
+  //   ⇒ 增量的确来自上屏自己的代码，不是把网关面或 ops 面拖进了上屏。
+  //   ⇒ 这条闸门测的是「上屏面被网关/开发依赖撑大」，而本次增量是**上屏面第一次真的有数据**：
+  //   播出面历史读数链因此从 16110 / 16178（静态壳两代）跳到 31409（+92%）。
+  //   新余量：40960 − 31409 = **9551 字节（+30%）**；ops 面条现读 6417（按 DEC-48 单独成组、
+  //   不进这条判定），探针条现读 3258 < 4096，本批未受影响。
+  //   **代价要点名（canary 依旧不咬）**：「开发期模块被内联 ≈ +2680 字节」这个历史量级，在 40960
+  //   时代对 31409 基线是 31409 + 2680 = 34089 < 40960（还剩 6871）⇒ **size 这条臂对「开发期模块
+  //   被内联」仍然失效**，防假绿只剩 `no-browser-gateway-import` 的 token 禁列与上面的 vendor /
+  //   字面断言。要把 canary 推回能咬的位置，唯一正当路径是按实测把基线压到 ≤ 40960 − 2680 =
+  //   **38280** 以下再重定，不是把上限压回去逼下一棒删功能代码（DEC-40 的原话在这里依旧成立）。
   assert.ok(
     onAirBytes < ON_AIR_LIMIT,
     `播出面 JS（index + 共享 chunk）合计 ${onAirBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(

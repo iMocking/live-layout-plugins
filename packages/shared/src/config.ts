@@ -8,6 +8,7 @@
  * - 缺文件不是错误，进入「未配置」态（REQ-27），由 apps/gateway 的 loader 表达。
  */
 import { SOURCE_KINDS, type SourceKind, type ViewKind } from "./common.js";
+import { DEFAULT_GIFT_COIN } from "./events.js";
 import { HUD_SLOTS, SLOT_NAMES, isInsideSafe, resolveSlots, type SlotName } from "./slots.js";
 import { DEFAULT_PORTS, devServerUrl, gatewayWsUrl } from "./ports.js";
 import { canvasTokens, SAFE_INSET } from "./tokens.js";
@@ -104,8 +105,12 @@ const REF_PATTERN = "^[a-z][a-z0-9_-]{0,31}$";
 const REF_HINT = "引用名（小写字母开头的短名），不是房间号或身份码本身";
 const PATH_PATTERN = "^[A-Za-z0-9._/-]{1,120}\\.txt$";
 
-/** REQ-11 的礼物阈值默认值（唯一声明处：配置示例与 M1 过滤器都取这里） */
-export const DEFAULT_GIFT_COIN = 5000;
+/**
+ * REQ-11 的礼物阈值默认值（唯一声明处在 `events.ts`，那里是观众可见层也能到的入口）。
+ * 本文件只具名再导出：`@live-layout/shared/server` 的既有引用面（配置示例、桩源、M1 过滤器）
+ * 不必改说明符，而 `= 5000` 这个数全仓仍只写一次。
+ */
+export { DEFAULT_GIFT_COIN };
 
 export const OVERLAY_CONFIG_FIELDS: Record<string, ConfigField> = Object.freeze({
   room: Object.freeze({

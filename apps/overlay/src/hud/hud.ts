@@ -19,7 +19,8 @@ import {
   overlayDefaultMetricKeys,
   overlayForbiddenMetricKeys,
 } from "@live-layout/shared";
-import type { MetricKey } from "@live-layout/shared";
+import type { MetricKey, MetricMap, MetricValue } from "@live-layout/shared";
+import { renderEmptyFeed } from "../feed/feed.ts";
 import { CHROME_ARM, CHROME_CUT, DOT, fmt, slotBboxAttr, slotBox } from "../geometry.ts";
 import { renderMetricIcon } from "./icons.ts";
 
@@ -48,6 +49,58 @@ export function withMetricValues(overrides: Partial<Record<MetricKey, string>>):
   return defaultMetricCells().map((cell) =>
     overrides[cell.key] === undefined ? cell : { ...cell, value: overrides[cell.key] as string },
   );
+}
+
+/**
+ * 上屏面的显示口径（T-1.4）：指标值 → 单元格文本。
+ *
+ * 三条形制都钉在这里，是为了让 `link/bind.ts` 只做「写 textContent」这一件事：
+ * - 无值 / 非有限数 → `EMPTY_VALUE_PLACEHOLDER`（REQ-14：不是 0、不是空白）；
+ * - 计数按千分位分组（与既有夹具 `9,999` 同形制；不用 `toLocaleString`，换机器就换分隔符，
+ *   用例读数会不可复算）；
+ * - `liveDuration` 是**秒数**（网关侧 `metricsView()` 给的就是秒），上屏写成 `H:MM:SS`。
+ *   时长键单独列一张表而不是给 `MetricDefinition` 加 `format` 字段：后者要动共享白名单十项
+ *   与它的枚举断言，收益不抵改动面（登记为可选清理项）。
+ */
+const DURATION_KEYS: readonly MetricKey[] = ["liveDuration"];
+
+/** 秒 → `H:MM:SS`（不补零的小时位：19 小时的场次读起来是 19:05:07 而不是 05:07） */
+export function formatDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(seconds / 3600);
+  const m = String(Math.floor((seconds % 3600) / 60)).padStart(2, "0");
+  const s = String(seconds % 60).padStart(2, "0");
+  return `${String(h)}:${m}:${s}`;
+}
+
+/** 千分位分组（只处理整数部分；小数按四舍五入丢掉——指标白名单里没有需要小数的项） */
+export function groupNumber(value: number): string {
+  const rounded = Math.round(value);
+  const sign = rounded < 0 ? "-" : "";
+  const digits = String(Math.abs(rounded));
+  return sign + digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+export function formatMetricValue(key: MetricKey, value: MetricValue): string {
+  if (value === null || value === undefined) return EMPTY_VALUE_PLACEHOLDER;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return EMPTY_VALUE_PLACEHOLDER;
+    return DURATION_KEYS.includes(key) ? formatDuration(value) : groupNumber(value);
+  }
+  const text = String(value).trim();
+  return text === "" ? EMPTY_VALUE_PLACEHOLDER : text;
+}
+
+/**
+ * 快照 / 实时帧的指标映射 → 七格文本（键集仍是 `overlayDefaultMetricKeys()`，
+ * 所以 `layer:"ops"` 的三项在这里同样没有入口，REQ-19 / DEC-10 与零数据同源）
+ */
+export function metricCellValues(metrics: MetricMap): Partial<Record<MetricKey, string>> {
+  const out: Partial<Record<MetricKey, string>> = {};
+  for (const cell of defaultMetricCells()) {
+    out[cell.key] = formatMetricValue(cell.key, metrics[cell.key] ?? null);
+  }
+  return out;
 }
 
 function chromeOpen(w: number, h: number): string {
@@ -101,12 +154,11 @@ function chromeBody(name: InfoSlot): string {
       break;
     }
     case "status": {
-      // 状态标记：虚线小框 + 左端信号点（低对比，REQ-13 的容器；文本由 T-1.7 注入）
+      // 状态标记：虚线小框（低对比，REQ-13 的容器）。左端的信号点**不在外壳里画**：
+      // 它是链路态的外显，必须由 `link/bind.ts` 换类名来改色，静态 SVG 方块做不到，
+      // 两处都画会叠成两个点。文本由 `link/bind.ts` 写进 .lh-status-text。
       lines.push(
         `    <rect class="lh-ch-dash" x="0.5" y="0.5" width="${fmt(b.w - 1)}" height="${fmt(b.h - 1)}" />`,
-      );
-      lines.push(
-        `    <rect class="lh-ch-dot" x="${fmt(DOT)}" y="${fmt(b.h / 2 - DOT / 2)}" width="${fmt(DOT)}" height="${fmt(DOT)}" />`,
       );
       break;
     }
@@ -171,7 +223,14 @@ function slotSection(name: InfoSlot, inner: string): string {
     .join("\n");
 }
 
-/** 调试态的槽位名标签由 debug/debug.ts 的线框层统一绘制，这里不再重复挂 DOM 节点 */
+/**
+ * 调试态的槽位名标签由 debug/debug.ts 的线框层统一绘制，这里不再重复挂 DOM 节点。
+ *
+ * T-1.4 之后这里多出两处**空容器**（`.lh-feed` 与 `.lh-status`）：槽位包围盒照旧只由
+ * `--lh-slot-*` 决定，容器是 `position:absolute; inset:0` 的内层，`link/bind.ts` 只往里面
+ * 写文本与类名。零数据形态下事件流是一条空态行、状态标记是 em dash —— 两者都不是数据
+ * （REQ-14），而是「这里还没有内容」的外显。
+ */
 export function renderSlotLayer(): string {
   const parts: string[] = [];
   for (const name of INFO_SLOTS) {
@@ -182,6 +241,21 @@ export function renderSlotLayer(): string {
         `  <div class="lh-cells" style="grid-template-columns: repeat(${n}, 1fr)">`,
         renderCells(defaultMetricCells()),
         "  </div>",
+      ].join("\n");
+    }
+    if (name === "feed") {
+      inner = [
+        '  <div class="lh-feed" data-lh-feed="window">',
+        `    ${renderEmptyFeed()}`,
+        "  </div>",
+      ].join("\n");
+    }
+    if (name === "status") {
+      inner = [
+        '  <p class="lh-status" data-lh-status="link">',
+        '    <span class="lh-status-dot" aria-hidden="true"></span>',
+        `    <span class="lh-status-text" data-lh-status="text">${EMPTY_VALUE_PLACEHOLDER}</span>`,
+        "  </p>",
       ].join("\n");
     }
     parts.push(slotSection(name, inner));

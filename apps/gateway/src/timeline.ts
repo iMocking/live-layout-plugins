@@ -429,17 +429,10 @@ export function timelineDigest(timeline: StubTimeline): string {
 }
 
 /**
- * 阈值判定（REQ-11 的网关侧单一实现）：礼物的**批量总价值 ≥ 阈值** 才算达标。
+ * 阈值判定（REQ-11）：实现已上收到 `packages/shared/src/events.ts`，因为观众可见层要按同一条
+ * 式子筛事件流条目（T-1.5），两份 `coinValue * count` 迟早漂。本文件按原名具名再导出，
+ * 网关侧既有引用（`metrics-view.ts` / `stub-source.ts` / 用例）不必改说明符。
  * 桩时间线保证 count=1 的边界值礼物在两种口径下结论一致，见测试
  * `边界值礼物在两种阈值口径下判定一致`。
  */
-export function giftQualifiedValue(event: Extract<Normalized, { t: "event.gift" }>): number {
-  return event.coinValue * event.count;
-}
-
-export function isGiftQualified(
-  event: Extract<Normalized, { t: "event.gift" }>,
-  giftCoin: number,
-): boolean {
-  return giftQualifiedValue(event) >= giftCoin;
-}
+export { giftQualifiedValue, isGiftQualified } from "@live-layout/shared/server";

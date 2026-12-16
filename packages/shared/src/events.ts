@@ -212,6 +212,31 @@ export function isOverlayEventType(t: string): boolean {
 }
 
 /**
+ * REQ-11 的礼物阈值默认值。声明处从 `config.ts` 挪到本文件，理由是**观众可见层也要读它**：
+ * 上屏事件流按 ≥ 阈值筛礼物（T-1.5），而 `config.ts` 是 Node 侧入口（`身份码` /
+ * `access_secret` 这些词必须写在其中，进了上屏产物就破 REQ-21 / DEC-14 被拒③）。
+ * 配置校验侧仍由 `config.ts` 具名再导出，全仓只有这一处 `= 5000`。
+ */
+export const DEFAULT_GIFT_COIN = 5000;
+
+/**
+ * 礼物的**批量总价值**（REQ-11 的比较量）：单件价 × 连击数。
+ * 原实现在 `apps/gateway/src/timeline.ts`，本棒挪来是因为阈值判定在两侧都要跑（网关计
+ * `giftQualifiedCount`、上屏筛事件流条目），一份式子写两遍会漂（一次连击是否达标必须同判）。
+ */
+export function giftQualifiedValue(event: Extract<Normalized, { t: "event.gift" }>): number {
+  return event.coinValue * event.count;
+}
+
+/** 达标判定（≥ 阈值才算达标；边界值礼物由桩时间线专门构造，见 docs/02 §4.3） */
+export function isGiftQualified(
+  event: Extract<Normalized, { t: "event.gift" }>,
+  giftCoin: number,
+): boolean {
+  return giftQualifiedValue(event) >= giftCoin;
+}
+
+/**
  * 校验一条归一化事件。未知 `t` 与结构不完整都返回 ignored，
  * 调用方据此「忽略并保持可用」，不得抛错（REQ-24 / DEC-12）。
  */

@@ -166,4 +166,155 @@
   max-width: 100%;
 }
 
+/*
+ * 事件流（T-1.5）：`.lh-feed` 是槽位内的绝对定位内层，几何仍全部来自 `--lh-slot-feed-*`
+ * （见上面 .lh-slot--feed）。这里只排布行，不声明宽高 —— 数据多少不改变包围盒（AC-A-15）。
+ * 行的起点贴着 chrome 那条头部隔线（hud.ts 的 chromeBody("feed") 画在
+ * fontStep.md + radius.md 处），padding-top 用同一条算式，改令牌时两处一起走。
+ * 最新一条在下方（justify-content: flex-end）：窗口按节点数收口（feed.ts 的 clipFeed），
+ * 溢出发生在顶部，也就是最先被裁掉的是最旧的一条。
+ */
+.lh-feed {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: var(--lh-radius-sm);
+  min-height: 0;
+  overflow: hidden;
+  padding: calc(var(--lh-font-md) + var(--lh-radius-md)) var(--lh-radius-md) var(--lh-radius-md);
+}
+
+.lh-feed-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--lh-radius-sm);
+  min-width: 0;
+  flex: 0 0 auto;
+  padding: 0 var(--lh-radius-sm);
+  background: var(--lh-surface-alt-fill);
+  border-left: var(--lh-line-thin) solid var(--lh-hairline-stroke);
+  border-radius: 0 var(--lh-radius-sm) var(--lh-radius-sm) 0;
+}
+
+/*
+ * 四类的强调色（REQ-10）：一律取生成的派生档，不在这里引入第二处色值来源（REQ-4）。
+ * 翻牌借 degraded 那一档橙 —— 它是「等主持人处理」的语义，与链路降级共用色值而不共用含义，
+ * 代价按实登记：皮肤若把 degraded 改成别的色，翻牌行会跟着走（后续若需独立档，应在
+ * tokens.ts 加一枚令牌再重新生成，不在这里补字面量）。
+ */
+.lh-feed-item--guard {
+  border-left-color: var(--lh-frame-stroke);
+}
+
+.lh-feed-item--gift {
+  border-left-color: var(--lh-alert-fill);
+}
+
+.lh-feed-item--follow {
+  border-left-color: var(--lh-glow-pulse);
+}
+
+.lh-feed-item--pin {
+  border-left-color: var(--lh-degraded-fill);
+}
+
+.lh-feed-label {
+  flex: 0 0 auto;
+  font-size: var(--lh-font-xs);
+  line-height: var(--lh-font-md);
+  color: var(--lh-ink-dim-fill);
+}
+
+.lh-feed-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--lh-font-sm);
+  line-height: var(--lh-font-md);
+  font-variant-numeric: tabular-nums;
+  color: var(--lh-ink-fill);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 零数据形态（REQ-14）：空态行不是数据，是「这里还没有内容」的外显 */
+.lh-feed-empty {
+  font-size: var(--lh-font-sm);
+  line-height: var(--lh-font-md);
+  color: var(--lh-ink-dim-fill);
+  text-align: center;
+}
+
+/*
+ * 一次事件 → 一次脉冲（REQ-8 / AC-A-09）：迭代次数是 1，终帧就是基线，所以既不需要
+ * fill-mode 也不需要常驻循环。类名由 feed.ts 的 renderFeed 打在**最新一条**上，
+ * link/bind.ts 在 animationend 后摘掉它 —— 摘类名不是动几何。
+ */
+.lh-feed-item--new {
+  animation: lh-feed-pulse var(--lh-pulse-ms) var(--lh-ease) 1;
+}
+
+@keyframes lh-feed-pulse {
+  from {
+    background: var(--lh-alert-fill);
+    box-shadow: 0 0 var(--lh-radius-sm) var(--lh-glow-soft);
+  }
+  to {
+    background: var(--lh-surface-alt-fill);
+    box-shadow: none;
+  }
+}
+
+/*
+ * 链路标记（T-1.7 / REQ-13）：角落小尺寸、低对比，内容只有「链路态 + 最后已知时刻」。
+ * 状态一律由 link/bind.ts 换类名外显（它只许改文本与类名），色值走派生档。
+ */
+.lh-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--lh-radius-sm);
+  min-width: 0;
+  margin: 0;
+  padding: 0 var(--lh-radius-md);
+  font-size: var(--lh-font-xs);
+  line-height: var(--lh-font-sm);
+  color: var(--lh-ink-dim-fill);
+}
+
+.lh-status-dot {
+  flex: 0 0 auto;
+  width: var(--lh-line-base);
+  height: var(--lh-line-base);
+  border-radius: var(--lh-radius-xl);
+  background: var(--lh-hairline-stroke);
+}
+
+.lh-status-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-status--connected .lh-status-dot {
+  background: var(--lh-glow-pulse);
+}
+
+.lh-status--degraded .lh-status-dot {
+  background: var(--lh-degraded-fill);
+}
+
+.lh-status--degraded {
+  color: var(--lh-degraded-fill);
+}
+
+.lh-status--disconnected .lh-status-dot {
+  background: var(--lh-alert-fill);
+}
+
 /* 调试态的槽位名标签在 debug/debug.ts 线框层里，这里没有生产逻辑之外的节点 */

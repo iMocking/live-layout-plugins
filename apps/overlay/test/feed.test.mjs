@@ -1,0 +1,250 @@
+/**
+ * T-1.5 / T-1.6 · 上屏事件流的模型与画法判据（docs/03 T-1.5、REQ-10 / REQ-11 / REQ-14 / REQ-8）
+ *
+ * 四条口径各自有一条**能红**的断言（每条都配植入反例，口径同 frame-static.test.mjs）：
+ *  1. 四类（REQ-10）：判定复用共享包的 `isOverlayEventType`，本文件断言「合法但不上屏」的
+ *     那一类事件（普通弹幕）确实进不来——控制臂就是 `isOverlayEventType("chat.raw") === true`；
+ *  2. 阈值（REQ-11）：低于 / 等于 / 高于 / 未知四态，等号边界必须过（`isGiftQualified` 用 ≥）；
+ *  3. 滚动窗口（REQ-10 容量面）：上限是节点数、丢最旧，且与 `config.ts` 的示例值同源；
+ *  4. 脉冲（REQ-8 / AC-A-09）：类名只打在最新一条上，动画是有限次（样式面在 hud.css 里断）。
+ *
+ * 夹具一律假名与假 openId：真实房间号 / 凭据 / 昵称不得出现在入库面（REQ-1 / REQ-21）。
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { EMPTY_VALUE_PLACEHOLDER, EVENT_TYPES, isOverlayEventType } from "@live-layout/shared";
+
+const SRC = new URL("../src/", import.meta.url);
+const feed = await import(new URL("feed/feed.ts", SRC).href);
+const HUD_CSS = readFileSync(fileURLToPath(new URL("hud/hud.css", SRC)), "utf8");
+const FEED_SRC = readFileSync(fileURLToPath(new URL("feed/feed.ts", SRC)), "utf8");
+const CONFIG_SRC = readFileSync(
+  fileURLToPath(new URL("../../../packages/shared/src/config.ts", SRC)),
+  "utf8",
+);
+
+/* ------------------------------------------------------------------ *
+ * 夹具（构造 Normalized 形状的最小事件；昵称是假名）
+ * ------------------------------------------------------------------ */
+
+const actor = (nickname = "观众甲") => ({ openId: "openid-placeholder", nickname });
+
+const gift = (coinValue, count = 1, nickname = "观众甲") => ({
+  t: "event.gift",
+  actor: actor(nickname),
+  giftName: "小心心",
+  coinValue,
+  count,
+});
+
+const POLICY = { giftCoin: 5000 };
+const meta = { seq: 1, ts: 1700000000000 };
+
+const entry = (event, m = meta, policy = POLICY) => feed.feedEntryFor(event, m, policy);
+
+/* ------------------------------------------------------------------ *
+ * 1. 四类（REQ-10）
+ * ------------------------------------------------------------------ */
+
+test("四类档位齐备；四类之外即便**是合法契约事件**也拿不到档位（REQ-10 / DEC-3）", () => {
+  assert.deepEqual(
+    ["event.guard", "event.gift", "event.follow", "pin.ask"].map((t) => feed.feedKindOf(t)),
+    ["guard", "gift", "follow", "pin"],
+  );
+  // 控制臂：chat.raw 是契约里的合法事件类型（网关会广播、本机层会显示），
+  // 若判定的实际口径是「契约已知即可见」，下面那条 null 断言就会失效——这里把前提钉住。
+  assert.equal(EVENT_TYPES.includes("chat.raw"), true, "前提变了：chat.raw 已不在契约事件表里");
+  assert.equal(isOverlayEventType("chat.raw"), false, "前提变了：chat.raw 已算上屏事件");
+  assert.equal(feed.feedKindOf("chat.raw"), null, "普通弹幕不得有上屏档位");
+  for (const type of ["chat.cmd", "enter.note", "event.sc", "metric.like"]) {
+    assert.equal(feed.feedKindOf(type), null, `${type} 不该有上屏档位`);
+  }
+  assert.equal(feed.feedKindOf("metric.bogus"), null, "未知类型不该有档位");
+  // 反例：档位表若被放宽成「共享白名单放行即可见」，非四类会漏进来——用同源谓词做对照
+  const widened = ["chat.raw", "enter.note"].filter((t) => feed.feedKindOf(t) !== null);
+  assert.deepEqual(widened, [], `上屏档位表被放宽到共享白名单：${widened.join(",")}`);
+});
+
+test("四类条目都能构造出来，且标签 / 正文形制符合契约（REQ-10）", () => {
+  const rows = [
+    entry(gift(6000, 2), { seq: 1, ts: 1 }),
+    entry({ t: "event.guard", actor: actor(), tier: "舰长", months: 3 }, { seq: 2, ts: 2 }),
+    entry({ t: "event.follow", actor: actor() }, { seq: 3, ts: 3 }),
+    entry({ t: "pin.ask", actor: actor(), text: "今晚几点下播", refId: "r-1" }, { seq: 4, ts: 4 }),
+  ];
+  assert.deepEqual(
+    rows.map((r) => r.kind),
+    ["gift", "guard", "follow", "pin"],
+  );
+  assert.deepEqual(
+    rows.map((r) => r.label),
+    ["礼物", "上舰", "新关注", "翻牌"],
+  );
+  assert.equal(rows[0].text.includes("×2"), true, "件数要外显");
+  assert.equal(rows[1].text.includes("3 个月"), true, "月数在则外显");
+  assert.equal(rows[3].text, "今晚几点下播", "翻牌正文就是提问文本");
+  // 反例：档位标签表若被换成空串，正文行会失去分区外显
+  assert.ok(
+    Object.values(feed.FEED_LABELS).every((v) => v.length > 0),
+    "有档位没有标签",
+  );
+});
+
+test("昵称缺失时回落空占位，不留空白（REQ-14 同词汇）", () => {
+  const row = entry({ t: "event.follow", actor: { openId: "openid-placeholder" } });
+  assert.equal(row.text.includes(EMPTY_VALUE_PLACEHOLDER), true, row.text);
+  const blank = entry({ t: "event.follow", actor: actor("   ") });
+  assert.equal(blank.text.includes(EMPTY_VALUE_PLACEHOLDER), true, "空白昵称也要回落占位");
+  // 反例：占位词汇若被换成空串，画面会出现无值空白
+  assert.notEqual(EMPTY_VALUE_PLACEHOLDER, "", "共享占位词汇为空——本条锁的词汇前提失效");
+});
+
+/* ------------------------------------------------------------------ *
+ * 2. 阈值（REQ-11）
+ * ------------------------------------------------------------------ */
+
+test("礼物按 coinValue×count 与阈值比较，等号达标；阈值未知一律不上屏（REQ-11）", () => {
+  assert.equal(entry(gift(4999, 1)), null, "未达标礼物不得上屏");
+  assert.notEqual(entry(gift(5000, 1)), null, "等号必须过（≥）");
+  assert.notEqual(entry(gift(2500, 2)), null, "单件未到阈值但总额达标，要按乘积算");
+  assert.equal(entry(gift(4999, 2), meta, { giftCoin: 10000 }), null, "9998 < 10000 的乘积边界");
+  assert.equal(entry(gift(9999, 1), meta, { giftCoin: null }), null, "阈值未知一律不上屏");
+  // 反例：把 ≥ 写成 > 时，等号那条会漏——两侧读数同时钉住边界
+  assert.equal(entry(gift(4999, 1), meta, { giftCoin: 5000 }), null, "边界下沿必须不上屏");
+  assert.equal(feed.feedKindOf("event.gift"), "gift", "对照臂：礼物本身是有档位的");
+});
+
+test("阈值改档 ⇒ 同一批事件的上屏集合随之变化（策略注入，不在画法层写死 5000）", () => {
+  const events = [gift(1000, 1), gift(5000, 1), gift(20000, 1)];
+  const texts = (policy) =>
+    events
+      .map((e) => entry(e, meta, policy))
+      .filter(Boolean)
+      .map((r) => r.text);
+  assert.equal(texts({ giftCoin: 5000 }).length, 2, "5000 档应放行两件（等号 + 超额）");
+  assert.equal(texts({ giftCoin: 1000 }).length, 3, "1000 档应放行三件");
+  assert.equal(texts({ giftCoin: null }).length, 0, "阈值未知应全部压住");
+  // 反例：阈值若在画法层写死，改档注入不会改变放行数
+  assert.equal(/giftCoin:\s*5000/.test(FEED_SRC), false, "上屏画法层出现了写死的阈值字面量");
+});
+
+/* ------------------------------------------------------------------ *
+ * 3. 滚动窗口（REQ-10 容量面）
+ * ------------------------------------------------------------------ */
+
+test("FEED_WINDOW 与配置表 feed.maxItems 的示例值同源（改一处就红，DEC-35）", () => {
+  assert.equal(feed.FEED_WINDOW, 8);
+  // 现读字段声明块（不是 interface 里的那行类型，也不是 DEFAULTS 常量：浏览器入口取不到它）
+  const block = /maxItems:\s*Object\.freeze\(\{[\s\S]*?\n\s*\}\)/.exec(CONFIG_SRC);
+  assert.ok(block, "config.ts 里找不到 maxItems 的字段声明——口径已改，这条锁失效了");
+  const example = /example:\s*(\d+)/.exec(block[0]);
+  assert.ok(example, `maxItems 的示例值读不出来：${JSON.stringify(block[0].slice(0, 80))}`);
+  assert.equal(
+    Number(example[1]),
+    feed.FEED_WINDOW,
+    "事件流条数与配置示例值分叉：上屏窗口不再等于配置口径",
+  );
+  // 反例：锁本身对漂移敏感（把示例值改一个数，谓词必须读出新的数）
+  const drifted = block[0].replace(/example:\s*8/, "example: 9");
+  assert.equal(Number(/example:\s*(\d+)/.exec(drifted)[1]), 9, "反例臂没改动到示例值");
+  assert.notEqual(drifted, block[0], "反例臂是恒等改写（锁对漂移不敏感）");
+});
+
+test("窗口只留最新 N 条、丢最旧，且上限至少 1（节点数收口，不是计时器）", () => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    id: `${i}-event.follow`,
+    kind: "follow",
+    label: "新关注",
+    text: `第 ${String(i)} 条`,
+    ts: i,
+  }));
+  const clipped = feed.clipFeed(rows);
+  assert.equal(clipped.length, feed.FEED_WINDOW);
+  assert.equal(clipped[0].id, "4-event.follow", "丢的必须是最旧的");
+  assert.equal(clipped.at(-1).id, "11-event.follow", "最新一条要留住");
+  assert.equal(feed.clipFeed(rows, 0).length, 1, "上限 0 会画成空容器，这里钉成至少 1");
+  assert.equal(feed.clipFeed(rows, -3).length, 1, "负上限同上");
+  assert.equal(feed.clipFeed(rows.slice(0, 3)).length, 3, "未满窗口不该丢任何一条");
+  assert.notEqual(feed.clipFeed(rows), rows, "返回值必须是新数组，别把入参改了");
+});
+
+/* ------------------------------------------------------------------ *
+ * 4. 脉冲与 markup（REQ-8 / AC-A-09）
+ * ------------------------------------------------------------------ */
+
+test("脉冲类只打在最新一条上，且动画是有限次（REQ-8 / AC-A-09）", () => {
+  const rows = ["a", "b", "c"].map((n, i) => ({
+    id: `${i}-event.follow`,
+    kind: "follow",
+    label: "新关注",
+    text: n,
+    ts: i,
+  }));
+  const markup = feed.renderFeed(rows);
+  const lines = markup.split("\n");
+  assert.equal(lines.length, 3, "三条各一行");
+  assert.equal(
+    (markup.match(/lh-feed-item--new/g) ?? []).length,
+    1,
+    "脉冲类出现多次 = 每条都在脉冲",
+  );
+  assert.match(lines.at(-1), /lh-feed-item--new/, "脉冲类要在最后一条（最新）上");
+  assert.doesNotMatch(lines[0], /lh-feed-item--new/, "旧条目不该脉冲");
+  assert.equal(feed.isFreshest([], rows[0]), false, "空序列里没有最新");
+  assert.equal(feed.isFreshest(rows, rows.at(-1)), true, "对照臂：最新一条判定为真");
+  // 样式面：动画时长走令牌，且**迭代次数是 1**（常驻循环动画由 lint 拦在规则层）
+  const pulse = /\.lh-feed-item--new\s*\{([^}]*)\}/.exec(HUD_CSS);
+  assert.ok(pulse, "hud.css 缺少 .lh-feed-item--new 规则");
+  assert.match(pulse[1], /animation:\s*lh-feed-pulse var\(--lh-pulse-ms\)/, "脉冲时长没走令牌");
+  assert.match(pulse[1], /\)\s*1;?\s*$/, "迭代次数必须写成 1（有限次）");
+  const keyframes = /@keyframes lh-feed-pulse \{([\s\S]*?)\n\}/.exec(HUD_CSS);
+  assert.ok(keyframes, "缺少 lh-feed-pulse 的关键帧");
+  assert.equal(HUD_CSS.includes("infinite"), false, "hud.css 里出现了无限循环动画");
+});
+
+test("条目 markup 的容器与锚点齐备，档位类名与 CSS 选择器同源", () => {
+  const markup = feed.renderFeed([entry(gift(6000, 2))]);
+  assert.equal((markup.match(/class="lh-feed-item /g) ?? []).length, 1);
+  assert.equal((markup.match(/data-feed="gift"/g) ?? []).length, 1);
+  assert.equal((markup.match(/data-feed-id="/g) ?? []).length, 1);
+  for (const kind of ["guard", "gift", "follow", "pin"]) {
+    const rule = new RegExp(`\\.lh-feed-item--${kind}\\s*\\{`);
+    assert.equal(rule.test(HUD_CSS), true, `hud.css 缺 .lh-feed-item--${kind}`);
+  }
+  // 反例：档位名与 CSS 分叉时（模型有档位、样式没规则）上面会响；这里自检谓词本身能抓
+  assert.equal(new RegExp("\\.lh-feed-item--flip\\s*\\{").test(HUD_CSS), false);
+  assert.equal(new RegExp("\\.lh-feed-item--guard\\s*\\{").test("no rule here"), false, "谓词失效");
+});
+
+test("外部数据过转义：一条 </span> 改不掉画面结构（链路给的是外部数据）", () => {
+  const bomb = entry(
+    { t: "pin.ask", actor: actor(), text: '</span><script>x</script>&"', refId: "r-2" },
+    { seq: 9, ts: 9 },
+  );
+  const markup = feed.renderFeed([bomb]);
+  assert.equal(markup.includes("<script>"), false, "未转义的脚本标签进了 markup");
+  assert.equal(markup.includes("&lt;/span&gt;"), true, "尖括号没被转义");
+  assert.equal(markup.includes("&amp;"), true, "& 没被转义");
+  assert.equal(markup.includes("&quot;"), true, "引号没被转义");
+  // 结构不变：标签 + 正文两个 span，闭合数一致
+  assert.equal((markup.match(/<span/g) ?? []).length, (markup.match(/<\/span>/g) ?? []).length);
+  assert.equal((markup.match(/<div/g) ?? []).length, (markup.match(/<\/div>/g) ?? []).length);
+  // 反例：正文未转义直接进 markup 时，抓它的谓词必须为真
+  const raw = '<div class="lh-feed-item"><span><script>x</script></span></div>';
+  assert.equal(raw.includes("<script>"), true, "抓未转义的谓词本身失效");
+  // 昵称同样过转义（外部数据的两个入口都在同一通道上）
+  const named = entry({ t: "event.follow", actor: actor("<b>甲") });
+  assert.equal(named.text.includes("<b>"), false, named.text);
+  assert.equal(named.text.includes("&lt;b&gt;"), true, named.text);
+});
+
+test("空序列回到空态行：一行、em dash 词汇、data-feed=empty（REQ-14）", () => {
+  assert.equal(feed.renderFeed([]), "");
+  const empty = feed.renderEmptyFeed();
+  assert.match(empty, /data-feed="empty"/);
+  assert.match(empty, /lh-feed-empty/);
+  assert.equal((empty.match(/<div/g) ?? []).length, 1);
+  assert.match(HUD_CSS, /\.lh-feed-empty\s*\{/, "hud.css 缺 .lh-feed-empty 规则");
+});

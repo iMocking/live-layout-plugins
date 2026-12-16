@@ -222,7 +222,10 @@ test("T-1.4 接缝：withMetricValues 未提供的键保持 em dash", () => {
  * 3. 本层零网络、零常驻循环（T-1.3 不连网关；REQ-8 / DEC-6 的静态部分）
  * ------------------------------------------------------------------ */
 
-test("src 下不存在 WS/fetch/RAF/setInterval —— 边框静态层零数据依赖", () => {
+test("src 下（除 link/transport.ts）不存在 WS/fetch/RAF/setInterval —— 零数据画面不被接线带偏", () => {
+  // T-1.4 / T-1.7 之后，建连点从「不存在」变成「只有一处」：link/transport.ts 是唯一的
+  // `new WebSocket` 现场，那条单点判据在 apps/overlay/test/link.test.mjs 里按文件数断。
+  // 这里的名单因此是**显式**的：新增运行面文件要一起进来，漏一个就是无人看管的一面。
   const files = [
     "compose.ts",
     "geometry.ts",
@@ -234,6 +237,14 @@ test("src 下不存在 WS/fetch/RAF/setInterval —— 边框静态层零数据�
     "debug/debug.ts",
     "probe/probe.ts",
     "probe/main.ts",
+    "feed/feed.ts",
+    "link/store.ts",
+    "link/bind.ts",
+    "link/endpoint.ts",
+    "link/client.ts",
+    "ops/main.ts",
+    "ops/ops.ts",
+    "ops/collect.ts",
   ];
   const banned = [
     /new\s+WebSocket\b/,
@@ -245,9 +256,16 @@ test("src 下不存在 WS/fetch/RAF/setInterval —— 边框静态层零数据�
   for (const rel of files) {
     const text = readFileSync(fileURLToPath(new URL(rel, SRC)), "utf8");
     for (const re of banned) {
-      assert.ok(!re.test(text), `${rel} 出现被禁原语 ${re}（T-1.3 必须零网关、零常驻循环）`);
+      assert.ok(
+        !re.test(text),
+        `${rel} 出现被禁原语 ${re}（画面先渲染、数据只盖文本，无常驻循环）`,
+      );
     }
   }
+  // 反例：名单必须真的覆盖到运行面新增文件——transport.ts 之外再出现一处建连就要响
+  const widened = "link/store.ts";
+  assert.equal(/new\s+WebSocket\b/.test(`const s = new WebSocket(u); // ${widened}`), true);
+  assert.equal(files.includes("link/transport.ts"), false, "唯一豁免点被并进了名单（豁免失效）");
 });
 
 /* ------------------------------------------------------------------ *

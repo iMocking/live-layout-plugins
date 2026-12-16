@@ -9,9 +9,10 @@
  *  2. **来源门 ≠ 分区门**（DEC-44 登记的代价）：同端口下 overlay 页与 ops 页在网关
  *     loopback.ts 的 CONFIG_WRITE_ORIGINS 里是同一个源，来源门只挡「同机的另一个网页」，
  *     挡不住也**不需要**区分这两个页面——分区由入口与产物保证。
- *  3. **骨架期零副作用**：本页在此切片里不 fetch、不建 WebSocket、无定时器、无循环动画
+ *  3. **壳不请求端点**：本文件的输出是纯标记——壳自己不 fetch、不建连接、无定时器、无循环动画
  *     （REQ-8 / AC-A-09 的纪律同样适用在本机层），所以每个分区只留 `data-lh-ops-mount`
- *     挂载点，实现按 T-2.2 ～ T-2.8 逐批替换。
+ *     挂载点，实现按 T-2.2 ～ T-2.8 逐批替换。T-1.7 已在 `main.ts` 接上收帧（`collect.ts`
+ *     的内存态），但**页面此刻仍不渲染任何数据**：数据外显随面板逐批落。
  *
  * 样机（ops-preview.html）里的顶栏与各分区顺序按签核版复刻；样机自造的 `--op-*` 令牌族
  * **没有**搬进来——颜色与尺寸一律走生成的 `--lh-*`（REQ-4 单一来源，由 color-single-source
@@ -91,7 +92,7 @@ function topbar(): string {
   return [
     '  <header class="lh-ops-top" data-lh-ops="top">',
     '    <span class="lh-ops-name">本机层运营视图</span>',
-    '    <span class="lh-ops-sub">ops.html · 独立入口 · 骨架期无数据</span>',
+    '    <span class="lh-ops-sub">ops.html · 独立入口 · 收帧不画面板</span>',
     '    <span class="lh-ops-chip" data-lh-ops="view-decl">视图声明 <b>ops</b></span>',
     '    <span class="lh-ops-chip" data-lh-ops="dirty" hidden>待提交 <b data-lh-ops-value="dirty">0</b> 项</span>',
     '    <span class="lh-ops-chip lh-ops-chip--warn" data-lh-ops="rejected" hidden>',
@@ -162,7 +163,7 @@ export function opsShell(): string {
     logBar(),
     "  </main>",
     '  <footer class="lh-ops-foot" data-lh-ops="foot">',
-    "    骨架：本页此刻不请求 /status、不建 WebSocket、无常驻定时器；各分区按 T-2.2 ～ T-2.8 逐批落码。",
+    "    壳：本页此刻不请求 /status、无常驻定时器；T-1.7 起的入站帧只进内存态（src/ops/collect.ts），各分区按 T-2.2 ～ T-2.8 逐批落码。",
     "  </footer>",
   ].join("\n");
 }
