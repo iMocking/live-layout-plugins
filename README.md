@@ -86,7 +86,7 @@ npm run doctor
 | `secrets.local.json`        | 凭据面，与配置分离，同样不入库                                           |
 | `danmaku-filter.local.txt`  | 不上屏名单（每行一条，允许注释与空行）                                   |
 
-删除真实配置后网关不退出，而是报「未配置」状态。配置可热改（`config.apply`），名单改动会触发重读。
+删除真实配置后网关不退出，而是报「未配置」状态。配置可热改（`config.apply`），名单改动会触发重读。**热改只改运行期有效值，不写回文件**：现读 `apps/gateway/src` 的文件 API 只有 `readFileSync` / `existsSync` / `realpathSync`（无 `writeFile`），受收敛约束的落盘通道（临时文件 + 原子改名 + 保留上一份可读副本）属 `docs/03` 的 T-2b.2，尚未落码——所以重启后回到 `overlay.config.local.json` 的内容，而不是你上一次界面改的值。
 
 ## 本机安全边界
 
@@ -100,8 +100,8 @@ npm run doctor
 
 诚实版，以现盘为准（引用前请复核，行号不是稳定锚）：
 
-- **已落码**：M0 骨架与令牌 / 契约 / 配置 / 自检；M1 的播出面主链（边框静态层、HUD 指标格图标化、四类事件与阈值过滤、不上屏名单、事件脉冲、断链降级）；M2 的**网关侧与契约侧**（WS 广播、状态端点、配置热改与落盘、名单热加载、桩数据确定性、日志脱敏）；本机准入的 Origin 门槛；M2 的 **ops 入口骨架（T-2.1）**——`apps/overlay/ops.html` 已是第三枚实体入口，两条分区判据的机检在 `apps/overlay/test/ops-entry.test.mjs`（随 ops 入口那笔 feat 提交入库，哈希可在 `git log --oneline` 里现取——**本文件是 `source` 扫描面，短哈希里的数字段会被 `room-id-literal` 判成房间号形制**，所以 README 不写哈希字面）；M4 的**启动面（T-4.4，2026-12-16 本批）**——根脚本面新增 `dev` / `stub` / `stop` 三枚、`dev:overlay` 改为直跑 `scripts/dev.mjs`（不再经 npm→npm 转发），runner 的端口只取 `packages/shared/src/ports.ts`、HTML 入口只从 `apps/overlay/vite.config.ts` 的 `input` 表提取、照抄区的 `ws:` / `status:` 逐字取自子进程自己的横幅，收尾侧只按系统临时目录的账本动手且先复核命令行指纹；机检在 `test/dev-entrypoint.test.mjs`（13 条 = 11 纯函数 + 2 实跑臂，13 臂注入红证逐条见 `docs/03` T-4.4 状态段）。
-- **未落码**：**ops 界面层的业务面板（`docs/03` 的 T-2.2～T-2.8）**——入口壳只有顶栏、分区带、三列共 8 块面板与日志条（渲染态 11 枚 `data-lh-ops-mount` 挂载点），当日计划清单、弹幕滚动面板、名单编辑、翻牌候选、提示音、诊断面板都还没落；`layer: "ops"` 的指标键在骨架期仍不渲染（该页此刻不请求 `/status`、不建 WS）；M2b 配置台（`apps/console` 不存在，四项设计裁决已定）；M3 通道实现（`apps/gateway/src/sources.ts` 只有 `StubSource` 是真的，`open` / `enhancer` 返回占位实现）；M4 剩下的产物面只有**纯净性扫描脚本**（`audit:bundle` 仍未定义——2026-12-16 现读根 scripts 22 键里没有它，属 T-4.2；一键启动那侧的 `dev` / `stub` / `stop` 本批已落，见上一条）；M5 真机交接。
+- **已落码**：M0 骨架与令牌 / 契约 / 配置 / 自检；M1 的播出面主链（边框静态层、HUD 指标格图标化、四类事件与阈值过滤、不上屏名单、事件脉冲、断链降级）；M2 的**网关侧与契约侧**（WS 广播、状态端点、配置热改、名单热加载、桩数据确定性、日志脱敏）；本机准入的 Origin 门槛；M2 的 **ops 入口骨架（T-2.1）**——`apps/overlay/ops.html` 已是第三枚实体入口，两条分区判据的机检在 `apps/overlay/test/ops-entry.test.mjs`（随 ops 入口那笔 feat 提交入库，哈希可在 `git log --oneline` 里现取——**本文件是 `source` 扫描面，短哈希里的数字段会被 `room-id-literal` 判成房间号形制**，所以 README 不写哈希字面）；M4 的**启动面（T-4.4，2026-12-16 本批）**——根脚本面新增 `dev` / `stub` / `stop` 三枚、`dev:overlay` 改为直跑 `scripts/dev.mjs`（不再经 npm→npm 转发），runner 的端口只取 `packages/shared/src/ports.ts`、HTML 入口只从 `apps/overlay/vite.config.ts` 的 `input` 表提取、照抄区的 `ws:` / `status:` 逐字取自子进程自己的横幅，收尾侧只按系统临时目录的账本动手且先复核命令行指纹；机检在 `test/dev-entrypoint.test.mjs`（13 条 = 11 纯函数 + 2 实跑臂，13 臂注入红证逐条见 `docs/03` T-4.4 状态段）。
+- **未落码**：**网关的任何写盘通道**（上一条）——`.gitignore` 已为它预留 `data/` 与 `logs/` 两枚忽略项，但目录在盘上还不存在，故 T-2.4 的名单写回、T-2.2 的清单持久、T-2.8 的「强杀重启仍恢复」四项都缺同一条前置；**ops 界面层的业务面板（`docs/03` 的 T-2.2～T-2.8）**——入口壳只有顶栏、分区带、三列共 8 块面板与日志条（渲染态 11 枚 `data-lh-ops-mount` 挂载点），当日计划清单、弹幕滚动面板、名单编辑、翻牌候选、提示音、诊断面板都还没落；`layer: "ops"` 的指标键在骨架期仍不渲染（该页此刻不请求 `/status`、不建 WS）；M2b 配置台（`apps/console` 不存在，四项设计裁决已定）；M3 通道实现（`apps/gateway/src/sources.ts` 只有 `StubSource` 是真的，`open` / `enhancer` 返回占位实现）；M4 剩下的产物面只有**纯净性扫描脚本**（`audit:bundle` 仍未定义——2026-12-16 现读根 scripts 22 键里没有它，属 T-4.2；一键启动那侧的 `dev` / `stub` / `stop` 本批已落，见上一条）；M5 真机交接。
 - **明确未闭合的验收项**：`AC-A-25` 产物纯净性扫描（判据齐、**承载脚本 `npm run audit:bundle` 未定义**，现盘等价面只有 `test/bundle-purity.test.mjs` 的 8 条）、`AC-A-51` 亮场可读性不达标（阻塞闸门 G1 总签核）、`AC-A-16` 双层隔离（入口已落、六道门绿，但注入红证只到成员自报那一层，DOM 判据跑在产物层而非真浏览器）、`AC-A-54` 本机端点授权面（形制已落，白名单/帧级拒/缺头放行三臂已在真进程上各跑通一次，但清单不全——直播姬内嵌页那个 Origin 仍未实测）、`AC-A-55` 构建落点机检（端到端未复现、`APPS` 覆盖表硬编码）、`AC-A-56` 横幅地址真连一次（本批已量到「抄 runner 照抄区的 ws → 握手成功」这一半，**收帧那一半仍无读数**，且真机填地址那腿归 B 组）。
 
 ## 已知限制
