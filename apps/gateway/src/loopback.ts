@@ -150,9 +150,16 @@ export const CONFIG_WRITE_ORIGINS: readonly string[] = Object.freeze([
 /**
  * 网关自己托管的那页面（`/` 索引页与探针，见 `server.ts` 的 HTTP 段）与实际服务端口同源，
  * 所以按端口算而不是写死默认值 —— `--port` / `--loose-port` 换了落点，名单要跟着走。
+ *
+ * `host` 允许是**绑定形制**（`::1` 或 `[::1]`）：`isLoopbackHost()` 先剥括号才判定，
+ * `evaluateBind()` 又原样带出，于是 `served.host` 可能带着方括号进来。这里必须先剥再按需
+ * 补 —— 浏览器发的 IPv6 源是 `http://[::1]:5310`，二次包裹会得到 `http://[[::1]]:5310`
+ * 这串任何浏览器都发不出的成员，结果同源页面的 `config.apply` 被自己写的名单**全拒**，
+ * 而 `/status` 显示的还是那枚畸形源。不变量：**同一地址的两种写法产出同一个源**。
  */
 export function gatewayConfigOrigin(port: number, host: string = LOOPBACK_HOST): string {
-  return `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
+  const bare = host.trim().replace(/^\[|\]$/g, "");
+  return `http://${bare.includes(":") ? `[${bare}]` : bare}:${port}`;
 }
 
 /** 白名单全集 = 静态成员 + 本进程的网关源（一处装配，帧级判定与 `/status` 共用同一份） */

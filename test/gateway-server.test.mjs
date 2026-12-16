@@ -34,6 +34,7 @@ import {
   WS_PATH,
   configWriteAllowed,
   configWriteOrigins,
+  findLeaks,
   gatewayConfigOrigin,
   gatewayPaths,
   startGateway,
@@ -968,6 +969,9 @@ test("跨源 Origin 的 config.apply 被帧级拒：计数进 /status、配置�
   assert.equal(rejected.hub.counters.configApplied, 0);
   assert.equal(rejected.hub.counters.configRejected, 0, "来源拒串进了形状拒的计数");
   assert.equal(rejected.hub.lastError.code, "config-origin");
+  // 这条锁的是「**被拒的来源可达状态端点**」（外显形制），不是「原文必须逐字进状态」：
+  // 该值出 `hub.ts` 前已过 `scrubText`，只是这枚 Origin 不含敏感形态、清洗后原样保留。
+  // 将来若要给它加掩码（例如统一只留 host），改这一条断言即可，别把它当成不可动的契约。
   assert.equal(rejected.hub.lastError.detail, FOREIGN);
   // 帧级 ≠ 策略违规：连接留着、还在收帧，视图占用也没被记成本机视图
   assert.equal(foreign.rec.closed, null, "跨源写配置不得断线");
@@ -1021,4 +1025,57 @@ test("来源门槛只在帧级起作用：无 Origin 头的本机客户端照旧
   );
   assert.equal(view.transport.perView, 1, "每视图一条连接的预算被改");
   assert.equal(view.transport.undeclaredBudget, 2, "未声明连接预算被改");
+});
+
+test("被拒来源的 detail 先过脱敏再进 /status：凭据形态的 Origin 不在状态端点留原值", async () => {
+  const { port } = await boot();
+  // 假凭据一律运行时拼接：`sessdata=<真值形态>` 写进源码会同时撞 secret-shaped-literal
+  // 与 high-entropy-token（REQ-1 的扫描面含测试源码），与 gateway-redact 那族同一规矩
+  const LEAK_ROOM = ["12", "3456", "78"].join("");
+  const LEAK_TOKEN = ["a1b2", "c3d4e5", "f6g7h8", "i9j0k1", "l2m3", "n4o5"].join("");
+  const LEAKY = `http://127.0.0.1:5173/?rid=${LEAK_ROOM}&sessdata=${LEAK_TOKEN}`;
+
+  // 反证前置：这枚头**未脱敏**时仓内审计器必须报得出三类形态，否则下面的「状态面干净」是空话
+  const kinds = new Set(findLeaks(LEAKY).map((h) => h.kind));
+  for (const kind of ["secret-key", "high-entropy", "room-id-shape"]) {
+    assert.ok(kinds.has(kind), `审计器看不见 ${kind} 形态，命中=${[...kinds].join(",") || "无"}`);
+  }
+  assert.equal(
+    configWriteAllowed(LEAKY, configWriteOrigins(port)),
+    false,
+    "这枚 Origin 应在名单外",
+  );
+
+  const client = await handshaked(port, "ops", { headers: { Origin: LEAKY } });
+  const before = await status(port);
+  client.rec.send(configFrame({ feed: { maxItems: 3 } }, 31));
+  const body = await waitStatus(
+    port,
+    (b) => (b.hub.counters.configRejectedOrigin === 1 ? b : null),
+    "凭据形态的来源被拒并计数",
+  );
+  const detail = body.hub.lastError.detail;
+  assert.equal(body.hub.lastError.code, "config-origin");
+  assert.ok(
+    typeof detail === "string" && detail.length > 0,
+    "detail 为空 = 状态面没回显，以下断言全空转",
+  );
+  for (const secret of [LEAK_ROOM, LEAK_TOKEN]) {
+    assert.equal(detail.includes(secret), false, `状态端点留了 ${secret.length} 位原值片段`);
+  }
+  assert.deepEqual(findLeaks(detail), [], "被拒来源的 detail 没过脱敏层就进了 /status");
+  assert.equal(
+    body.config.feed.maxItems,
+    before.config.feed.maxItems,
+    "被拒的帧改到了生效值（且不应等于补丁里的 3）",
+  );
+  assert.notEqual(body.config.feed.maxItems, 3, "补丁居然落到了配置里");
+  assert.equal(client.rec.closed, null, "脱敏不改变帧级拒的连接语义");
+
+  // 对照臂：同一次运行里日志导出面也干净，且自检确实审过（checked>0），不是没记
+  const exported = await (await fetch(`http://127.0.0.1:${port}${LOG_EXPORT_PATH}`)).text();
+  assert.equal(exported.includes(LEAK_TOKEN), false, "日志导出泄露原值");
+  const after = await status(port);
+  assert.equal(after.redaction.leaks, 0, "内存日志自检应报干净");
+  assert.ok(after.redaction.checked > 0, "自检一条都没审 = 这条对照臂是空的");
 });

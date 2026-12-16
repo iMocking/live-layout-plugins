@@ -15,7 +15,8 @@
  *     方向不符一律静默忽略并计入状态。
  *   - **配置写入还要过来源门槛**（REQ-47 / AC-A-54）：`config.apply` 这一条腿在派发给入站
  *     API 之前先看连接带的 `Origin`；不在本机白名单就整帧拒 + 计数，**连接照旧保留**
- *     （白名单与判定都在 `loopback.ts`，这里只负责在帧级用它）。
+ *     （白名单与判定都在 `loopback.ts`，名单经**必填**的 `HubOptions.getConfigOrigins` 注入，
+ *     这里只负责在帧级用它；被拒来源的 detail 过 `redact.ts` 的 `scrubText` 才进状态端点）。
  */
 import {
   CONTROL_TYPES,
@@ -31,7 +32,8 @@ import {
   type ViewKind,
 } from "@live-layout/shared/server";
 import { GatewayLogger, silentLogger } from "./logging.js";
-import { CONFIG_WRITE_ORIGINS, configWriteAllowed } from "./loopback.js";
+import { configWriteAllowed } from "./loopback.js";
+import { scrubText } from "./redact.js";
 import { candidateRefId } from "./timeline.js";
 import { effectiveView, type EffectiveRuntime, type GatewayConfigPatch } from "./runtime-config.js";
 
@@ -112,10 +114,14 @@ export interface HubOptions {
   capacity?: number;
   /**
    * 当前允许写配置的本机来源。网关的真实端口要等 `listen()` 才知道（`--port` /
-   * `--loose-port`），所以这里给的是**取值函数**而不是快照；缺省时退回静态名单
-   * `CONFIG_WRITE_ORIGINS`（`apps/gateway/src/loopback.ts` 的唯一来源）。
+   * `--loose-port`），所以这里给的是**取值函数**而不是快照。
+   *
+   * **必填**（不是可选 + 静态兜底）：兜底那份 `CONFIG_WRITE_ORIGINS` 少一员「网关自托管源」，
+   * 忘接线的入口会静默拿到更小的名单，失败只表现为计数、读不出原因。装配只认
+   * `loopback.ts` 的 `configWriteOrigins(port, host)` —— 判定面与 `/status` 外显面同源。
+   * 非 TS 调用方漏接线时，`handleInbound` 走 `config-origin-unwired` 整帧拒（见调用点）。
    */
-  getConfigOrigins?: () => readonly string[];
+  getConfigOrigins: () => readonly string[];
 }
 
 export interface InboundConfigResult {
@@ -454,11 +460,24 @@ export class Hub {
     if (envelope.type === "config.apply") {
       // 来源门槛（REQ-47 / AC-A-54）：**帧级**拒，不动连接 —— 握手期直拒会连带改掉 REQ-23
       // 的三档视图与未声明连接预算，那正是被驳回的形制。计数走 hub.counters，经 /status 可见。
-      const origins = this.opts.getConfigOrigins?.() ?? CONFIG_WRITE_ORIGINS;
+      const origins = this.opts.getConfigOrigins?.();
+      if (origins === undefined) {
+        // 名单未接线：TS 面已被**必填**的 `getConfigOrigins` 挡住，这里只剩非 TS 调用方
+        // （脚本 / 未来的第二个入口）。宁可整帧拒并给一条**独立原因码**，也不退回一份少了
+        // 「网关自托管源」的静态名单 —— 那种静默小名单让同源页面写不进配置，还只表现为计数。
+        this.counters.configRejectedOrigin += 1;
+        this.noteError("config-origin-unwired", "来源名单未接线：构造 Hub 时没给 getConfigOrigins");
+        this.log.warn("config", "配置写准入的名单未接线，整帧已拒", { clientId });
+        return { kind: "config", ok: false };
+      }
       if (!configWriteAllowed(client.origin, origins)) {
         this.counters.configRejectedOrigin += 1;
-        // detail 截断：Origin 是客户端自填的头，不能让它把状态端点撑大
-        this.noteError("config-origin", (client.origin ?? "(空)").slice(0, 80));
+        // 先脱敏再截断（顺序是有意的，反证见 test/gateway-redact.test.mjs）：Origin 是客户端
+        // 自填的头，验收棒实测一枚凭据形态的头让 `findLeaks` 在 /status 的 detail 上报
+        // secret-key / high-entropy / room-id-shape 三类命中；而**先截后脱**会把高熵串切成
+        // 不足 28 位的残片，脱敏层与审计器双双认不出来，原值前缀却照样留在状态端点里。
+        // 先脱后截的最坏情况只是占位吃掉预算 —— 损失可读性，不损失安全性。
+        this.noteError("config-origin", scrubText(client.origin ?? "(空)").slice(0, 80));
         this.log.warn("config", "补丁来源不在本机白名单，整帧已拒", {
           clientId,
           origin: client.origin ?? "(空)",

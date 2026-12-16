@@ -22,7 +22,9 @@ import {
   LOG_EXPORT_PATH,
   WS_PATH,
   bindFromGatewayUrl,
+  configWriteOrigins,
   evaluateBind,
+  gatewayConfigOrigin,
   gatewayPaths,
   isLoopbackAddress,
   isLoopbackHost,
@@ -291,4 +293,48 @@ test("状态端点在环回上可读、内容自证 loopbackOnly；非 GET 一�
   } finally {
     await gw.close();
   }
+});
+
+/* ------------------------------------------------------------------ *
+ * 来源白名单里的 IPv6 写法（REQ-47 / AC-A-54 的可达链条）
+ *
+ * `evaluateBind()` 认 `[::1]` 这种带括号的绑定形制（`:90` 把它列进允许清单），且
+ * **原样带出** host（不按 `address()` 校正）；`server.ts` 又把 `served.host` 喂给
+ * `gatewayConfigOrigin()` 算网关自托管源。所以括号形制一定会流到拼源那一步 ——
+ * 那里若再包一次括号，产出的 `http://[[::1]]:5310` 任何浏览器都发不出，
+ * 同源页面的 `config.apply` 被自己写的名单全拒，而 `/status` 显示的还是那枚畸形成员。
+ * ------------------------------------------------------------------ */
+
+test("gatewayConfigOrigin 对同一地址的带括号与不带括号写法产出同一个源（不得二次包裹）", () => {
+  const PORT = 5310;
+  // 可达链条自证：绑定闸门确实会把带括号的 host 原样带出来，不是本用例虚构的前提
+  const bound = evaluateBind({ host: "[::1]", port: PORT });
+  assert.equal(bound.ok, true, "前置失效：[::1] 本应是允许的绑定形制");
+  assert.equal(bound.host, "[::1]", "前置失效：闸门本应原样带出 host，不按 address() 校正");
+
+  const expected = `http://[::1]:${PORT}`;
+  assert.equal(gatewayConfigOrigin(PORT, bound.host), expected, "带括号的绑定值被二次包裹");
+  assert.equal(gatewayConfigOrigin(PORT, "::1"), expected, "裸 IPv6 与带括号写法不同源");
+  assert.equal(
+    gatewayConfigOrigin(PORT, "[::1]"),
+    gatewayConfigOrigin(PORT, "::1"),
+    "同一地址的两种写法必须算出同一个源",
+  );
+  assert.equal(
+    gatewayConfigOrigin(PORT, "[::1]").includes("[["),
+    false,
+    "产出的源里出现了嵌套方括号",
+  );
+  // 对照组：IPv4 一侧两种写法同样收敛，且没被顺手加上方括号
+  assert.equal(gatewayConfigOrigin(PORT, "127.0.0.1"), `http://127.0.0.1:${PORT}`);
+  assert.equal(gatewayConfigOrigin(PORT, "  [::1]  ").includes("[["), false, "带空白未归一");
+
+  // 装配面：整份名单里不得留任何畸形成员（/status 直接外显这串）
+  const origins = configWriteOrigins(PORT, "[::1]");
+  assert.equal(
+    origins.some((o) => o.includes("[[")),
+    false,
+    `白名单里混进了二次包裹的源：${origins.join(" | ")}`,
+  );
+  assert.ok(origins.includes(expected), "自托管源没按浏览器实际会发的那串算");
 });

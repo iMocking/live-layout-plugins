@@ -11,10 +11,15 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { ENVELOPE_VERSION } from "@live-layout/shared/server";
 import {
   GatewayLogger,
+  Hub,
   auditLines,
+  configWriteOrigins,
+  effectiveFromConfig,
   findLeaks,
+  gatewayConfigOrigin,
   isClean,
   redactRecord,
   scrubText,
@@ -25,6 +30,54 @@ import {
 const FAKE_CODE = ["co", "de1", "2x9"].join("");
 const FAKE_SESSDATA = ["S7", "Kd9", "2AbC"].join("");
 const FAKE_ROOM_ID = ["123", "4567"].join("");
+
+/** 假连接：够 Hub 记账即可（真 socket 的通路在 gateway-server 那组跑） */
+function fakeClient(hub, id, origin) {
+  const client = {
+    id,
+    remoteAddress: "127.0.0.1",
+    origin,
+    view: "ops",
+    declaredVersion: null,
+    helloTs: null,
+    connectedTs: 1,
+    lastSeenTs: 1,
+    lastPongTs: null,
+    seq: 0,
+    framesSent: 0,
+    bytesQueued: 0,
+    alive: true,
+    closed: false,
+    sent: [],
+    send(text) {
+      client.sent.push(text);
+    },
+    close() {
+      client.closed = true;
+    },
+  };
+  hub.addClient(client);
+  return client;
+}
+
+const okApi = {
+  async applyConfig() {
+    return { ok: true, changed: [] };
+  },
+  pin() {
+    return { ok: false, reason: "未知候选编号" };
+  },
+};
+
+const cfgFrame = (seq) =>
+  JSON.stringify({
+    v: ENVELOPE_VERSION,
+    seq,
+    ts: 1,
+    source: "gateway",
+    type: "config.apply",
+    payload: { patch: { feed: { maxItems: 4 } } },
+  });
 
 /** 未脱敏的原始 NDJSON 行：审计器必须能在上面报红（反证用，绝不写进日志层） */
 function rawLine(fields, msg) {
@@ -149,4 +202,68 @@ test("反证：跳过脱敏层的原始行一定被自检抓出来（三类形�
     false,
     "命中报告只给形态，不得二次泄露",
   );
+});
+
+test("被拒来源写进状态端点的 detail 已过清洗：且顺序必须是先脱敏再截断", async () => {
+  // /status 的 hub.lastError 不在日志自检的审计对象里（自检只审内存日志行），
+  // 所以「日志面干净」证明不了状态面干净 —— 这条专门走 Hub 的拒绝出口取 detail。
+  const PORT = 5310;
+  const room = ["12", "3456", "78"].join(""); // 8 位数字 = 房间号形态
+  const token = ["a1b2", "c3d4e5", "f6g7h8", "i9j0k1", "l2m3", "n4o5"].join(""); // 高熵形态
+  const leakyOrigin = `http://127.0.0.1:5173/?rid=${room}&sessdata=${token}`;
+
+  // 弹药自证：未清洗的这枚头确实被审计器判为三类泄露（否则「状态面干净」是空转）
+  const kinds = new Set(findLeaks(leakyOrigin).map((h) => h.kind));
+  for (const kind of ["secret-key", "high-entropy", "room-id-shape"]) {
+    assert.ok(kinds.has(kind), `审计器漏掉了 ${kind} 形态，反证不成立`);
+  }
+
+  const logger = new GatewayLogger({ sink: () => {}, now: () => 1, keepLines: 64 });
+  const hub = new Hub({
+    now: () => 1,
+    logger,
+    getEffective: () => effectiveFromConfig(undefined, "config/filter.local.txt"),
+    getSourceStatus: () => ({ kind: "stub", state: "connected", degraded: false }),
+    getSourceMetrics: () => ({}),
+    getConfigOrigins: () => configWriteOrigins(PORT, "127.0.0.1"),
+  });
+  const client = fakeClient(hub, 1, leakyOrigin);
+  const outcome = await hub.handleInbound(client.id, cfgFrame(1), okApi);
+
+  assert.deepEqual(outcome, { kind: "config", ok: false });
+  const stats = hub.stats();
+  assert.equal(stats.counters.configRejectedOrigin, 1);
+  const detail = String(stats.lastError.detail);
+  assert.ok(detail.length > 0, "detail 为空 = 状态面没回显，下面全是空转");
+  for (const secret of [room, token]) {
+    assert.equal(detail.includes(secret), false, `状态端点留了 ${secret.length} 位原值片段`);
+  }
+  assert.equal(
+    isClean(detail),
+    true,
+    `/status 的 detail 没过脱敏层：命中=${JSON.stringify(findLeaks(detail))}`,
+  );
+  // 同一枚头在日志面也必须干净（两条出口同一口径，且不是「根本没记」）
+  assert.deepEqual(logger.audit().leaks, [], "日志面泄露了被拒来源的原值");
+  assert.ok(logger.audit().checked > 0, "日志一条都没审 = 这条对照是空的");
+  assert.equal(client.closed, false, "帧级拒不断线");
+
+  // 顺序判据：先截后脱会造出「审计器报 0 命中、原值前缀却留着」的假干净。
+  // 这枚头长 90 字符，高熵串正好跨在 80 的截断线上。
+  const long = `http://127.0.0.1:5173/${"-".repeat(35)}?a=${token}`;
+  assert.equal(long.length, 90, "夹具长度变了 = 截断线不再切在高熵串上，本条判据作废");
+  const cutThenScrub = scrubText(long.slice(0, 80));
+  assert.equal(
+    cutThenScrub.includes(token.slice(0, 20)),
+    true,
+    "前提失效：先截后脱本应留下原值前缀（不成立就说明这条测不出顺序）",
+  );
+  assert.deepEqual(findLeaks(cutThenScrub), [], "前提失效：截断后的残片本应骗过审计器");
+  const scrubThenCut = scrubText(long).slice(0, 80);
+  assert.equal(
+    scrubThenCut.includes(token.slice(0, 20)),
+    false,
+    "hub.ts 采用的顺序（先脱敏再截断）仍留原值前缀",
+  );
+  assert.equal(isClean(scrubThenCut), true);
 });

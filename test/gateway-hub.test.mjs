@@ -1,5 +1,5 @@
 /**
- * T-1.2 广播中枢的容错与握手（docs/02 §3.1 / T-1.2 / REQ-13 / REQ-24 / REQ-25 / DEC-21）
+ * T-1.2 广播中枢的容错与握手（docs/02 §3.1 / T-1.2 / REQ-13 / REQ-24 / REQ-25 / REQ-47 / DEC-21）
  *
  * 这里用**假连接**（HubClient 的 send/close 记在数组里）而不是真 socket：
  * 版本容错、未知类型、快照 seq 这些都是纯判定，挂上真实网络只会引入时序抖动。
@@ -13,14 +13,31 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ENVELOPE_VERSION, toEnvelope } from "@live-layout/shared/server";
-import { Hub, candidateRefId, effectiveFromConfig, silentLogger } from "../dist/gateway/index.js";
+import {
+  CONFIG_WRITE_ORIGINS,
+  Hub,
+  candidateRefId,
+  configWriteAllowed,
+  configWriteOrigins,
+  effectiveFromConfig,
+  gatewayConfigOrigin,
+  silentLogger,
+} from "../dist/gateway/index.js";
 
 const NOW = 2_000_000;
 const effective = effectiveFromConfig(undefined, "config/filter.local.txt");
+/** 假 Hub 用的「实际监听」端口/主机：来源名单按这两个值算，与 server.ts 同一装配函数 */
+const HUB_PORT = 5310;
+const HUB_HOST = "127.0.0.1";
 
-function fakeHub() {
+/**
+ * @param {{ unwired?: boolean }} [opts] `unwired: true` 构造一个**没接来源名单**的 Hub ——
+ *   TS 面 `HubOptions.getConfigOrigins` 是必填的，正常调用方编译不过；这一档只对应
+ *   非 TS 调用方（脚本 / 未来第二个入口）漏接线，用来锁「不退回静默小名单」。
+ */
+function fakeHub({ unwired = false } = {}) {
   const clients = [];
-  const hub = new Hub({
+  const options = {
     now: () => NOW,
     logger: silentLogger(),
     getEffective: () => effective,
@@ -31,7 +48,11 @@ function fakeHub() {
       reasonCode: "stub-link-up",
     }),
     getSourceMetrics: () => ({ likeTotal: 7 }),
-  });
+    // 与 server.ts 注入的是**同一个装配函数**：判定面与 /status 外显面同源，测试不自己拼名单
+    getConfigOrigins: () => configWriteOrigins(HUB_PORT, HUB_HOST),
+  };
+  if (unwired) delete options.getConfigOrigins;
+  const hub = new Hub(options);
   const add = (id, view = null) => {
     const client = {
       id,
@@ -484,4 +505,90 @@ test("候选编号在 chat.cmd / chat.raw 上合并递增，换场次归零（�
   assert.deepEqual(hub.candidateIds(), []);
   hub.broadcastEvent(chat("新场次的第一条提问"));
   assert.deepEqual(hub.candidateIds(), [candidateRefId("chat.cmd", 1)]);
+});
+
+/* ------------------------------------------------------------------ *
+ * 配置写准入的名单来源（REQ-47 / AC-A-54）
+ *
+ * 真 socket 侧的形制在 test/gateway-server.test.mjs 里跑；这里只管中枢这一层：
+ * **判定用的名单必须是注入的装配函数**，不是 hub 里另一份静态常量。少了这条，
+ * 「忘接线的入口静默拿到少一员的名单」只表现为计数上涨，读不出原因。
+ * ------------------------------------------------------------------ */
+
+const cfgRaw = (seq, patch) =>
+  JSON.stringify({
+    v: ENVELOPE_VERSION,
+    seq,
+    ts: NOW,
+    source: UP,
+    type: "config.apply",
+    payload: { patch },
+  });
+
+test("来源门槛用注入的装配名单：网关自托管源写得进、外来源被拒且 api 一次都不被调用", async () => {
+  const { hub, add } = fakeHub();
+  const selfOrigin = gatewayConfigOrigin(HUB_PORT, HUB_HOST);
+  // 前提自证：装配名单比静态名单多这一员（少了它就会出现「同源页面写不进自己的配置」）
+  assert.equal(
+    configWriteAllowed(selfOrigin, CONFIG_WRITE_ORIGINS),
+    false,
+    "前置失效：静态兜底名单本应少一员",
+  );
+  assert.equal(configWriteAllowed(selfOrigin, configWriteOrigins(HUB_PORT, HUB_HOST)), true);
+
+  const spy = apiSpy();
+  const self = add(1, "ops");
+  self.origin = selfOrigin;
+  assert.deepEqual(
+    await hub.handleInbound(self.id, cfgRaw(1, { feed: { maxItems: 4 } }), spy.api),
+    {
+      kind: "config",
+      ok: true,
+    },
+  );
+  assert.deepEqual(
+    spy.calls.config,
+    [{ feed: { maxItems: 4 } }],
+    "白名单内的源应照常交给 api 校验",
+  );
+  assert.equal(hub.stats().counters.configApplied, 1);
+  assert.equal(hub.stats().counters.configRejectedOrigin, 0);
+
+  const foreign = add(2, "overlay");
+  foreign.origin = `http://127.0.0.1:60606`;
+  assert.deepEqual(
+    await hub.handleInbound(foreign.id, cfgRaw(2, { feed: { maxItems: 9 } }), spy.api),
+    { kind: "config", ok: false },
+  );
+  assert.equal(spy.calls.config.length, 1, "被来源门槛拦下的补丁不得再交给 api（形状层都不该跑）");
+  assert.equal(hub.stats().counters.configRejectedOrigin, 1);
+  assert.equal(hub.stats().counters.configRejected, 0, "来源拒串进了形状拒的计数");
+  assert.equal(hub.stats().lastError?.code, "config-origin");
+  assert.equal(foreign.closed, false, "帧级拒不是策略违规，连接保留");
+});
+
+test("来源名单未接线时不给静默小名单：整帧拒 + 独立原因码（必填之外的非 TS 调用方）", async () => {
+  // 这一档在 TS 面是编译错误（`getConfigOrigins` 必填）；构造出来只为锁运行期形制：
+  // 漏接线必须**报得出原因**，而不是退回 CONFIG_WRITE_ORIGINS 后表现为一次普通的 config-origin 拒。
+  const { hub, add } = fakeHub({ unwired: true });
+  const spy = apiSpy();
+  const client = add(1, "ops");
+  client.origin = gatewayConfigOrigin(HUB_PORT, HUB_HOST);
+
+  assert.deepEqual(
+    await hub.handleInbound(client.id, cfgRaw(3, { feed: { maxItems: 7 } }), spy.api),
+    {
+      kind: "config",
+      ok: false,
+    },
+  );
+  assert.equal(spy.calls.config.length, 0, "未接线却把补丁送进了 api = 门槛根本没跑");
+  assert.equal(hub.stats().counters.configApplied, 0);
+  assert.equal(hub.stats().counters.configRejectedOrigin, 1);
+  assert.equal(
+    hub.stats().lastError?.code,
+    "config-origin-unwired",
+    "未接线与策略拒共用一个原因码 = 状态端点读不出是漏接线（旧兜底臂的形制）",
+  );
+  assert.equal(client.closed, false, "仍然只在帧级拒，不断线");
 });
