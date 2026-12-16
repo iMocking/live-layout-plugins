@@ -70,9 +70,9 @@ npm run doctor
 | 类型     | `npm run typecheck`     | 三单元零错误                                                |
 | 格式     | `npm run lint:format`   | Prettier（`docs/` 与生成物、锁文件在 `.prettierignore` 内） |
 | 仓库机检 | `node scripts/lint.mjs` | 9 条扫描规则 + 表外的 `color-single-source` = **10 条检查** |
-| 自动化   | `npm test`              | 全部用例绿（现读 249 条 / 21 件，`node --test`）            |
+| 自动化   | `npm test`              | 全部用例绿（现读 403 条 / 29 件，`node --test`）            |
 
-用例数只在一个口径下有意义：对四个测试目录（`test/`、`apps/gateway/test/`、`apps/overlay/test/`、`packages/shared/test/`）数行首的 `test(` 声明，现读 119 + 37 + 53 + 40 = 249（文件数 12 + 2 + 4 + 3 = 21），与 `node --test` 汇总行的 `tests` 同形。这个数字随每批用例变动（上一版写的是 236，再上一版 228 / 223 / 221 / 218），引用前现读，别把它当不变量。本批 +13 全来自 T-4.4 的新件 `test/dev-entrypoint.test.mjs`（11 条纯函数 + 2 条实跑臂）；实跑臂只占系统分配的空闲端口、自带收尾，但它与账本都是**全局单文件**，与别人的常驻 dev 实例并发跑 `npm test` 会互踩，那属环境项不是回归。
+用例数只在一个口径下有意义：对四个测试目录（`test/`、`apps/gateway/test/`、`apps/overlay/test/`、`packages/shared/test/`）数行首的 `test(` 声明，现读 139 + 70 + 153 + 41 = **403**（文件数 13 + 3 + 10 + 3 = 29），与 `node --test` 汇总行的 `tests` 同形。这个数字随每批用例变动（版本链 218 / 221 / 223 / 228 / 236 / 249 → 351 → 399 → **403**，最后一跳到 `70a8471` 止），引用前现读，别把它当不变量。更早那轮的 +13 全来自 T-4.4 的新件 `test/dev-entrypoint.test.mjs`（11 条纯函数 + 2 条实跑臂）；实跑臂只占系统分配的空闲端口、自带收尾，但它与账本都是**全局单文件**，与别人的常驻 dev 实例并发跑 `npm test` 会互踩，那属环境项不是回归。
 
 一条纪律：每道闸门都必须**能响**。新增判据要配一次注入红证与一条对照臂，绿 run 只证明当时的步骤表。为了让门禁变绿而放宽规则、加豁免、删断言或抬高阈值，一律视为缺陷而不是修复。
 
