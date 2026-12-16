@@ -28,7 +28,8 @@ const MANIFESTS = new Set([
  *
  * 刻意不含 `apps/overlay/test/**`：那边的静态闸门自带反例弹药（拼串的 `set` + `Interval`），
  * 把测试目录算进浏览器面会让仓库 lint 与局部闸门互相判红。也不含 apps/overlay/*.html
- * 入口：overlay 侧的 lint-scan.test.mjs 用 implFiles() 显式把两个 HTML 入口算进自己的扫描面。
+ * 入口：overlay 侧的 lint-scan.test.mjs 用 implFiles() 把 vite input 声明的全部 HTML 入口
+ * 算进自己的扫描面（入口清单从配置提取，新增入口不会漏）。
  */
 export const BROWSER_SURFACE_PREFIX = "apps/overlay/src/";
 

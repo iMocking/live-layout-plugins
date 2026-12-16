@@ -108,6 +108,10 @@ function sourceSurfaces() {
   const dirs = [join(OVERLAY_DIR, "src"), join(REPO_ROOT, "packages", "shared", "src")];
   const loose = [
     join(OVERLAY_DIR, "index.html"),
+    // 每枚 HTML 入口都要算进手写面：只列主页时，单独改 probe.html / ops.html 不会让
+    // 「产物过期」这条判据响（mtime 全都比产物旧），新鲜性检查会放过一份旧产物。
+    join(OVERLAY_DIR, "probe.html"),
+    join(OVERLAY_DIR, "ops.html"),
     join(OVERLAY_DIR, "vite.config.ts"),
     join(OVERLAY_DIR, "package.json"),
     join(OVERLAY_DIR, "tsconfig.json"),
@@ -204,7 +208,7 @@ test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥�
 });
 
 /**
- * 产物 JS 的入口分组（两条预算的口径都从这里出）。
+ * 产物 JS 的入口分组（三条预算的口径都从这里出）。
  *
  * 口径（写死在这里，免得下次读数时对不上）：
  * - **播出面** = 观众可见层真正加载的那些 chunk：主页入口 `index-*.js` 加上 vite 拆出来的
@@ -212,15 +216,34 @@ test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥�
  *   所以整块算进播出面，判定偏保守）。
  * - **探针页** = 独立入口 `probe-*.js`（B-1 alpha 探针，`/probe.html`）。它是调试工具、**不上屏**，
  *   所以单独一条预算，不与播出面互相占用额度。
- * 分组靠入口文件名前缀，不按体积猜；两条预算都要求**分组非空**，否则「0 字节」会伪装成通过。
+ * - **本机层** = 独立入口 `ops-*.js`（T-2.1 / DEC-44 的 ops.html）。它同样**不上屏**，
+ *   所以也不能算进播出面：把运营面板的代码计入「上屏 JS 预算」会让「ops 多加一格面板」与
+ *   「上屏面膨胀」两种回归共用一个数字（与探针单列同理由）。本组**只记录读数、不设上限**——
+ *   预算数值只能由用户拍板并附实测（见下面两条注释里的裁决记录），这里不预抬也不新立。
+ * 分组靠入口文件名前缀，不按体积猜；三条预算都要求**分组非空**，否则「0 字节」会伪装成通过。
  */
 function jsChunks() {
   const js = artifacts().filter((a) => a.rel.endsWith(".js"));
-  const isProbe = (rel) => /(?:^|\/)probe-[^/]+\.js$/.test(rel);
+  const pick = (face) => js.filter((a) => classifyJs(a.rel) === face);
   const sum = (list) => list.reduce((acc, a) => acc + a.bytes, 0);
-  const probe = js.filter((a) => isProbe(a.rel));
-  const onAir = js.filter((a) => !isProbe(a.rel));
-  return { probe, onAir, probeBytes: sum(probe), onAirBytes: sum(onAir) };
+  const probe = pick("probe");
+  const ops = pick("ops");
+  const onAir = pick("onAir");
+  return {
+    probe,
+    ops,
+    onAir,
+    probeBytes: sum(probe),
+    opsBytes: sum(ops),
+    onAirBytes: sum(onAir),
+  };
+}
+
+/** 分组谓词单独成函数：反例臂要能在不碰产物的前提下证明「ops 不再落进播出面」 */
+function classifyJs(rel) {
+  if (/(?:^|\/)probe-[^/]+\.js$/.test(rel)) return "probe";
+  if (/(?:^|\/)ops-[^/]+\.js$/.test(rel)) return "ops";
+  return "onAir";
 }
 
 /** 两条上限的单位都是**未压缩磁盘字节**（`statSync().size`），gzip 只作记录、不作判定依据。 */
@@ -282,6 +305,42 @@ test("尺寸闸门（探针页）：B-1 探针 JS 单独预算 —— 它是调�
       probe.map((a) => [a.rel, a.bytes]),
     )}`,
   );
+});
+
+/**
+ * 本机层（ops）分组：口径修正，不是新预算。
+ *
+ * 2026-12-16 的 T-2.1 加了第三枚实体入口后，旧的「probe 单列、其余都算播出面」会把
+ * `ops-*.js` 计入上屏 JS——那是**语义错**（ops 不上屏），后果比多几字节更糟：播出面余量
+ * 被运营面板吃掉，下一棒为了跑绿要么删 ops 功能要么抬上限，而两条都不该由构建产物逼出来。
+ * 本条只锁分组本身与读数，**不设上限**（预算数值只能由用户拍板并附实测，见上面两条注释）。
+ */
+test("分组口径：ops 入口单独成组，不占播出面预算（T-2.1 / DEC-44，只记录不设限）", () => {
+  const { ops, onAir, opsBytes } = jsChunks();
+  assert.ok(
+    ops.length >= 1,
+    "产物里没有 ops-*.js —— 入口命名或构建面变了，本机层就不再与播出面同图，本条成了空断言",
+  );
+  assert.ok(opsBytes > 0, `ops 分组字节为 0（${JSON.stringify(ops.map((a) => a.rel))}）`);
+  const strays = onAir.filter((a) => classifyJs(a.rel) === "ops").map((a) => a.rel);
+  assert.deepEqual(strays, [], `ops chunk 仍混在播出面分组里：${strays.join(",")}`);
+
+  // 反证臂（谓词不恒真）：同一分类器对四种入口前缀各归其组；共享 chunk 留在播出面（偏保守）。
+  // 夹具名刻意短：本文件在仓库 source 扫描面里，`dist/overlay/assets/…-hash.js` 那种整串
+  // 会被 high-entropy-token 判成密钥形态（斜杠与连字符都在该规则的字符类里）。
+  const fixture = [
+    ["assets/index-1.js", "onAir"],
+    ["assets/probe-1.js", "probe"],
+    ["assets/ops-1.js", "ops"],
+    ["assets/geometry-1.js", "onAir"],
+  ];
+  for (const [name, face] of fixture) {
+    assert.equal(
+      classifyJs(name),
+      face,
+      `分类器把 ${name} 归到了 ${classifyJs(name)}，应为 ${face}`,
+    );
+  }
 });
 
 test("尺子是准的：同一份清单在开发期模块的编译产物里必须量得出命中（反空断言）", () => {

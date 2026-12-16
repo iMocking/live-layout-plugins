@@ -15,10 +15,12 @@ export default defineConfig({
     target: "es2023",
     sourcemap: false,
     rollupOptions: {
-      // 双入口（docs/04 B-1 步骤②）：index.html = 观众可见层主页；
-      // probe.html = alpha 探针（/probe.html，dev server 无需构建即可开，build 后进 dist/overlay/probe.html）。
-      // 探针是独立入口而不是主页的查询参数开关 —— 与 DEC-2 同纪律：靠物理分离防「参数填错」。
-      input: { index: "index.html", probe: "probe.html" },
+      // 三入口（docs/04 B-1 步骤② / T-2.1 / DEC-44）：index.html = 观众可见层主页；
+      // probe.html = alpha 探针（/probe.html，dev server 无需构建即可开，build 后进 dist/overlay/probe.html）；
+      // ops.html = 本机层运营视图（第三枚**实体入口**，不是主页的查询参数开关，也不新开端口）。
+      // 探针与 ops 都按「物理分离」而非「参数分流」：与 DEC-2 同纪律——靠入口分离防「参数填错」，
+      // 也让上屏产物在结构上就不可能带进本机层 DOM（分区判据见 apps/overlay/test/ops-entry.test.mjs）。
+      input: { index: "index.html", probe: "probe.html", ops: "ops.html" },
     },
   },
   // 只绑环回地址：浏览器源填的本机 http 地址（docs/02 §1，A-2）

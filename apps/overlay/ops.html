@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN" data-contract="pending">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>本机层运营视图</title>
+    <script type="module" src="/src/ops/main.ts"></script>
+  </head>
+  <body>
+    <!--
+      T-2.1 · ops 入口骨架（docs/03 T-2.1 / DEC-2 / DEC-44）。
+
+      这是第三枚 Vite **实体 HTML 入口**（vite.config.ts 的 build.rollupOptions.input.ops），
+      与观众可见层主页 index.html 物理分离：分区只由「独立入口 + 上屏产物不含 ops DOM」
+      保证，两条判据的机检在 apps/overlay/test/ops-entry.test.mjs。
+      不新开端口（DEC-44）：新开端口必须同步扩 loopback.ts 的 CONFIG_WRITE_ORIGINS，
+      否则 ops 的保存会被 T-2.9 那套帧级来源门槛整片拒掉。
+
+      ⚠ 代价（DEC-44 已登记，别在报告里把它当成已解决）：同端口下 overlay 页与 ops 页
+        在网关的**来源门**里不可区分 —— 来源门挡的是「同机的另一个网页」，不是分区门。
+
+      本切片只有壳与挂载点：不连网关、不读 /status、不写配置、无定时器（REQ-8 同纪律）。
+      分区内容按 T-2.2 / T-2.3 / T-2.4 / T-2.5 / T-2.6 / T-2.7 / T-2.8 逐批落码。
+    -->
+    <div class="lh-ops" id="ops-root" data-lh-surface="ops"></div>
+  </body>
+</html>

@@ -1,0 +1,177 @@
+/*
+ * T-2.1 · 本机层（ops）chrome 样式 —— 只在 ops.html 入口装载。
+ *
+ * - 颜色与尺寸一律引用生成的 `--lh-*` 令牌或它们的 calc 派生：本文件不出现任何色值字面量
+ *   （REQ-4 单一来源；仓库 color-single-source 与 apps/overlay/test/lint-scan.test.mjs 都扫得到这里）。
+ *   样机自造的 `--op-*` 令牌族没有搬进来——需要更细的字号/间距时，在 `.lh-ops` 上按令牌派生。
+ * - 本页**不上屏**，所以允许不透明底与页面滚动；观众可见层那条「无滚动、画布定尺」的纪律
+ *   （styles/base.css）不约束本机层，反之这里的样式也不进上屏产物（分区判据）。
+ * - 无常驻动画、无循环动效：状态色只在事件驱动下变化（AC-A-09 同口径）。
+ * - 字体栈与 styles/base.css 同值：那份样式带着画布定位与 overflow:hidden，本机层不能整体复用，
+ *   所以只把这一行重复过来；改字体栈要两处一起改（登记：这是本文件唯一一处刻意的重复）。
+ */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--lh-color-surface);
+}
+
+.lh-ops {
+  /* 令牌派生的本机层尺度（唯一来源仍是 tokens.css，这里只做算术） */
+  --lh-ops-fs-0: calc(var(--lh-font-xs) * 0.72);
+  --lh-ops-fs-1: calc(var(--lh-font-xs) * 0.85);
+  --lh-ops-fs-2: var(--lh-font-xs);
+  --lh-ops-gap: calc(var(--lh-font-xs) / 3);
+  --lh-ops-gap-2: calc(var(--lh-font-xs) / 2);
+  --lh-ops-edge: var(--lh-hairline-stroke);
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  color: var(--lh-ink-fill);
+  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: var(--lh-ops-fs-1);
+  line-height: 1.45;
+  text-rendering: optimizeLegibility;
+}
+
+/* 作者样式声明了 display 之后 hidden 属性照画（本机层的计数 chip 默认靠它藏起来），所以留一条全局兜底 */
+[hidden] {
+  display: none !important;
+}
+
+.lh-ops-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--lh-ops-gap) var(--lh-ops-gap-2);
+  padding: var(--lh-ops-gap-2) var(--lh-ops-gap-2) 0;
+}
+
+.lh-ops-name {
+  font-size: var(--lh-ops-fs-2);
+  font-weight: 600;
+}
+
+.lh-ops-sub {
+  color: var(--lh-ink-dim-fill);
+  font-size: var(--lh-ops-fs-0);
+}
+
+.lh-ops-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lh-ops-gap);
+  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  border-radius: var(--lh-radius-sm);
+  padding: 0 var(--lh-ops-gap);
+  font-size: var(--lh-ops-fs-0);
+  color: var(--lh-ink-dim-fill);
+}
+
+.lh-ops-chip b {
+  font-weight: 600;
+  color: var(--lh-ink-fill);
+}
+
+.lh-ops-chip--warn {
+  border-color: var(--lh-degraded-fill);
+  color: var(--lh-color-degraded);
+}
+
+.lh-ops-spacer {
+  flex: 1 1 auto;
+}
+
+.lh-ops-main {
+  display: grid;
+  gap: var(--lh-ops-gap-2);
+  padding: var(--lh-ops-gap-2);
+  align-content: start;
+  flex: 1 1 auto;
+}
+
+.lh-ops-band,
+.lh-ops-logbar {
+  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  border-radius: var(--lh-radius-md);
+  background: var(--lh-surface-alt-fill);
+  padding: var(--lh-ops-gap-2);
+}
+
+.lh-ops-band-title {
+  margin: 0 0 var(--lh-ops-gap);
+  font-size: var(--lh-ops-fs-2);
+  font-weight: 600;
+}
+
+.lh-ops-note {
+  margin: 0;
+  color: var(--lh-ink-dim-fill);
+  font-size: var(--lh-ops-fs-0);
+}
+
+.lh-ops-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--lh-ops-gap-2);
+  align-items: start;
+}
+
+.lh-ops-col {
+  display: grid;
+  gap: var(--lh-ops-gap-2);
+  align-content: start;
+}
+
+.lh-ops-panel {
+  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  border-radius: var(--lh-radius-md);
+  background: var(--lh-surface-fill);
+  overflow: hidden;
+}
+
+.lh-ops-panel-head {
+  display: flex;
+  align-items: center;
+  gap: var(--lh-ops-gap);
+  padding: var(--lh-ops-gap) var(--lh-ops-gap-2);
+  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-edge);
+}
+
+.lh-ops-panel-title {
+  margin: 0;
+  font-size: var(--lh-ops-fs-1);
+  font-weight: 600;
+}
+
+.lh-ops-tag {
+  margin-left: auto;
+  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  border-radius: var(--lh-radius-sm);
+  padding: 0 var(--lh-ops-gap);
+  font-size: var(--lh-ops-fs-0);
+  color: var(--lh-ink-dim-fill);
+}
+
+.lh-ops-slot {
+  padding: var(--lh-ops-gap-2);
+  color: var(--lh-ink-dim-fill);
+  font-size: var(--lh-ops-fs-0);
+}
+
+.lh-ops-foot {
+  margin: 0 var(--lh-ops-gap-2) var(--lh-ops-gap-2);
+  padding-top: var(--lh-ops-gap);
+  border-top: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  color: var(--lh-ink-dim-fill);
+  font-size: var(--lh-ops-fs-0);
+}
+
+/* 窄窗口（叠在直播姬窗口旁边用）塌成单列，窄栏下三列会把每格压到读不了 */
+@media (max-width: 1100px) {
+  .lh-ops-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

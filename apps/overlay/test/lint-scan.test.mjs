@@ -8,7 +8,7 @@
  *     取自 @live-layout/shared/dev 的 resident-infinite-animation；定时器 + RAF 的**浏览器面**
  *     禁令取自同表的 browser-resident-loop（2026-12-15 并表：仓库扫描新增 browser 档后，
  *     Node 侧的网关心跳不再需要靠本地清单绕开）。本文件不再维护任何第二份清单，
- *     只把这两个共享谓词跑在 implFiles() 上（比仓库档更宽：另含两个 HTML 入口）；
+ *     只把这两个共享谓词跑在 implFiles() 上（比仓库档更宽：另含 vite input 声明的 HTML 入口）；
  *  3. 竖屏表述（关键词一律运行时拼接，避免本文件被仓库竖屏规则判红）
  *     与 CRLF/BOM 字节检查。
  *
@@ -29,7 +29,29 @@ const OVERLAY = fileURLToPath(new URL("../", import.meta.url));
 const TOKENS_REL = "apps/overlay/src/tokens/tokens.css";
 const TEXT_EXT = new Set([".ts", ".css", ".mjs", ".html", ".json"]);
 
-/** 收集 apps/overlay 的实现文件（src/** + 两个 HTML 入口），返回 {abs, rel, text} */
+/**
+ * 入口清单取自 vite.config.ts 的 `build.rollupOptions.input`（唯一的装配面），不再手写第二份。
+ * T-2.1 加 ops.html 时暴露了手写清单的代价：新入口会**静默**逃过本文件的颜色/动画/字节检查，
+ * 而那三项恰恰是新页面最容易踩的。提取形制与 test/build-outdir.test.mjs 同口径（行首 + 键 +
+ * 字符串字面量），注释里提到 input 不会被算成入口；命中数有下限，0 命中一律报红而不是放行。
+ */
+function entryHtmlNames() {
+  const text = readFileSync(join(OVERLAY, "vite.config.ts"), "utf8");
+  const decls = [...text.matchAll(/^[ \t]*input:[ \t]*\{([^}]*)\}/gm)];
+  assert.equal(
+    decls.length,
+    1,
+    `vite.config.ts 应恰有一条行首 input 声明，实得 ${decls.length} 条——0 条说明声明换了形制，提取谓词已过期`,
+  );
+  const names = [...decls[0][1].matchAll(/:\s*"([^"]+\.html)"/g)].map((m) => m[1]);
+  assert.ok(
+    names.length >= 2,
+    `从 input 只提取到 ${names.length} 枚入口，实现面扫描不得靠缩面变绿：${JSON.stringify(names)}`,
+  );
+  return names;
+}
+
+/** 收集 apps/overlay 的实现文件（src/** + vite input 声明的全部 HTML 入口），返回 {abs, rel, text} */
 function implFiles() {
   const out = [];
   const push = (abs) =>
@@ -49,7 +71,7 @@ function implFiles() {
     }
   };
   walk(join(OVERLAY, "src"));
-  for (const h of ["index.html", "probe.html"]) push(join(OVERLAY, h));
+  for (const h of entryHtmlNames()) push(join(OVERLAY, h));
   return out;
 }
 
