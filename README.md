@@ -22,18 +22,19 @@
 
 ```bash
 npm install
-npm run build
-node dist/gateway/main.js --serve     # 或 npm run start:gateway
-npm run dev:overlay                   # 只绑 127.0.0.1:5173
+npm run dev                           # 网关 + overlay dev server 一起起（只绑 127.0.0.1:5173 / :5310）
+npm run stop                          # 收尾：只按账本结束自己起的进程，并复测端口是否释放
 ```
+
+`npm run dev` 是 T-4.4 的启动面（2026-12-16 落码）：缺产物时先自动跑一次 `npm run build`，起完后在终端打一段**照抄区**——三枚实体入口 + `ws:` + `status:` 五行地址，逐字抄用。只想起页面用 `npm run dev:overlay`，只想起桩源用 `npm run stub`。不经 runner 的手工形制照旧可用：`npm run build` → `node dist/gateway/main.js --serve`（或 `npm run start:gateway`）→ `npm run dev:overlay`。
 
 在直播姬里添加「素材 → 浏览器」，地址填 `http://127.0.0.1:5173`。透明叠加只有**浏览器源**这条路（虚拟摄像头源没有 alpha 通道），这是本仓选型的起点，也是真机项 B-1 要决定性观测的东西。
 
-起服务后本机可读的三处（前两条来自网关，第三条来自 overlay 的 dev server）：
+起服务后本机可读的几处（前两条来自网关，后三条来自 overlay 的 dev server；runner 的照抄区已把它们逐行打好）：
 
 - `http://127.0.0.1:5310/status` —— 数据源与连接态、最近错误、心跳计时、事件计数、名单装载结果。
-- 启动横幅里的 `ws:` 行 —— 与日志里的 `bound.wsUrl` 字面相等，照抄即可，不要手拼。
-- `http://127.0.0.1:5173/ops.html` —— 本机运营面（T-2.1 只有壳与挂载点，此刻不请求 `/status`、不建 WS）。dev server 必须以 `apps/overlay` 为 root 起（`npm run dev:overlay` 已是）；从仓根手动起 vite 时同一页的地址是 `/apps/overlay/ops.html`，别据此判「入口丢了」。
+- 启动横幅里的 `ws:` 行 —— 与日志里的 `bound.wsUrl` 字面相等，照抄即可，不要手拼（runner 的照抄区就是逐字取子进程自己那行，不再另拼 `/ws` 尾段）。
+- `http://127.0.0.1:5173/ops.html` —— 本机运营面（T-2.1 只有壳与挂载点，此刻不请求 `/status`、不建 WS）。dev server 必须以 `apps/overlay` 为 root 起（`npm run dev` 与 `npm run dev:overlay` 都是 runner 直跑 vite 可执行文件，root 正确）；从仓根手动起 vite 时同一页的地址是 `/apps/overlay/ops.html`，别据此判「入口丢了」。**反过来更阴**：root 正确时 `/apps/overlay/ops.html` 这条路径**不会 404**，而是被 vite 的 index 回落成与 `index.html` **逐字节相同**的观众可见层（2026-12-16 实跑臂量到）——抄错地址不会报错，只会静默拿到错的画面。
 
 跑不起来先跑一次自检（端口占用、产物落点、目录可写、端点清单）：
 
@@ -54,7 +55,10 @@ npm run doctor
 | `npm test`                          | **先 `npm run build` 再跑全部用例**（四个测试目录的 glob 见根 `package.json`）                  |
 | `npm run test:only`                 | 只跑用例、不重建（改文档或脚本时用）                                                            |
 | `npm run doctor`                    | 本机运行环境自检                                                                                |
-| `npm run dev:overlay`               | overlay 的 Vite 开发服务器                                                                      |
+| `npm run dev`                       | 一键起网关 + overlay dev server（T-4.4），端口被占**报错退出不顺延**                            |
+| `npm run dev:overlay`               | 只起 overlay 的 Vite 开发服务器（`scripts/dev.mjs --no-gateway`）                               |
+| `npm run stub`                      | 同上但显式带 `--source stub`（默认值不等于意图）                                                |
+| `npm run stop`                      | 收尾：读系统临时目录的账本 → 复核命令行指纹 → 结束进程 → 复测端口；账本外进程一律不动手         |
 | `npm run start:gateway`             | 起网关（`node dist/gateway/main.js --serve`）                                                   |
 
 ## 门禁六道
@@ -66,9 +70,9 @@ npm run doctor
 | 类型     | `npm run typecheck`     | 三单元零错误                                                |
 | 格式     | `npm run lint:format`   | Prettier（`docs/` 与生成物、锁文件在 `.prettierignore` 内） |
 | 仓库机检 | `node scripts/lint.mjs` | 9 条扫描规则 + 表外的 `color-single-source` = **10 条检查** |
-| 自动化   | `npm test`              | 全部用例绿（现读 236 条 / 20 件，`node --test`）            |
+| 自动化   | `npm test`              | 全部用例绿（现读 249 条 / 21 件，`node --test`）            |
 
-用例数只在一个口径下有意义：对四个测试目录（`test/`、`apps/gateway/test/`、`apps/overlay/test/`、`packages/shared/test/`）数行首的 `test(` 声明，现读 106 + 37 + 53 + 40 = 236（文件数 11 + 2 + 4 + 3 = 20），与 `node --test` 汇总行的 `tests` 同形。这个数字随每批用例变动（上一版写的是 228，再上一版 223 / 221 / 218），引用前现读，别把它当不变量。
+用例数只在一个口径下有意义：对四个测试目录（`test/`、`apps/gateway/test/`、`apps/overlay/test/`、`packages/shared/test/`）数行首的 `test(` 声明，现读 119 + 37 + 53 + 40 = 249（文件数 12 + 2 + 4 + 3 = 21），与 `node --test` 汇总行的 `tests` 同形。这个数字随每批用例变动（上一版写的是 236，再上一版 228 / 223 / 221 / 218），引用前现读，别把它当不变量。本批 +13 全来自 T-4.4 的新件 `test/dev-entrypoint.test.mjs`（11 条纯函数 + 2 条实跑臂）；实跑臂只占系统分配的空闲端口、自带收尾，但它与账本都是**全局单文件**，与别人的常驻 dev 实例并发跑 `npm test` 会互踩，那属环境项不是回归。
 
 一条纪律：每道闸门都必须**能响**。新增判据要配一次注入红证与一条对照臂，绿 run 只证明当时的步骤表。为了让门禁变绿而放宽规则、加豁免、删断言或抬高阈值，一律视为缺陷而不是修复。
 
@@ -96,9 +100,9 @@ npm run doctor
 
 诚实版，以现盘为准（引用前请复核，行号不是稳定锚）：
 
-- **已落码**：M0 骨架与令牌 / 契约 / 配置 / 自检；M1 的播出面主链（边框静态层、HUD 指标格图标化、四类事件与阈值过滤、不上屏名单、事件脉冲、断链降级）；M2 的**网关侧与契约侧**（WS 广播、状态端点、配置热改与落盘、名单热加载、桩数据确定性、日志脱敏）；本机准入的 Origin 门槛；M2 的 **ops 入口骨架（T-2.1）**——`apps/overlay/ops.html` 已是第三枚实体入口，两条分区判据的机检在 `apps/overlay/test/ops-entry.test.mjs`（随 ops 入口那笔 feat 提交入库，哈希可在 `git log --oneline` 里现取——**本文件是 `source` 扫描面，短哈希里的数字段会被 `room-id-literal` 判成房间号形制**，所以 README 不写哈希字面）。
-- **未落码**：**ops 界面层的业务面板（`docs/03` 的 T-2.2～T-2.8）**——入口壳只有顶栏、分区带、三列共 8 块面板与日志条（渲染态 11 枚 `data-lh-ops-mount` 挂载点），当日计划清单、弹幕滚动面板、名单编辑、翻牌候选、提示音、诊断面板都还没落；`layer: "ops"` 的指标键在骨架期仍不渲染（该页此刻不请求 `/status`、不建 WS）；M2b 配置台（`apps/console` 不存在，四项设计裁决已定）；M3 通道实现（`apps/gateway/src/sources.ts` 只有 `StubSource` 是真的，`open` / `enhancer` 返回占位实现）；M4 产物面（`npm run dev` / `stop` / `audit:bundle` 这些脚本尚未定义）；M5 真机交接。
-- **明确未闭合的验收项**：`AC-A-25` 产物纯净性扫描（判据齐、**承载脚本 `npm run audit:bundle` 未定义**，现盘等价面只有 `test/bundle-purity.test.mjs` 的 8 条）、`AC-A-51` 亮场可读性不达标（阻塞闸门 G1 总签核）、`AC-A-16` 双层隔离（入口已落、六道门绿，但注入红证只到成员自报那一层，DOM 判据跑在产物层而非真浏览器）、`AC-A-54` 本机端点授权面（形制已落，白名单/帧级拒/缺头放行三臂已在真进程上各跑通一次，但清单不全——直播姬内嵌页那个 Origin 仍未实测）、`AC-A-55` 构建落点机检（端到端未复现、`APPS` 覆盖表硬编码）、`AC-A-56` 横幅地址真连一次（缺读数）。
+- **已落码**：M0 骨架与令牌 / 契约 / 配置 / 自检；M1 的播出面主链（边框静态层、HUD 指标格图标化、四类事件与阈值过滤、不上屏名单、事件脉冲、断链降级）；M2 的**网关侧与契约侧**（WS 广播、状态端点、配置热改与落盘、名单热加载、桩数据确定性、日志脱敏）；本机准入的 Origin 门槛；M2 的 **ops 入口骨架（T-2.1）**——`apps/overlay/ops.html` 已是第三枚实体入口，两条分区判据的机检在 `apps/overlay/test/ops-entry.test.mjs`（随 ops 入口那笔 feat 提交入库，哈希可在 `git log --oneline` 里现取——**本文件是 `source` 扫描面，短哈希里的数字段会被 `room-id-literal` 判成房间号形制**，所以 README 不写哈希字面）；M4 的**启动面（T-4.4，2026-12-16 本批）**——根脚本面新增 `dev` / `stub` / `stop` 三枚、`dev:overlay` 改为直跑 `scripts/dev.mjs`（不再经 npm→npm 转发），runner 的端口只取 `packages/shared/src/ports.ts`、HTML 入口只从 `apps/overlay/vite.config.ts` 的 `input` 表提取、照抄区的 `ws:` / `status:` 逐字取自子进程自己的横幅，收尾侧只按系统临时目录的账本动手且先复核命令行指纹；机检在 `test/dev-entrypoint.test.mjs`（13 条 = 11 纯函数 + 2 实跑臂，13 臂注入红证逐条见 `docs/03` T-4.4 状态段）。
+- **未落码**：**ops 界面层的业务面板（`docs/03` 的 T-2.2～T-2.8）**——入口壳只有顶栏、分区带、三列共 8 块面板与日志条（渲染态 11 枚 `data-lh-ops-mount` 挂载点），当日计划清单、弹幕滚动面板、名单编辑、翻牌候选、提示音、诊断面板都还没落；`layer: "ops"` 的指标键在骨架期仍不渲染（该页此刻不请求 `/status`、不建 WS）；M2b 配置台（`apps/console` 不存在，四项设计裁决已定）；M3 通道实现（`apps/gateway/src/sources.ts` 只有 `StubSource` 是真的，`open` / `enhancer` 返回占位实现）；M4 剩下的产物面只有**纯净性扫描脚本**（`audit:bundle` 仍未定义——2026-12-16 现读根 scripts 22 键里没有它，属 T-4.2；一键启动那侧的 `dev` / `stub` / `stop` 本批已落，见上一条）；M5 真机交接。
+- **明确未闭合的验收项**：`AC-A-25` 产物纯净性扫描（判据齐、**承载脚本 `npm run audit:bundle` 未定义**，现盘等价面只有 `test/bundle-purity.test.mjs` 的 8 条）、`AC-A-51` 亮场可读性不达标（阻塞闸门 G1 总签核）、`AC-A-16` 双层隔离（入口已落、六道门绿，但注入红证只到成员自报那一层，DOM 判据跑在产物层而非真浏览器）、`AC-A-54` 本机端点授权面（形制已落，白名单/帧级拒/缺头放行三臂已在真进程上各跑通一次，但清单不全——直播姬内嵌页那个 Origin 仍未实测）、`AC-A-55` 构建落点机检（端到端未复现、`APPS` 覆盖表硬编码）、`AC-A-56` 横幅地址真连一次（本批已量到「抄 runner 照抄区的 ws → 握手成功」这一半，**收帧那一半仍无读数**，且真机填地址那腿归 B 组）。
 
 ## 已知限制
 
@@ -106,7 +110,7 @@ npm run doctor
 - 真机项（`docs/04` 的 B 组）必须由用户在装有直播姬的机器上回填，自动化跑不出 alpha 结论。
 - 非官方来源的三项指标（看过 / 在线 / 粉丝数）默认关闭、只在 ops 侧渲染，且属 `enhancerOnly`。
 - **ops 页当前只是壳**：11 枚挂载点里写的是「这块将来放什么」的说明文案，没有任何实时读数；顶栏的脏态与被拒来源两枚 chip 默认 `hidden`。看见文字里的数字别当成运行状态。
-- `npm run dev:overlay -- --port <n> --strictPort` 的**参数转发是坏的**（实测把端口号当位置参数，vite 拿它当 root，仍落默认端口）。换端口暂时只能直接跑 `node node_modules/vite/bin/vite.js apps/overlay --port <n> --host 127.0.0.1`；修它属 M4，未落。**同一次误起还绑在 `::1:5173`**：那台服务器上页面的 Origin 是 `http://[::1]:5173`，不在 `CONFIG_WRITE_ORIGINS` 里，`config.apply` 会被帧级拒——排障时别把它读成门槛误拒。
+- **本条已闭（2026-12-16 T-4.4）**：上一版此处写「`npm run dev:overlay -- --port <n> --strictPort` 的参数转发是坏的（npm 把端口号当位置参数，vite 拿它当 root，仍落默认端口），换端口只能直接跑 `node node_modules/vite/bin/vite.js …`，修它属 M4 未落」——现盘 `dev:overlay` 已改为直跑 `scripts/dev.mjs`（runner 自己 spawn vite 可执行文件、拒裸位置参数与 `--host`），换端口的正路是 `npm run dev -- --dev-port <n> --gateway-port <m>`。**但换端口的代价没被修掉，也不该被修掉**：非 5173 的页面源不在 `CONFIG_WRITE_ORIGINS` 里，`config.apply` 会被帧级拒，所以 runner 是**播报代价 + 端口被占即报错退出不顺延**，而不是静默换个端口让你以为写得住配置。历史教训照留：曾有一次误起绑在 `::1:5173`，那台机器上页面的 Origin 是 `http://[::1]:5173`，同样不在名单里——排障时别把它读成门槛误拒。
 
 ## 开发约定
 
