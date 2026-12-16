@@ -10,7 +10,8 @@
  * 注入的是**完整地址**（含 `/ws`），与网关横幅 `ws:` 那一格逐字节同形制（`server.ts:811` 的
  * `bound.wsUrl` 已含路径）：用户照横幅抄进直播姬浏览器源的串，和页面自己拿去建连的串，必须是同一个。
  * `/ws` 词尾与 `src/link/endpoint.ts` 的 `WS_PATH` 同值（那边运行期补全，这里配置期写全），
- * 漂移由 `apps/overlay/test/gateway-inject.test.mjs` 按源文本机检。
+ * 漂移由 `apps/overlay/test/gateway-inject.test.mjs` 那条「注入位与运行期解析闭环」按源文本
+ * 对表机检（三处字面：`apps/gateway/src/server.ts` 的 `WS_PATH` ↔ `endpoint.ts` ↔ 本文件）。
  *
  * 优先级不在这里定：注入位是**默认值**，运维手写的 `?gw=` 在 `resolveGatewayUrl` 里压过它。
  */

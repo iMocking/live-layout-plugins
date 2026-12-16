@@ -7,9 +7,12 @@ const base = process.env.OVERLAY_BASE ?? "/";
 
 /**
  * 网关端点注入位（第三棒裁决：由 vite 写注入位，运行时代码不写死端口）。
- * `transformIndexHtml` 同一条钩子覆盖 dev 响应与 build 产物，所以 `npm run dev` 与构建后的静态托管
- * 拿到的是同一行 <script>；端口取自 packages/shared/ports.ts，`LH_GATEWAY_PORT` 由 scripts/dev.mjs
- * 按 `--gateway-port` 转发过来（形制与优先级见 apps/overlay/gateway-inject.ts）。
+ * `transformIndexHtml` 同一条钩子覆盖 dev 响应与 build 产物，所以两条路拿到的是**同一形制**的
+ * 一行 `<script>`；值随**当时的构建环境** `LH_GATEWAY_PORT`，端口本身取自 packages/shared/ports.ts。
+ * 覆盖通道只在 dev 侧自动接上：`--gateway-port` 由 scripts/dev.mjs 转成该环境变量，而
+ * `npm run build:overlay` 不带它——静态托管要指向别的端口，得在构建时显式给 env，否则注入的是默认值
+ * （两侧通道是否分叉由 apps/overlay/test/gateway-inject.test.mjs 按现状锁住；形制与优先级见
+ *  apps/overlay/gateway-inject.ts）。
  * 注入的是**默认值**：`resolveGatewayUrl` 里查询参数 `?gw=` 压过它，运维手写不会被静默忽略。
  */
 const gateway = gatewayInjection(process.env);

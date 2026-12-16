@@ -84,9 +84,17 @@ let tempSeq = 0;
  * 两条都命中 `.gitignore` 已有的 `*.local.bak`（现仓零命中，正是为这份副本预留的位），
  * 所以不需要新增忽略规则（DEC-51 的边界）。退到裸 `<名>.bak` 的旧形制已被否掉：那种名字
  * 不在任何忽略规则里，一次写盘就可能把本机数据摆进 `git status`，被顺手提交。
+ *
+ * 幂等：副本名自己再进一次这道函数必须原样返回。上面那条替换会把 `.local.bak` 换成**同一字面**，
+ * 于是 `local === base` 成立、落进追加分支，把 `x.local.bak` 写成 `x.local.bak.local.bak`——
+ * 第二次备份就会改名而不是覆盖，副本数随写盘次数增长。判据用 `endsWith`，不用相等比较。
+ * 副作用实测：目标本身就是副本名时 `backup === file`，`writeAtomic` 那次自拷贝在本机
+ * （Windows / Node 24）是无损 no-op；仓内路径只出自 `gatewayPaths()`（`*.local.json` / `*.local.txt`），
+ * 没有这种目标，所以不改写侧的副本语义。
  */
 export function backupPathFor(file: string): string {
   const base = basename(file);
+  if (base.endsWith(".local.bak")) return join(dirname(file), base);
   const local = base.replace(/\.local\.[A-Za-z0-9]{1,8}$/i, ".local.bak");
   return join(dirname(file), local === base ? `${base}.local.bak` : local);
 }

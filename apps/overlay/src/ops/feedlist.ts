@@ -62,7 +62,7 @@ export interface FeedListModel {
   setSource(value: string): FeedSourceFilter;
   /** 单条复制的正文（只给正文，不带昵称与时刻——样机口径「只复制正文」） */
   copyText(key: string): string | null;
-  /** 夹钳点名（配置写了越界值要说出来，静默夹掉等于把配错藏进界面） */
+  /** 夹钳点名（生效值 ≠ 配置值就要说出来：越界被夹、非整数被取整，静默吞掉等于把配错藏进界面） */
   clampNotice(): string;
 }
 
@@ -165,7 +165,7 @@ export function createFeedListModel(collector: OpsCollector): FeedListModel {
     clampNotice() {
       const win = collector.windowState();
       if (!win.clamped || win.configured === null) return "";
-      return `配置值越界，已夹到 ${String(win.limit)}（配置写的是 ${String(win.configured)}）`;
+      return `配置值未原样生效，按 ${String(win.limit)} 生效（配置写的是 ${String(win.configured)}）`;
     },
   };
 }

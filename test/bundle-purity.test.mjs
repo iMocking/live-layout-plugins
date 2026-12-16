@@ -113,6 +113,9 @@ function sourceSurfaces() {
     join(OVERLAY_DIR, "probe.html"),
     join(OVERLAY_DIR, "ops.html"),
     join(OVERLAY_DIR, "vite.config.ts"),
+    // 注入位与 vite 配置同居 `OVERLAY_DIR` 根、不在 `src/**` 下：漏了它，只改注入源时
+    // 新鲜性判定会判「产物仍新鲜」，禁集与三条体积就在跑旧产物（覆盖关系由下面那条测试现算）。
+    join(OVERLAY_DIR, "gateway-inject.ts"),
     join(OVERLAY_DIR, "package.json"),
     join(OVERLAY_DIR, "tsconfig.json"),
     join(REPO_ROOT, "packages", "shared", "package.json"),
@@ -175,6 +178,40 @@ test("产物存在、非空、且不比手写源旧（空目录不能算通过�
   );
 });
 
+/**
+ * D3a · 新鲜性判定的「手写面」必须覆盖 vite 配置侧的每一个相对 import。
+ *
+ * 漏一处的后果不是报错而是**假绿**：`ensureFreshBuild()` 只看手写面里最旧的 mtime，那份源
+ * 不在清单上时它判「产物仍新鲜」直接返回，于是禁集、三条体积、「产物确有注入」全在跑旧产物。
+ * 典型案例就是 `apps/overlay/gateway-inject.ts`：它在 `OVERLAY_DIR` 根、不在 `src/**`，早先
+ * `loose` 只列了 `vite.config.ts`。`npm test` 因先跑 build 而把这件事盖住，`test:only` 才露出来。
+ * 清单不写死文件名，而是从 `vite.config.ts` 现读相对 import —— 新增配置侧模块会自动进来。
+ */
+test("新鲜性判定的手写面覆盖 vite 的相对 import（改注入源必须让产物判为过期）", () => {
+  const config = readFileSync(join(OVERLAY_DIR, "vite.config.ts"), "utf8");
+  const rels = [...config.matchAll(/from\s+"(\.[^"]+)"/g)].map((m) => m[1]);
+  assert.ok(
+    rels.length >= 1,
+    `vite.config.ts 里读不出相对 import（形制变了？实得 ${rels.length} 条）`,
+  );
+  const covers = (list) => new Set(list.map((f) => resolve(f)));
+  const faces = covers(sourceSurfaces());
+  const missed = rels.filter((rel) => !faces.has(resolve(OVERLAY_DIR, rel)));
+  assert.deepEqual(
+    missed,
+    [],
+    `这些 vite 配置源不在手写面清单里，改它们不会触发重编判定：${missed.join(", ")}`,
+  );
+  // 反例臂（谓词不恒真）：把注入源从清单里显式撤掉，同一条谓词必须点名且只点名它
+  const stripped = covers(sourceSurfaces().filter((f) => !f.endsWith("gateway-inject.ts")));
+  const caught = rels.filter((rel) => !stripped.has(resolve(OVERLAY_DIR, rel)));
+  assert.deepEqual(
+    caught,
+    ["./gateway-inject.ts"],
+    `反例臂没让谓词响（实得 ${JSON.stringify(caught)}）：上面那条覆盖断言是空断言`,
+  );
+});
+
 test("正例锚点在位：令牌 / 槽位 / 指标契约确实被打进来了", () => {
   const js = artifacts()
     .filter((a) => a.rel.endsWith(".js"))
@@ -211,9 +248,9 @@ test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥�
  * 产物 JS 的入口分组（三条预算的口径都从这里出）。
  *
  * 口径（写死在这里，免得下次读数时对不上）：
- * - **播出面** = 观众可见层真正加载的那些 chunk：主页入口 `index-*.js` 加上 vite 拆出来的
- *   共享 chunk（现读盘是 `geometry-*.js`，主页与探针页都 import 它，但主页必然加载，
- *   所以整块算进播出面，判定偏保守）。
+ * - **播出面** = 观众可见层真正加载的那些 chunk：主页入口 `index-*.js` 加上 vite 拆出来的共享
+ *   chunk（现读盘**四块**：`index-*.js` + `client-*.js` + `metrics-*.js` + `geometry-*.js`；
+ *   后三块是主页与探针页共享的 import，但主页必然加载，所以整块算进播出面，判定偏保守）。
  * - **探针页** = 独立入口 `probe-*.js`（B-1 alpha 探针，`/probe.html`）。它是调试工具、**不上屏**，
  *   所以单独一条预算，不与播出面互相占用额度。
  * - **本机层** = 独立入口 `ops-*.js`（T-2.1 / DEC-44 的 ops.html）。它同样**不上屏**，

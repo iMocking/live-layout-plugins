@@ -9,7 +9,8 @@
  *    直接 import 上屏内存态 `link/store.ts` 的 `createStore()`，同一批帧双投：普通弹幕两型在
  *    上屏侧一条都不进事件流（`NON_OVERLAY_EVENT_TYPES`），再投一枚 `event.follow` 证明
  *    「条数不变」不是探针坏了。
- *  - `clamped=true` 时点名「配置值越界，已夹到 N」：不越界时那一行必须不出现。
+ *  - `clamped=true`（生效值 ≠ 配置值：越界被夹或非整数被取整）时点名「按 N 生效，配置写的是 M」：
+ *    两者一致时那一行必须不出现。
  *
  * 假根与选择器形制与 apps/overlay/test/ops-rundown.test.mjs 同一套（从真实壳文本解析，
  * 不支持的选择器直接抛）；两份文件各自自带假根，本仓测试无共享夹具的先例。
@@ -287,28 +288,44 @@ test("灌 1.5 倍容量（快照 config.feed.opsBuffer 这条路）：上界跟�
   assert.match(h.read(), /快照配置 feed\.opsBuffer = 30/);
 });
 
-test("配置越界要点名：clamped 时外显「已夹到 N（配置写的是 M）」，不越界时那一行不出现", () => {
+test("配置值不原样生效要点名：clamped 时外显「按 N 生效（配置写的是 M）」，一致时那一行不出现", () => {
   const low = createOpsCollector({ now: () => NOW_TS });
   const hLow = mountFeed({ collector: low });
   low.applyEnvelope(env("session.snapshot", { seq: 0, config: { feed: { opsBuffer: 5 } } }));
   assert.equal(low.windowState().limit, OPS_WINDOW_MIN, "越界值没被夹回下限");
   assert.equal(
     hLow.feed.clampNotice(),
-    `配置值越界，已夹到 ${String(OPS_WINDOW_MIN)}（配置写的是 5）`,
+    `配置值未原样生效，按 ${String(OPS_WINDOW_MIN)} 生效（配置写的是 5）`,
   );
-  assert.match(hLow.read(), /配置值越界，已夹到 20（配置写的是 5）/);
+  assert.match(hLow.read(), /配置值未原样生效，按 20 生效（配置写的是 5）/);
 
   const high = createOpsCollector({ now: () => NOW_TS });
   const hHigh = mountFeed({ collector: high });
   high.applyEnvelope(env("session.snapshot", { seq: 0, config: { feed: { opsBuffer: 99999 } } }));
   assert.equal(high.windowState().limit, OPS_WINDOW_MAX, "越上界没夹：面板会按那个夸张值去画");
-  assert.match(hHigh.read(), /已夹到 5000（配置写的是 99999）/);
+  assert.match(hHigh.read(), /按 5000 生效（配置写的是 99999）/);
+
+  // D5 · 非整数也要点名，且念的是配置真写过的数（不是被 floor 后的 120）
+  const frac = createOpsCollector({ now: () => NOW_TS });
+  const hFrac = mountFeed({ collector: frac });
+  frac.applyEnvelope(env("session.snapshot", { seq: 0, config: { feed: { opsBuffer: 120.5 } } }));
+  assert.equal(frac.windowState().limit, 120, "非整数没按节点数取整");
+  assert.match(hFrac.read(), /按 120 生效（配置写的是 120\.5）/);
+  assert.equal(
+    hFrac.read().includes("快照配置 feed.opsBuffer = 120.5"),
+    true,
+    "容量来源那格冒充了配置值：它该念原样读数",
+  );
 
   const ok = createOpsCollector({ now: () => NOW_TS });
   const hOk = mountFeed({ collector: ok });
   ok.applyEnvelope(env("session.snapshot", { seq: 0, config: { feed: { opsBuffer: 120 } } }));
   assert.equal(hOk.feed.clampNotice(), "");
-  assert.equal(hOk.read().includes("配置值越界"), false, "没越界也念告警行（读数会说谎）");
+  assert.equal(
+    hOk.read().includes("配置值未原样生效"),
+    false,
+    "生效值与配置一致也念告警行（读数会说谎）",
+  );
   assert.equal(hOk.read().includes("配置告警"), false);
 });
 

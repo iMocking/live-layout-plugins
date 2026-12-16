@@ -30,6 +30,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
   FILTER_RULE_MAX_CHARS,
@@ -130,6 +131,48 @@ test("副本名一律带 .local.：local 名换词尾、非 local 名追加词�
     false,
     "对照臂失效：裸 .bak 也算命中，上面的 .local. 锁就成了空断言",
   );
+  // D7 · 上面的字面对表**不等于** git 真会忽略它：加一条取反规则就能让整圈断言全绿而副本摆进
+  // `git status`。两道实测：① 现仓不使用取反规则（将来有人加，必须连带改这里并说明理由）；
+  // ② 直接问 git 这枚名字到底被不被忽略——这才是用户裁决「副本名一律带 .local.」的真实落点。
+  assert.equal(
+    /^!/m.test(ignore),
+    false,
+    ".gitignore 出现了取反规则：*.local.bak 那条可能被就地撤销，上面的字面对表不再等于被忽略",
+  );
+  // 显式 -C 到仓库根 + 仓库内相对路径：不依赖测试进程的 cwd，也不碰工作树（只问名字，不建文件）
+  const ignored = (rel) =>
+    spawnSync("git", ["-C", REPO_ROOT, "check-ignore", "-q", "--", rel], {
+      encoding: "utf8",
+      windowsHide: true,
+    }).status;
+  for (const rel of ["rundown.local.bak", "data/rundown.local.bak", "config/notes.md.local.bak"]) {
+    assert.equal(
+      ignored(rel),
+      0,
+      `git 没把 ${rel} 判为已忽略：一次写盘就可能把本机数据摆进 git status`,
+    );
+  }
+  // 尺子对照臂：check-ignore 在未忽略时 rc=1，所以「rc=0」不是恒真；拿裸 .bak 名字量一次必须非 0
+  assert.notEqual(
+    ignored("notes.md.bak"),
+    0,
+    "git check-ignore 连不匹配的名字都判为已忽略：上面那圈 rc=0 断言是空断言",
+  );
+});
+
+test("副本名幂等：已是 .local.bak 的名字不再追加词段（副本不会随写盘次数改名）", () => {
+  const root = tempRoot();
+  // 原缺陷：替换式把 `.local.bak` 换成**同一字面** ⇒ local === base 成立 ⇒ 落进追加分支，
+  // 于是 x.local.bak → x.local.bak.local.bak。第二次备份就不是覆盖上一份而是另起一个文件。
+  for (const name of ["rundown.local.bak", "notes.md.local.bak", "x.local.bak", ".local.bak"]) {
+    const out = basename(backupPathFor(join(root, name)));
+    assert.equal(out, name, `${name} 被改成 ${out}：副本名不幂等，备份历史会各自堆一份`);
+    assert.equal(out.endsWith(".local.bak"), true, `${out} 丢了 .local.bak 词尾`);
+    assert.equal(out.includes(".local."), true, `${out} 丢了 .local. 词段（用户裁决的硬约束）`);
+  }
+  // 对照臂：幂等分支没把正常路径一起短路掉（非副本名仍按两条规则改名）
+  assert.equal(basename(backupPathFor(join(root, "rundown.local.json"))), "rundown.local.bak");
+  assert.equal(basename(backupPathFor(join(root, "notes.md"))), "notes.md.local.bak");
 });
 
 /* ------------------------------------------------------------------ *

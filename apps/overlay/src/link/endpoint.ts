@@ -37,6 +37,15 @@ declare global {
 /** 允许的协议前缀：只走环回/本机 http(s) 对应的 ws，不给任意 scheme 开口 */
 const WS_SCHEME = /^wss?:\/\//i;
 
+/**
+ * 端口域检查：0 与 65535 以上都不是能连上的端口。形制与 `apps/overlay/gateway-inject.ts` 的
+ * `gatewayPortFromEnv` 一致（那边是构建期回落默认端口，这里是运行期判「没配端点」）。
+ */
+function portInDomain(raw: string): boolean {
+  const port = Number(raw);
+  return port >= 1 && port <= 65535;
+}
+
 /** 补成带路径的完整地址：已经写了路径就原样用（`ws://h:p` 才补 `/ws`，`/ws/ws` 是已知坑） */
 function withPath(base: string): string {
   const withoutTrail = base.replace(/\/+$/, "");
@@ -46,15 +55,18 @@ function withPath(base: string): string {
 
 /**
  * 一个候选值 → 可连接的 ws 地址。接受三种写法（都是运维会抄的形制）：
- * 完整 ws/wss 地址、`host:port`、纯端口（按环回补全）。空串、含空白、其它 scheme 一律拒。
+ * 完整 ws/wss 地址、`host:port`、纯端口（按环回补全，且在端口域内）。
+ * 空串、含空白、其它 scheme、越界端口一律拒（拒 = 返回 null = 不建连）。
  */
 export function normalizeEndpoint(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const value = raw.trim();
   if (value === "" || /\s/.test(value)) return null;
   if (WS_SCHEME.test(value)) return withPath(value);
-  // 纯端口：4 位以内数字。写成区间判断而不是量词，是为了不在源码里留 5 连数字（形态审计会看数字串）
-  if (/^[0-9]+$/.test(value) && value.length <= 5)
+  // 纯端口：1～5 位数字且落在端口域。写成区间判断而不是量词，是为了不在源码里留 5 连数字
+  // （形态审计会看数字串）。域检查是这条谓词的第二半：`0` / `00` / `65536` 曾被按长度放行，
+  // 于是脏值变成「连一条必然失败的地址」而不是「不连」——画面停在 unconfigured 才对（REQ-14）。
+  if (/^[0-9]{1,5}$/.test(value) && portInDomain(value))
     return withPath(`ws://${LOOPBACK_HOST}:${value}`);
   // host:port（含 127.0.0.1 与 [::1]:port）
   if (/^[A-Za-z0-9._:[\]-]+:[0-9]{1,5}$/.test(value)) return withPath(`ws://${value}`);

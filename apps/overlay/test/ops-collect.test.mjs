@@ -237,7 +237,7 @@ test("ops 窗口取自快照的 feed.opsBuffer，读数含来源与夹钳痕迹"
   });
 });
 
-test("配置值越界一律夹钳并留痕，形状坏了维持现值（外部数据不决定本机分配多少节点）", () => {
+test("配置值不原样生效一律留痕（越界被夹、非整数被取整），形状坏了维持现值", () => {
   for (const [raw, expected] of [
     [60000, opsCollect.OPS_WINDOW_MAX],
     [1, opsCollect.OPS_WINDOW_MIN],
@@ -250,9 +250,27 @@ test("配置值越界一律夹钳并留痕，形状坏了维持现值（外部�
     const state = c.windowState();
     assert.equal(state.limit, expected, `${raw} 应夹到 ${expected}`);
     assert.equal(state.source, "config");
-    assert.equal(state.configured, Math.floor(raw), "原始读数被夹钳值盖掉，面板就点不出配错");
-    assert.equal(state.clamped, expected !== Math.floor(raw));
+    // configured 是**配置原样**读数：取整只能落在生效值一侧，否则面板那格会把夹后的数冒充成配置值
+    assert.equal(state.configured, raw, `${raw} 的 configured 不是原样读数，面板点不出配错`);
+    assert.equal(
+      state.clamped,
+      expected !== raw,
+      `${raw} 的 clamped 口径变了（生效值 ≠ 配置值即为真）`,
+    );
   }
+  // D5 · 非整数：既不静默取整、也不冒充配置值（250.7 → 生效 250 且 clamped=true，面板要念出 250.7）
+  const frac = opsCollect.createOpsCollector({ now: () => 1700000000000 });
+  frac.applyEnvelope(snapWithBuffer(250.7));
+  assert.deepEqual(frac.windowState(), {
+    limit: 250,
+    source: "config",
+    configured: 250.7,
+    clamped: true,
+  });
+  // 对照臂：区间内的整数不该被标成不一致（否则上面那条 clamped=true 只是恒真的副产物）
+  const plain = opsCollect.createOpsCollector({ now: () => 1700000000000 });
+  plain.applyEnvelope(snapWithBuffer(250));
+  assert.equal(plain.windowState().clamped, false, "区间内整数被标成未原样生效：告警行会说谎");
   // 坏形状：没有 feed、opsBuffer 非数值、NaN —— 都不该改口径，也不该炸
   for (const payload of [
     { seq: 0, metrics: {}, events: [], config: {} },

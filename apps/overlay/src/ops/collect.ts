@@ -39,8 +39,8 @@ import {
  * 口径（第三棒裁决）：这条窗口不是这里自立的第二个数，而是网关侧 `feed.opsBuffer` 的读数，
  * 所以兜底值取配置表里 opsBuffer 的示例值（现读网关侧的默认也是同一个数）。三个数一律由
  * `apps/overlay/test/ops-collect.test.mjs` 按 `packages/shared/src/config.ts` 的字段声明做
- * 漂移锁——与 `feed.ts` 的 FEED_WINDOW↔maxItems 同一手法（配置表在 `@live-layout/shared/server`
- * 入口，浏览器侧 import 不到，只能源文本对表）。
+ * 漂移锁——与 `apps/overlay/src/feed/feed.ts` 的 FEED_WINDOW↔maxItems 同一手法（配置表在
+ * `@live-layout/shared/server` 入口，浏览器侧 import 不到，只能源文本对表）。
  */
 export const OPS_EVENT_WINDOW = 200;
 
@@ -97,9 +97,13 @@ export interface OpsWindowState {
   limit: number;
   /** 这个数从哪来：调用方显式 `window` > 快照配置 > 兜底默认 */
   source: "option" | "config" | "default";
-  /** 配置里的原始读数（夹钳前）；尚未收到带值的配置为 null */
+  /**
+   * 配置里的**原样**读数（既没取整也没夹钳）；尚未收到带值的配置为 null。
+   * 刻意不 floor：`clamped` 的口径是「生效上界 ≠ 配置读数」。先 floor 再比会让 250.7 这类非整数
+   * 既不标 clamped、又把 250 冒充成配置值——面板那格「快照配置 feed.opsBuffer = …」就成了谎话。
+   */
   configured: number | null;
-  /** `configured` 越界被夹过 → true。面板要显示「已夹到 N」，不能静默吞掉配错 */
+  /** 生效上界与 `configured` 不一致（越界被夹回、或非整数被取整）→ true，面板必须点名，不能静默吞掉配错 */
   clamped: boolean;
 }
 
@@ -217,8 +221,14 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
 
   /**
    * 采纳快照带来的 `feed.opsBuffer`。显式 `window` 优先（那是调用方的口径，不是远端可调项）；
-   * 配置值过夹钳。越界不抛也不静默——原始读数与 `clamped` 留在 `windowState()` 里，
-   * 面板要点名「配置值越界，已夹到 N」。
+   * 配置值过夹钳。不一致不抛也不静默——原样读数与 `clamped` 留在 `windowState()` 里，
+   * 面板要点名「配置值未原样生效，按 N 生效（配置写的是 M）」。
+   *
+   * 可达性要点名（别把这条读成远端可调）：走网关那条链时值恒为区间内整数——
+   * `packages/shared/src/config.ts` 把 `feed.opsBuffer` 声明成 `kind:"integer"` 且带 min/max，
+   * 非法值在校验期就被拒、`apps/gateway/src/bootstrap.ts` 拿到坏配置会丢整份；
+   * 所以 `clamped:true` 实际只在伪造 / 第三方实现的快照里可达，这一层是纵深防御，
+   * 但既然界面会念它，念的就必须是配置真写过的数（取整只发生在生效上界一侧）。
    *
    * 这里只换 `limit`，不另写一段裁剪：快照分支本来就用新上界整段重载 `events`，
    * 缩窗在同一条快照内生效（`config.apply` 的热改不在本棒——那条回显仍归 T-2.4 消费）。
@@ -227,9 +237,9 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
     if (win.source === "option") return;
     const raw = configuredOpsBuffer(config);
     if (raw === undefined) return;
-    const configured = Math.floor(raw);
-    const next = Math.min(OPS_WINDOW_MAX, Math.max(OPS_WINDOW_MIN, configured));
-    win = { limit: next, source: "config", configured, clamped: next !== configured };
+    // 节点数必须是整数，取整落在生效值一侧；configured 保持原样，clamped 即「两者不一致」
+    const next = Math.min(OPS_WINDOW_MAX, Math.max(OPS_WINDOW_MIN, Math.floor(raw)));
+    win = { limit: next, source: "config", configured: raw, clamped: next !== raw };
     limit = next;
   }
 

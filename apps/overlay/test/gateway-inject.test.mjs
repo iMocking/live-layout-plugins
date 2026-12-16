@@ -96,17 +96,53 @@ test("注入位与运行期解析闭环：同一个串经 resolveGatewayUrl 原�
   // 反例：tag 里若混进换行或未转义引号，HTML 面就断了（注入行必须是单行经典脚本）
   assert.equal(/[\r\n]/.test(tag), false, "注入行含换行，产物 HTML 的行尾判据会被牵连");
   assert.equal(tag.split('"').length - 1, 2, "注入行的引号数量变了，值没被 JSON 转义");
+  // D2 · `/ws` 词尾三处对齐（源文本对表）——这句才是 gateway-inject.ts 文件头声称的「按源文本机检」的本体。
+  // 网关按 apps/gateway/src/server.ts 的 WS_PATH 拒升级（`if (path !== WS_PATH)`），注入位与运行期
+  // 各拼一份字面；换值时六道门全绿而三枚入口集体指错路径，所以这里把三处钉成同一个串。
+  const decl = (text, name, where) => {
+    const hit = new RegExp(`export const ${name} = "([^"]+)";`).exec(text);
+    assert.ok(hit, `${where} 里读不出 export const ${name} = "…";（声明形制变了，对表要一起改）`);
+    return hit[1];
+  };
+  const serverPath = decl(
+    readFileSync(join(REPO_ROOT, "apps", "gateway", "src", "server.ts"), "utf8"),
+    "WS_PATH",
+    "apps/gateway/src/server.ts",
+  );
+  const clientPath = decl(
+    read(join(APP, "src/link/endpoint.ts")),
+    "WS_PATH",
+    "src/link/endpoint.ts",
+  );
+  assert.equal(clientPath, serverPath, "overlay 拼接的路径与网关拒升级用的路径分叉了");
+  assert.equal(
+    inject.GATEWAY_WS_PATH,
+    serverPath,
+    "注入位的路径与网关不一致：三枚入口会集体连到没人监听的词尾",
+  );
+  // 对照臂：上面两条是「相等」，值本身若是空串照样恒等——用形制断言堵掉这个空转
+  assert.match(
+    serverPath,
+    /^\/[A-Za-z0-9_-]+$/,
+    `网关路径不是单个词段：${JSON.stringify(serverPath)}`,
+  );
+  assert.equal(
+    inject.gatewayInjection({}).endpoint.endsWith(serverPath),
+    true,
+    "注入值没用 GATEWAY_WS_PATH",
+  );
 });
 
 test("vite 配置与 dev 脚本确实接线（钩子在 plugins 里、端口从 CLI 转发）", () => {
   const config = read(CONFIG_PATH);
-  for (const needle of [
+  const needles = [
     "plugins: [injectGatewayEndpoint()]",
     "gatewayInjection(process.env)",
     "transformIndexHtml: (html: string) =>",
     "html.indexOf(HEAD_ANCHOR)",
     "throw new Error",
-  ]) {
+  ];
+  for (const needle of needles) {
     assert.equal(config.includes(needle), true, `vite.config.ts 缺 ${needle}：注入这条路断了`);
   }
   // 三枚入口共用同一条钩子：函数体里不出现任何入口名（写了就是第二份入口清单，新页会静默漏注入）
@@ -122,13 +158,59 @@ test("vite 配置与 dev 脚本确实接线（钩子在 plugins 里、端口从 
     true,
     `scripts/dev.mjs 没把端口转发给 vite（--gateway-port 与注入位会分叉）`,
   );
-  // 反例：把钩子摘掉 / 把转发撤掉，上面的谓词必须响
-  assert.equal(/transformIndexHtml/.test("export default defineConfig({ base })"), false);
+  // 反例（真夹具，替掉原先那句对字面常量空转的断言）：把钩子从配置文本里摘掉，上面那串
+  // needles 必须**恰好**在这一条上读不出来——否则那个循环是恒真的，摘掉钩子也不会响。
+  const mutated = config.replace(
+    "transformIndexHtml: (html: string) =>",
+    "disabledHook: () => undefined",
+  );
+  assert.notEqual(mutated, config, "反例夹具没改动到配置文本（钩子形制变了，这里要一起改）");
+  assert.deepEqual(
+    needles.filter((needle) => !mutated.includes(needle)),
+    ["transformIndexHtml: (html: string) =>"],
+    "摘掉钩子后谓词仍读得到：上面那条接线循环是空断言",
+  );
   assert.equal(
     runner.includes("LH_GATEWAY_DISABLED"),
     false,
     "注入位被加了豁免开关——那条口子会让本文件的判据变成可选",
   );
+});
+
+/**
+ * D4 · 端口覆盖通道的**现状**（写进判据，不留成注释里的过度声称）。
+ * dev 侧由 scripts/dev.mjs 把 `--gateway-port` 转成 `LH_GATEWAY_PORT`（上面那条已锁），
+ * build 侧不带：所以 env 缺省时静态托管一定指默认端口，两侧的值可以分叉且无人报错。
+ */
+test("env 缺省时注入指默认端口；构建脚本自己从不转发端口（覆盖只在 dev 侧）", () => {
+  const absent = inject.gatewayInjection({});
+  assert.equal(absent.port, DEFAULT_PORTS.gateway, "env 缺省时注入没指默认端口");
+  assert.equal(
+    absent.endpoint,
+    `${gatewayWsUrl(DEFAULT_PORTS.gateway)}${inject.GATEWAY_WS_PATH}`,
+    "缺省注入串换了形制（应与网关横幅 ws: 那一格同串）",
+  );
+  const devRunner = read(DEV_RUNNER);
+  assert.equal(
+    devRunner.includes(inject.GATEWAY_PORT_ENV),
+    true,
+    `scripts/dev.mjs 不再写 ${inject.GATEWAY_PORT_ENV}：dev 侧的 --gateway-port 与注入位会分叉`,
+  );
+  // 构建侧（root 的三条 build* + overlay 自己的 build）都不得自己转发端口：一旦有人加了，
+  // 「静态托管拿默认端口」这句现状就不成立，上面的缺省判据要跟着重定。
+  for (const abs of [join(REPO_ROOT, "package.json"), join(APP, "package.json")]) {
+    const scripts = JSON.parse(read(abs)).scripts ?? {};
+    for (const [name, cmd] of Object.entries(scripts)) {
+      if (!name.startsWith("build")) continue;
+      assert.equal(
+        /LH_GATEWAY_PORT|--gateway-port/.test(String(cmd)),
+        false,
+        `${abs} 的 ${name} 开始自己转发端口：构建侧默认值判据失效（${cmd}）`,
+      );
+    }
+  }
+  // 对照臂：抓转发的谓词确实能命中真形制（否则上面那圈是空断言）
+  assert.equal(/LH_GATEWAY_PORT/.test("LH_GATEWAY_PORT=9123 vite build"), true, "抓转发的谓词失效");
 });
 
 test("产物面：三枚入口 HTML 都带上注入行，且排在模块脚本之前（dev 与 build 同一条钩子）", () => {
@@ -139,10 +221,14 @@ test("产物面：三枚入口 HTML 都带上注入行，且排在模块脚本�
     `dist/overlay 缺 ${missing.join(", ")}——先跑 npm run build:overlay`,
   );
   const expected = inject.gatewayInjection(process.env).tag;
-  const newestSource = Math.max(
-    statSync(CONFIG_PATH).mtimeMs,
-    statSync(join(APP, "gateway-inject.ts")).mtimeMs,
-  );
+  // 新鲜度的分母必须含**三枚入口源**：只比 vite.config.ts / gateway-inject.ts 时，单改
+  // `ops.html` 不会让下面的「注入位次早于模块脚本」「CR=0」响——它们会拿旧产物判绿。
+  const sources = [
+    CONFIG_PATH,
+    join(APP, "gateway-inject.ts"),
+    ...entryHtmlNames().map((n) => join(APP, n)),
+  ];
+  const newestSource = Math.max(...sources.map((f) => statSync(f).mtimeMs));
   for (const name of entryHtmlNames()) {
     const abs = join(DIST, name);
     assert.ok(

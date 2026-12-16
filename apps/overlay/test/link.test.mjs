@@ -350,6 +350,31 @@ test("normalizeEndpoint 接受三种抄法、拒掉空值与外来 scheme", () =
   assert.equal(endpoint.normalizeEndpoint("ws://127.0.0.1: 9010"), null, "含空白的地址被放行");
 });
 
+/**
+ * D9 · 纯端口抄法要校验端口域，不只是数字位数。
+ * 越界脏值原先按长度放行 → 页面拿 `ws://127.0.0.1:65536/ws` 建连（必然失败），
+ * 而不是回到 `unconfigured`（不建连、画面照旧，REQ-14 / AC-A-15 的同一条不变量）。
+ */
+test("纯端口抄法校验端口域：0 与越界值判为未配置，域内边界仍接受", () => {
+  for (const bad of ["0", "00", "00000", "65536", "70000", "99999"]) {
+    assert.equal(endpoint.normalizeEndpoint(bad), null, `${bad} 不是端口域内的值，不该补成地址`);
+  }
+  // 边界在域内（0 与 65536 已在上一组拒掉，这两条把区间的两端钉住）
+  assert.equal(endpoint.normalizeEndpoint("1"), "ws://127.0.0.1:1/ws");
+  assert.equal(endpoint.normalizeEndpoint("65535"), "ws://127.0.0.1:65535/ws");
+  // 键 gw 出现即以它为准：越界覆盖值返回 null 且**不**回落注入位（口径同 resolveGatewayUrl 的文件头）
+  assert.equal(
+    endpoint.resolveGatewayUrl("?gw=65536", "ws://127.0.0.1:9002/ws"),
+    null,
+    "越界的 ?gw= 静默回落到了注入位：运营以为连的是自己写的那台",
+  );
+  // 对照臂：这条谓词不是恒拒（域内值确实走纯端口补全，否则上面的 null 全是空断言）
+  assert.equal(endpoint.normalizeEndpoint("9010"), "ws://127.0.0.1:9010/ws");
+  // 反例：位数上限本身还在（六位数字不是端口抄法）。刻意写成 repeat 而不是字面——
+  // 测试文本里留一枚六连数字会撞上 scripts/lint.mjs 的 room-id-literal（房间号形制）。
+  assert.equal(endpoint.normalizeEndpoint("6".repeat(6)), null, "六位数字被当成端口接受了");
+});
+
 test("overlay 运行面不含写死的开发端口常量（T-4.2 产物审计，剥注释后扫字面）", () => {
   const devPorts = [/\b5173\b/, /\b5174\b/, /\b5310\b/, /\b5311\b/];
   const files = [
