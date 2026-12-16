@@ -27,7 +27,10 @@
     "test": "npm run build && node --test \"packages/shared/test/*.test.mjs\" \"apps/gateway/test/*.test.mjs\" \"apps/overlay/test/*.test.mjs\" \"test/*.test.mjs\"",
     "test:only": "node --test \"packages/shared/test/*.test.mjs\" \"apps/gateway/test/*.test.mjs\" \"apps/overlay/test/*.test.mjs\" \"test/*.test.mjs\"",
     "doctor": "node scripts/doctor.mjs",
-    "dev:overlay": "npm run dev --workspace @live-layout/overlay",
+    "dev": "node scripts/dev.mjs",
+    "dev:overlay": "node scripts/dev.mjs --no-gateway",
+    "stub": "node scripts/dev.mjs --source stub",
+    "stop": "node scripts/stop.mjs",
     "start:gateway": "node dist/gateway/main.js --serve"
   },
   "devDependencies": {
