@@ -367,6 +367,13 @@ export { SOURCE_KINDS };
  * 因为两侧要看到同一事实（REQ-25），过滤不能发生在广播之前。
  * ------------------------------------------------------------------ */
 
+/**
+ * 单条规则的正文上限（**唯一来源**）：装载侧把超长的行记为 `parseErrors` 并跳过，
+ * `filter.append` 的入站闸门读同一个数（`persist.ts` 的 `PERSIST_LIMITS`）——
+ * 两处各写一份会让「写得进去但装载时被静默丢掉」这种半死状态成为可能（DEC-51）。
+ */
+export const FILTER_RULE_MAX_CHARS = 120;
+
 export interface FilterLoadResult {
   path: string;
   exists: boolean;
@@ -401,8 +408,8 @@ export function parseFilterList(
       parseErrors.push({ line: no, reason: "含控制字符" });
       return;
     }
-    if (trimmed.length > 120) {
-      parseErrors.push({ line: no, reason: "单条规则超过 120 字符" });
+    if (trimmed.length > FILTER_RULE_MAX_CHARS) {
+      parseErrors.push({ line: no, reason: `单条规则超过 ${FILTER_RULE_MAX_CHARS} 字符` });
       return;
     }
     terms.push(trimmed);

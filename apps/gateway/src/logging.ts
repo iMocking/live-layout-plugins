@@ -30,6 +30,10 @@ export type LogLayer =
   | "source.stub"
   | "hub"
   | "pin"
+  /** 当日计划的读写（DEC-51；只报条数 / rev / 原因码，条目正文不进日志） */
+  | "rundown"
+  /** 不上屏名单的重读与追加（REQ-17 / DEC-51；同上，行内容不进日志） */
+  | "filter"
   | "redact"
   | "gateway";
 

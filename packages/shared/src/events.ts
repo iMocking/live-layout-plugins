@@ -4,7 +4,8 @@
  * `Normalized` 联合与 docs/02 §3.2 逐条对应（含 `chat.cmd`、`metric.extended`）。
  * docs/02 §3.1 把 `session.*` / `link.status` / `config.apply` / `action.pin` 定义为
  * 「控制类消息（不属于事件，但走同一连接）」，因此它们在这里是并列的 `ControlMessage` 联合，
- * 两者共同构成线上消息全集 `WireMessage`。
+ * 两者共同构成线上消息全集 `WireMessage`。`rundown.*` 与 `filter.append` 是 DEC-51 新增的
+ * 三型（当日计划的本机持久化与名单追加），同样属控制类而不属事件。
  */
 import { isSourceKind, type LinkStatus, type SourceKind, type ViewKind } from "./common.js";
 import { isMetricKey, type MetricMap, type MetricValue } from "./metrics.js";
@@ -68,6 +69,51 @@ export const NON_OVERLAY_EVENT_TYPES = [
   "metric.extended",
 ] as const satisfies readonly EventType[];
 
+/**
+ * 当日计划（rundown）的一条条目（REQ-15 / DEC-51 定稿）。
+ *
+ * 四个字段就是 REQ-15 列的四件事：时间 / 环节名 / 备注 / 完成态。`time` 收成 `HH:MM`
+ * （`RUNDOWN_TIME_PATTERN`），因为「按当前时间高亮进行中」要求它**能与当前时间比对**；
+ * 把可解析性留到界面侧，手改进程里写下的 `24:00` / `7:30` 就只在渲染那一刻才炸。
+ * 校验点在网关写盘侧（`apps/gateway/src/persist.ts` 的 `normalizeItems`）：整帧拒绝并给独立
+ * 原因码 `time-format`，既不静默丢条目、也不就地纠正。代价按实登记：一份被手改成非 `HH:MM`
+ * 的在盘文件会整体按「不可用」服务（读侧同一条 `invalid` 通路），而不是跳过那一条。
+ */
+export interface RundownItem {
+  time: string;
+  title: string;
+  note?: string;
+  done?: boolean;
+}
+
+/**
+ * `RundownItem.time` 的形制（DEC-51 定稿第 2 项附带的收口）：24 小时制、两位小时、两位分钟。
+ * `24:00` 与 `7:30` 都不在内 —— 前者不是合法钟点，后者缺前导零，与当前时间做字符串比对时
+ * 会静默失配。存 RegExp 而不是模式源码串：本仓没有任何 JSON Schema 消费者，两处校验点
+ * （网关写盘侧与 ops 界面的输入约束）都直接跑 `.test()`，共用同一个已编译对象。
+ */
+export const RUNDOWN_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const RUNDOWN_TIME_HINT = "时间须写成 HH:MM（24 小时制，两位小时），例如 20:30";
+
+/** 校验点与界面侧输入约束共用同一个谓词，别在两侧各写一遍正则 */
+export function isRundownTime(value: string): boolean {
+  return RUNDOWN_TIME_PATTERN.test(value);
+}
+
+/** 下行 `rundown.state` 的载荷：磁盘上那份清单的权威投影（DEC-51） */
+export interface RundownStatePayload {
+  /** 单调递增的修订号；空清单为 0 */
+  rev: number;
+  items: RundownItem[];
+  /** 落盘时刻；文件不存在 / 从未保存为 null */
+  savedTs: number | null;
+  /**
+   * 失败原因码（仅在**同一次** `rundown.save` 被拒时出现）。沿用仓库既有词汇 `reasonCode`
+   * （`LinkStatus` / `noteError` 同一形制），不新增 `refused` 一类的状态键（DEC-51 第 5 项）。
+   */
+  reasonCode?: string;
+}
+
 /** 控制类消息（docs/02 §3.1 表格） */
 export type ControlMessage =
   | { t: "session.hello"; view: ViewKind; v: number }
@@ -75,7 +121,13 @@ export type ControlMessage =
   | { t: "session.end"; reason?: string }
   | { t: "link.status"; degraded: boolean; reasonCode?: string; status?: LinkStatus }
   | { t: "config.apply"; patch: ConfigPatch }
-  | { t: "action.pin"; refId: string };
+  | { t: "action.pin"; refId: string }
+  /** ops → 网关：整表替换当日计划，`rev` 是发起方以为的当前修订号（乐观并发） */
+  | { t: "rundown.save"; rev: number; items: RundownItem[] }
+  /** 网关 → 发起 hello / save 的那**一条** ops 连接：权威清单投影（绝不广播，DEC-51） */
+  | ({ t: "rundown.state" } & RundownStatePayload)
+  /** ops → 网关：往**当前生效**的名单文件追加一行（无路径参数、无回执帧，DEC-51） */
+  | { t: "filter.append"; line: string };
 
 export const CONTROL_TYPES = [
   "session.hello",
@@ -84,6 +136,9 @@ export const CONTROL_TYPES = [
   "link.status",
   "config.apply",
   "action.pin",
+  "rundown.save",
+  "rundown.state",
+  "filter.append",
 ] as const;
 
 export type ControlType = (typeof CONTROL_TYPES)[number];

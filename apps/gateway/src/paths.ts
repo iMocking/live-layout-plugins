@@ -13,6 +13,13 @@ export interface GatewayPaths {
   secretsFile: string;
   /** 不上屏名单（REQ-17）：绝对路径或相对 configDir */
   filterFile: string;
+  /** 本机层持久化目录（DEC-51：rundown 落这里；`.gitignore` 已整目录忽略） */
+  dataDir: string;
+  /**
+   * 当日计划清单（REQ-15 / T-2.2 / DEC-51）。路径**只由这里派生**：
+   * 上行的 `rundown.save` 载荷里没有路径字段，写盘目标无从由请求体指定（T-2b.2 的第一条约束）。
+   */
+  rundownFile: string;
 }
 
 /** 向上找带 workspaces 字段的 package.json —— 不依赖固定的相对深度 */
@@ -37,19 +44,25 @@ export function findRepoRoot(start: string = dirname(fileURLToPath(import.meta.u
 
 export function gatewayPaths(
   overrides: Partial<
-    Pick<GatewayPaths, "configDir" | "configFile" | "secretsFile" | "filterFile">
+    Pick<
+      GatewayPaths,
+      "configDir" | "configFile" | "secretsFile" | "filterFile" | "dataDir" | "rundownFile"
+    >
   > & {
     repoRoot?: string;
   } = {},
 ): GatewayPaths {
   const repoRoot = overrides.repoRoot ?? findRepoRoot();
   const configDir = overrides.configDir ?? join(repoRoot, "config");
+  const dataDir = overrides.dataDir ?? join(repoRoot, "data");
   return {
     repoRoot,
     configDir,
+    dataDir,
     configFile: overrides.configFile ?? join(configDir, "overlay.config.local.json"),
     secretsFile: overrides.secretsFile ?? join(configDir, SECRETS_FILE_NAME),
     filterFile: overrides.filterFile ?? join(configDir, "danmaku-filter.local.txt"),
+    rundownFile: overrides.rundownFile ?? join(dataDir, "rundown.local.json"),
   };
 }
 

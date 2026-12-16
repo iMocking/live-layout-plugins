@@ -17,6 +17,11 @@
  *     API 之前先看连接带的 `Origin`；不在本机白名单就整帧拒 + 计数，**连接照旧保留**
  *     （白名单与判定都在 `loopback.ts`，名单经**必填**的 `HubOptions.getConfigOrigins` 注入，
  *     这里只负责在帧级用它；被拒来源的 detail 过 `redact.ts` 的 `scrubText` 才进状态端点）。
+ *     同一条门槛也管 DEC-51 新增的两枚上行写帧（`rundown.save` / `filter.append`），但计数
+ *     按帧种分列，见 `HubCounters`。
+ *   - **清单文本不进广播**（DEC-51 第 2 项，硬判据）：`rundown.state` 只走 `sendDirect`
+ *     单播回**发起那一次 hello / save 的 ops 连接**，绝不进环形缓冲、绝不 `broadcastControl`。
+ *     理由是 rundown 文本一旦进广播就等于进了观众可见层的数据通路（REQ-2 / DEC-2 的边界）。
  */
 import {
   CONTROL_TYPES,
@@ -33,6 +38,7 @@ import {
 } from "@live-layout/shared/server";
 import { GatewayLogger, silentLogger } from "./logging.js";
 import { configWriteAllowed } from "./loopback.js";
+import { type RundownDoc } from "./persist.js";
 import { scrubText } from "./redact.js";
 import { candidateRefId } from "./timeline.js";
 import { effectiveView, type EffectiveRuntime, type GatewayConfigPatch } from "./runtime-config.js";
@@ -42,6 +48,26 @@ export const HUB_RING_CAPACITY = 500;
 export const MAX_CONNECTIONS_PER_VIEW = 1;
 /** 未声明 hello 的连接上限（探针、测试、刚握手到一半的页面） */
 export const MAX_UNDECLARED_CONNECTIONS = 2;
+
+/** 过来源门槛的三枚上行写帧（帧种同时决定日志层名与原因码前缀，一处对齐） */
+type WriteFrameKind = "config" | "rundown" | "filter";
+
+/**
+ * 帧种 → 被来源拒时走哪条计数。三条**分列**而不是共用 `configRejectedOrigin`（DEC-51 第 4 项）：
+ * 共用之后「配置写不进去」与「清单写不进去」在状态端点上是同一个数，排障时无法分流。
+ */
+const ORIGIN_COUNTERS = {
+  config: "configRejectedOrigin",
+  rundown: "rundownRejectedOrigin",
+  filter: "filterRejectedOrigin",
+} as const satisfies Record<WriteFrameKind, keyof HubCounters>;
+
+/** 拒绝文案里的帧种名（日志与状态面都只到这里为止，载荷正文一律不进） */
+const FRAME_LABEL: Record<WriteFrameKind, string> = {
+  config: "配置",
+  rundown: "清单",
+  filter: "名单",
+};
 
 export interface HubClient {
   readonly id: number;
@@ -91,6 +117,20 @@ export interface HubCounters {
    */
   configRejectedOrigin: number;
   filterReloaded: number;
+  /**
+   * 当日计划的三条腿（DEC-51 / T-2.2）。与 `config*` 那三条**分列**：把新帧并进配置计数，
+   * 就等于让「配置改不动」与「清单存不下来」在状态端点上读成同一件事（DEC-51 第 4 项）。
+   * `rundownSaved` 只在落盘成功后 +1（先落盘后热推），`rundownStatesSent` 是**单播下行**帧数 ——
+   * 它只该随 ops 侧的 hello / save 增长，overlay 连接一条也收不到（那条硬判据按客户端帧列断）。
+   */
+  rundownSaved: number;
+  rundownRejected: number;
+  rundownRejectedOrigin: number;
+  rundownStatesSent: number;
+  /** 名单追加（DEC-51 第 3 项）：成功写入的行数；无回执帧，成败就看这两条 + `/status` 的 filter 读数 */
+  filterAppended: number;
+  filterRejected: number;
+  filterRejectedOrigin: number;
   pinsApplied: number;
   pinsUnknownRef: number;
   heartbeatsSent: number;
@@ -133,15 +173,30 @@ export interface InboundConfigResult {
 
 export type InboundPinResult = { ok: true; envelope: Envelope } | { ok: false; reason: string };
 
+/** 清单写盘的结果：失败也要带回**在盘**文档，让调用方能单播权威状态而不是让页面猜（DEC-51） */
+export type InboundRundownResult =
+  | { ok: true; doc: RundownDoc }
+  | { ok: false; doc: RundownDoc; reasonCode: string; detail: string };
+
+export type InboundAppendResult = { ok: true } | { ok: false; reasonCode: string; detail: string };
+
 export interface InboundApi {
   applyConfig(patch: GatewayConfigPatch): Promise<InboundConfigResult>;
   pin(refId: string): InboundPinResult;
+  /** 现读在盘清单（磁盘是唯一真相；ops 握手时用它单播一条 `rundown.state`） */
+  rundownDoc(): InboundRundownResult;
+  /** 整表替换 + `rev` 冲突判定 + 原子写盘（路径不进载荷，见 persist.ts） */
+  saveRundown(rev: unknown, items: unknown): InboundRundownResult;
+  /** 往当前生效的名单文件追加一行，随后重读名单（载荷里没有路径参数） */
+  appendFilterLine(line: unknown): InboundAppendResult;
 }
 
 export type InboundOutcome =
   | { kind: "hello"; view: ViewKind | null; v: number | null }
   | { kind: "snapshot-sent"; seq: number }
   | { kind: "config"; ok: boolean }
+  | { kind: "rundown"; ok: boolean; reasonCode?: string }
+  | { kind: "filter-append"; ok: boolean; reasonCode?: string }
   | { kind: "pin"; ok: boolean }
   | { kind: "ignored"; reason: string }
   | { kind: "malformed"; reason: string };
@@ -165,6 +220,13 @@ function zeroCounters(): HubCounters {
     configRejected: 0,
     configRejectedOrigin: 0,
     filterReloaded: 0,
+    rundownSaved: 0,
+    rundownRejected: 0,
+    rundownRejectedOrigin: 0,
+    rundownStatesSent: 0,
+    filterAppended: 0,
+    filterRejected: 0,
+    filterRejectedOrigin: 0,
     pinsApplied: 0,
     pinsUnknownRef: 0,
     heartbeatsSent: 0,
@@ -455,36 +517,11 @@ export class Hub {
     }
 
     const envelope = verdict.envelope as Envelope;
-    if (envelope.type === "session.hello") return this.applyHello(client, envelope);
+    if (envelope.type === "session.hello") return this.applyHello(client, envelope, api);
 
     if (envelope.type === "config.apply") {
-      // 来源门槛（REQ-47 / AC-A-54）：**帧级**拒，不动连接 —— 握手期直拒会连带改掉 REQ-23
-      // 的三档视图与未声明连接预算，那正是被驳回的形制。计数走 hub.counters，经 /status 可见。
-      const origins = this.opts.getConfigOrigins?.();
-      if (origins === undefined) {
-        // 名单未接线：TS 面已被**必填**的 `getConfigOrigins` 挡住，这里只剩非 TS 调用方
-        // （脚本 / 未来的第二个入口）。宁可整帧拒并给一条**独立原因码**，也不退回一份少了
-        // 「网关自托管源」的静态名单 —— 那种静默小名单让同源页面写不进配置，还只表现为计数。
-        this.counters.configRejectedOrigin += 1;
-        this.noteError("config-origin-unwired", "来源名单未接线：构造 Hub 时没给 getConfigOrigins");
-        this.log.warn("config", "配置写准入的名单未接线，整帧已拒", { clientId });
-        return { kind: "config", ok: false };
-      }
-      if (!configWriteAllowed(client.origin, origins)) {
-        this.counters.configRejectedOrigin += 1;
-        // 先脱敏再截断（顺序是有意的，反证见 test/gateway-redact.test.mjs）：Origin 是客户端
-        // 自填的头，验收棒实测一枚凭据形态的头让 `findLeaks` 在 /status 的 detail 上报
-        // secret-key / high-entropy / room-id-shape 三类命中；而**先截后脱**会把高熵串切成
-        // 不足 28 位的残片，脱敏层与审计器双双认不出来，原值前缀却照样留在状态端点里。
-        // 先脱后截的最坏情况只是占位吃掉预算 —— 损失可读性，不损失安全性。
-        this.noteError("config-origin", scrubText(client.origin ?? "(空)").slice(0, 80));
-        this.log.warn("config", "补丁来源不在本机白名单，整帧已拒", {
-          clientId,
-          origin: client.origin ?? "(空)",
-          allowed: origins.length,
-        });
-        return { kind: "config", ok: false };
-      }
+      // 来源门槛见 admitWriteOrigin（三条写帧共用同一条判定，计数按帧种分列）
+      if (!this.admitWriteOrigin(client, "config")) return { kind: "config", ok: false };
       const patch = (envelope.payload as { patch?: GatewayConfigPatch }).patch ?? {};
       const result = await api.applyConfig(patch);
       if (result.ok) {
@@ -502,6 +539,70 @@ export class Hub {
         this.log.warn("config", "补丁被拒绝", { clientId, fields: paths });
       }
       return { kind: "config", ok: result.ok };
+    }
+
+    /* ---------------- 本机层写帧（DEC-51） ---------------- */
+
+    if (envelope.type === "rundown.save") {
+      const payload = envelope.payload as { rev?: unknown; items?: unknown };
+      // 被来源拒时**不发下行帧**：那条连接没资格拿到清单文本，回一份权威状态等于把内容送给它
+      if (!this.admitWriteOrigin(client, "rundown")) {
+        return { kind: "rundown", ok: false, reasonCode: "origin" };
+      }
+      if (typeof api.saveRundown !== "function") {
+        // TS 面已是必填，只剩非 TS 调用方漏接线：一次保存请求确实没被满足，计进拒绝并给独立原因码
+        this.counters.rundownRejected += 1;
+        this.noteError("rundown-api-missing", "入站 API 未接 saveRundown：写盘通道没有接线");
+        this.log.warn("rundown", "清单保存被忽略：写盘通道未接线", { clientId });
+        return { kind: "rundown", ok: false, reasonCode: "api-missing" };
+      }
+      const result = api.saveRundown(payload.rev, payload.items);
+      if (result.ok) {
+        this.counters.rundownSaved += 1;
+        this.log.info("rundown", "当日计划已落盘", {
+          clientId,
+          rev: result.doc.rev,
+          items: result.doc.items.length,
+        });
+        this.pushRundownState(client, result.doc);
+        return { kind: "rundown", ok: true };
+      }
+      this.counters.rundownRejected += 1;
+      // detail 里只有数值与原因码：环节名 / 备注属本机层正文，不得经 lastError 进状态端点
+      this.noteError(`rundown-${result.reasonCode}`, result.detail ?? result.reasonCode);
+      this.log.warn("rundown", "清单保存被拒绝", { clientId, reasonCode: result.reasonCode });
+      // 来源已过门槛：被拒也回一份**在盘**权威状态，rev 冲突没有别的收敛通道
+      this.pushRundownState(client, result.doc, result.reasonCode);
+      return { kind: "rundown", ok: false, reasonCode: result.reasonCode };
+    }
+
+    if (envelope.type === "filter.append") {
+      const payload = envelope.payload as { line?: unknown };
+      if (!this.admitWriteOrigin(client, "filter")) {
+        return { kind: "filter-append", ok: false, reasonCode: "origin" };
+      }
+      if (typeof api.appendFilterLine !== "function") {
+        this.counters.filterRejected += 1;
+        this.noteError(
+          "filter-api-missing",
+          "入站 API 未接 appendFilterLine：名单写盘通道没有接线",
+        );
+        this.log.warn("filter", "名单追加被忽略：写盘通道未接线", { clientId });
+        return { kind: "filter-append", ok: false, reasonCode: "api-missing" };
+      }
+      // 与 config.apply 同形制：**没有回执帧**。成败靠 /status 的 filter 读数（api 侧已重读名单）
+      // 加下面这两条计数体现 —— 追加成功即等于生效，不需要再向页面证明一次。
+      const result = api.appendFilterLine(payload.line);
+      if (result.ok) {
+        this.counters.filterAppended += 1;
+        this.log.info("filter", "名单已追加并重读", { clientId });
+        return { kind: "filter-append", ok: true };
+      }
+      this.counters.filterRejected += 1;
+      // 同样只报数值与原因码：名单行就是弹幕关键词，常常是观众昵称（REQ-34）
+      this.noteError(`filter-${result.reasonCode}`, result.detail ?? result.reasonCode);
+      this.log.warn("filter", "名单追加被拒绝", { clientId, reasonCode: result.reasonCode });
+      return { kind: "filter-append", ok: false, reasonCode: result.reasonCode };
     }
 
     if (envelope.type === "action.pin") {
@@ -529,7 +630,63 @@ export class Hub {
     return { kind: "ignored", reason: "wrong-direction" };
   }
 
-  private applyHello(client: HubClient, envelope: Envelope): InboundOutcome {
+  /**
+   * 三枚写帧共用的**帧级**来源门槛（REQ-47 / AC-A-54 的复用面）：判定与名单装配都取自
+   * `loopback.ts`，缺 `Origin` 头仍按放行（本机脚本面，DEC-37 更新段定的边界不改）。
+   * 拒绝只计本帧种的 origin 计数（DEC-51 第 4 项：并进 `configRejectedOrigin` 会让
+   * 「配置改不动」与「清单存不下来」在状态端点上读成同一件事），并且**不动连接** ——
+   * 握手期直拒会连带改掉 REQ-23 的三档视图与未声明连接预算，那正是被驳回的形制。
+   * 返回 false 时调用方必须直接出帧，不得再触碰 api。
+   */
+  private admitWriteOrigin(client: HubClient, kind: WriteFrameKind): boolean {
+    const origins = this.opts.getConfigOrigins?.();
+    const counter = ORIGIN_COUNTERS[kind];
+    if (origins === undefined) {
+      // 名单未接线：TS 面已被**必填**的 `getConfigOrigins` 挡住，这里只剩非 TS 调用方
+      // （脚本 / 未来的第二个入口）。宁可整帧拒并给一条**独立原因码**，也不退回一份少了
+      // 「网关自托管源」的静态名单 —— 那种静默小名单让同源页面写不进配置，还只表现为计数。
+      this.counters[counter] += 1;
+      this.noteError(`${kind}-origin-unwired`, "来源名单未接线：构造 Hub 时没给 getConfigOrigins");
+      this.log.warn(kind, `${FRAME_LABEL[kind]}写准入的名单未接线，整帧已拒`, {
+        clientId: client.id,
+      });
+      return false;
+    }
+    if (!configWriteAllowed(client.origin, origins)) {
+      this.counters[counter] += 1;
+      // 先脱敏再截断（顺序是有意的，反证见 test/gateway-redact.test.mjs）：Origin 是客户端
+      // 自填的头，验收棒实测一枚凭据形态的头让 `findLeaks` 在 /status 的 detail 上报
+      // secret-key / high-entropy / room-id-shape 三类命中；而**先截后脱**会把高熵串切成
+      // 不足 28 位的残片，脱敏层与审计器双双认不出来，原值前缀却照样留在状态端点里。
+      // 先脱后截的最坏情况只是占位吃掉预算 —— 损失可读性，不损失安全性。
+      this.noteError(`${kind}-origin`, scrubText(client.origin ?? "(空)").slice(0, 80));
+      this.log.warn(kind, `${FRAME_LABEL[kind]}来源不在本机白名单，整帧已拒`, {
+        clientId: client.id,
+        origin: client.origin ?? "(空)",
+        allowed: origins.length,
+      });
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * 单播一条 `rundown.state`（DEC-51 第 2 项的硬边界）：走 `sendDirect` 因此**不进环形缓冲**，
+   * 于是既不会推给别的连接，也不会被后来接入的 overlay 连接从快照里翻出来。seq 取
+   * `client.seq + 1`，与握手补发的快照同一条「连接内单调递增」口径。
+   */
+  private pushRundownState(client: HubClient, doc: RundownDoc, reasonCode?: string): void {
+    const payload: Record<string, unknown> = {
+      rev: doc.rev,
+      items: doc.items,
+      savedTs: doc.savedTs,
+    };
+    if (reasonCode) payload.reasonCode = reasonCode;
+    this.counters.rundownStatesSent += 1;
+    this.sendDirect(client, "rundown.state", payload, client.seq + 1);
+  }
+
+  private applyHello(client: HubClient, envelope: Envelope, api: InboundApi): InboundOutcome {
     const payload = envelope.payload as { view?: unknown; v?: unknown };
     const view = payload.view === "overlay" || payload.view === "ops" ? payload.view : null;
     const declaredVersion =
@@ -559,6 +716,17 @@ export class Hub {
     const snapshotSeq = client.seq + 1;
     const snapshot = this.snapshotPayloadFor(client.id, snapshotSeq);
     this.sendDirect(client, "session.snapshot", snapshot, snapshotSeq);
+    // ops 握手后再补一条 rundown.state（DEC-51 定稿第 2 项：下行只给这一条 ops 连接，绝不广播、
+    // 绝不进环形缓冲）。overlay 永远拿不到 —— 清单文本进观众可见层的通路就断在这里。
+    // 这里**不套来源门槛**：来源名单管的是「改得动本机配置」，而 ops 本就是本机操作者界面，
+    // 「能改」不等于「能看到自己的」；跨源连接能读到在盘清单已被判可接受（写仍被拒）。
+    // api 未接 rundownDoc 时**不记 lastError**：握手本身已成功，把一次能力缺口的静默跳过
+    // 写进 lastError 会顶掉真正待排障的那条记录；`/status` 上它表现为 `hub.lastError` 的
+    // 同层缺席 + `counters.rundownStatesSent` 恒 0（save 那一腿则计进 rundownRejected）。
+    if (view === "ops" && typeof api.rundownDoc === "function") {
+      const current = api.rundownDoc();
+      this.pushRundownState(client, current.doc, current.ok ? undefined : current.reasonCode);
+    }
     this.log.info("transport.ws", "握手完成并补发快照", {
       clientId: client.id,
       view: view ?? "unannounced",

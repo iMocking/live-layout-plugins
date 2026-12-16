@@ -8,6 +8,7 @@ export * from "./redact.js";
 export * from "./logging.js";
 export * from "./loopback.js";
 export * from "./runtime-config.js";
+export * from "./persist.js";
 export * from "./sources.js";
 export * from "./hub.js";
 export * from "./server.js";

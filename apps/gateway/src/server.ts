@@ -53,6 +53,11 @@ import {
 } from "./runtime-config.js";
 import { auditLines } from "./redact.js";
 import { gatewayPaths, type GatewayPaths } from "./paths.js";
+import {
+  appendFilterLine as appendFilterFile,
+  readRundownDoc,
+  saveRundown as saveRundownFile,
+} from "./persist.js";
 
 export const WS_PATH = "/ws";
 export const STATUS_PATH = "/status";
@@ -144,6 +149,12 @@ export interface StatusPayload {
   config: Record<string, unknown>;
   bootstrap: Record<string, unknown>;
   filter: Record<string, unknown>;
+  /**
+   * 当日计划的本机持久化读数（DEC-51）。**只有条数与修订号**：清单正文（环节名 / 备注）
+   * 与名单内容同理不进状态端点（REQ-34）。不新增 `refused` 一类的键 —— 「在盘但不可用」
+   * 与「不在盘」在这里同形，差别只进日志（AC-A-53 的探测机判据）。
+   */
+  rundown: { items: number; rev: number; savedTs: number | null; detail: string };
   logs: Record<string, unknown>;
   redaction: { checked: number; leaks: number; note: string };
 }
@@ -301,7 +312,7 @@ export async function startGateway(
     await attachSource(source);
   }
 
-  /* ---------------- 入站 API（config.apply / action.pin） ---------------- */
+  /* ---------------- 入站 API（config.apply / action.pin / rundown.save / filter.append） ---------------- */
 
   const inboundApi: InboundApi = {
     async applyConfig(patch: GatewayConfigPatch) {
@@ -328,12 +339,59 @@ export async function startGateway(
     pin(refId: string) {
       return hub.buildPin(refId);
     },
+    /* ---------------- 本机层写盘（DEC-51） ----------------
+       写盘目标只来自 `paths.rundownFile` / 当前生效的 `filterPath`，不接受请求体给路径。
+       这里**不留内存副本**：磁盘是唯一真相，`/status` 与每次读 / 写都现算，于是「被拒的
+       保存不改读数」是结构性成立，而不是靠记得回滚。文件上界见 `PERSIST_LIMITS`，端点只绑
+       环回，逐次读取的代价可接受。 */
+
+    rundownDoc() {
+      const read = readRundownDoc(paths.rundownFile);
+      if (read.invalid !== null) {
+        // 「在盘但不可用」与「不在盘」在 /status 上同形（AC-A-53 的探测机判据），差别只进日志
+        logger.warn("rundown", "在盘清单不可用，按空清单服务", { detail: read.invalid });
+        return { ok: false, doc: read.doc, reasonCode: "doc-invalid", detail: read.invalid };
+      }
+      return { ok: true, doc: read.doc };
+    },
+    saveRundown(rev: unknown, items: unknown) {
+      const result = saveRundownFile(paths.rundownFile, { rev, items }, now);
+      if (!result.ok) {
+        logger.warn("rundown", `清单保存被拒绝（${result.reasonCode}）`, { detail: result.detail });
+        return { ok: false, doc: result.doc, reasonCode: result.reasonCode, detail: result.detail };
+      }
+      logger.info("rundown", "当日计划已原子写入", {
+        rev: result.doc.rev,
+        items: result.doc.items.length,
+        bytes: result.bytes,
+        keptBackup: result.backup !== null,
+      });
+      return { ok: true, doc: result.doc };
+    },
+    appendFilterLine(line: unknown) {
+      const result = appendFilterFile(effective.filterPath, line, { configDir: paths.configDir });
+      if (!result.ok) {
+        logger.warn("filter", `名单追加被拒绝（${result.reasonCode}）`, { detail: result.detail });
+        return { ok: false, reasonCode: result.reasonCode, detail: result.detail };
+      }
+      // 写完走**既有装载路径**（DEC-51 第 3 项）：追加成功即等于生效，因此不需要回执帧
+      filter = loadFilterList(effective.filterPath, { now, configDir: paths.configDir });
+      logger.info("filter", "名单已追加并重读", {
+        rules: filter.terms.length,
+        skipped: filter.parseErrors.length,
+        created: result.created,
+        bytes: result.bytes,
+      });
+      return { ok: true };
+    },
   };
 
   /* ---------------- HTTP ---------------- */
 
   function statusPayload(): StatusPayload {
     const source = currentSource();
+    // 现读磁盘，不留投影（DEC-51）：读失败 / 形状不对一律退化为空文档，绝不抛
+    const rundownDoc = readRundownDoc(paths.rundownFile).doc;
     const stats = hub.stats();
     const counters = stats.counters as Record<string, unknown>;
     const logLines = logger.lines();
@@ -388,6 +446,16 @@ export async function startGateway(
         loadedTs: filter.loadedTs,
         detail: filter.detail,
         // 名单**内容**不进状态端点：规则文本可能包含观众昵称（REQ-34）
+      },
+      rundown: {
+        items: rundownDoc.items.length,
+        rev: rundownDoc.rev,
+        savedTs: rundownDoc.savedTs,
+        detail:
+          rundownDoc.savedTs === null
+            ? "本机层尚未保存可用的当日计划"
+            : `已保存 ${rundownDoc.items.length} 条（修订 ${rundownDoc.rev}）`,
+        // 与 filter 同理：环节名 / 备注只报条数，正文不进状态端点（REQ-34 / DEC-51）
       },
       logs: logger.describe(),
       redaction: {

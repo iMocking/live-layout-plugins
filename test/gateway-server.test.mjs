@@ -676,12 +676,27 @@ test("真 socket：整条桩时间线上屏，两个视图收到同一序列；�
   await waitFrame(overlay.rec, "session.end");
   await waitFrame(ops.rec, "session.end");
 
-  const stream = (rec) => rec.frames.filter((f) => f.type !== "session.snapshot");
+  // `session.snapshot` 是握手期的独立快照；`rundown.state` 是**只单播给本机层**的权威投影
+  // （DEC-51 定稿），二者都不属于「同一事实喂两视图」的那条流，比较前先各自摘掉。
+  // 摘掉的口径不是放宽：下面立刻用「ops 恰一条 / overlay 零条」把这条差异单独钉死。
+  const stream = (rec) =>
+    rec.frames.filter((f) => f.type !== "session.snapshot" && f.type !== "rundown.state");
   const overlayTypes = stream(overlay.rec).map((f) => f.type);
   assert.deepEqual(
     stream(ops.rec).map((f) => f.type),
     overlayTypes,
     "同一事实喂两个视图，顺序与条数都必须一致（REQ-25）",
+  );
+  const stateFrames = (rec) => rec.frames.filter((f) => f.type === "rundown.state");
+  assert.equal(
+    stateFrames(overlay.rec).length,
+    0,
+    "清单正文不进观众可见层：overlay 一条 rundown.state 都不能有",
+  );
+  assert.equal(
+    stateFrames(ops.rec).length,
+    1,
+    "ops 握手补一条权威清单投影，且只在握手补一次（此后只有 save 回执）",
   );
   for (const need of [
     "metric.live",

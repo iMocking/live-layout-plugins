@@ -20,6 +20,8 @@ import {
   NON_OVERLAY_EVENT_TYPES,
   OFFICIAL_MESSAGE_TYPES,
   OVERLAY_EVENT_TYPES,
+  RUNDOWN_TIME_HINT,
+  RUNDOWN_TIME_PATTERN,
   SOURCE_IMPLEMENTATIONS,
   SOURCE_KINDS,
   SOURCE_KIND_TO_IMPLEMENTATION,
@@ -33,6 +35,7 @@ import {
   isKnownWireType,
   isMetricKey,
   isOverlayEventType,
+  isRundownTime,
   isSupportedVersion,
   metricByKey,
   overlayDefaultMetricKeys,
@@ -57,7 +60,7 @@ const DOC_NORMALIZED_TYPES = [
   "pin.ask",
 ];
 
-/** docs/02 §3.1 的控制类消息表 */
+/** docs/02 §3.1 的控制类消息表（DEC-51 定稿新增末三型；docs 表格由 Leader 合并，本清单按代码面同步） */
 const DOC_CONTROL_TYPES = [
   "session.hello",
   "session.snapshot",
@@ -65,6 +68,9 @@ const DOC_CONTROL_TYPES = [
   "link.status",
   "config.apply",
   "action.pin",
+  "rundown.save",
+  "rundown.state",
+  "filter.append",
 ];
 
 function envelope(over = {}) {
@@ -200,6 +206,18 @@ test("控制类消息走同一连接但不属于事件（docs/02 §3.1）", () =
     "pin.ask",
   ]);
   for (const t of NON_OVERLAY_EVENT_TYPES) assert.equal(isOverlayEventType(t), false);
+});
+
+test("rundown 的 time 形制在契约面唯一来源（REQ-15 / DEC-51 定稿）", () => {
+  assert.equal(RUNDOWN_TIME_PATTERN instanceof RegExp, true);
+  for (const ok of ["00:00", "07:30", "20:00", "23:59"]) {
+    assert.equal(isRundownTime(ok), true, `${ok} 应在形制内`);
+  }
+  // 24:00 不是合法钟点；7:30 缺前导零，与当前时间做比对会静默失配
+  for (const bad of ["24:00", "7:30", "20:5", "20:60", "20:00:00", "昨晚八点", "", "２０:００"]) {
+    assert.equal(isRundownTime(bad), false, `${bad} 应被拒`);
+  }
+  assert.equal(RUNDOWN_TIME_HINT.includes("HH:MM"), true, "提示要写清期望形制，界面侧直接用");
 });
 
 test("指标白名单可枚举（REQ-9 / REQ-19）", () => {
