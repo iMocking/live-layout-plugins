@@ -9,14 +9,18 @@
  *  1. **快照的三项网关扩展在这里读**（DEC-35 只把它们限定给本机层）：`config` / `link` /
  *     `session` 原样留在 `extensions()`，谁也不把它们折进上屏画面 —— 上屏那条路在
  *     `link/store.ts`，那里对这三项的引用命中为 0（AC-A-52）。
- *  2. **事件全量入缓冲**（REQ-16）：普通弹幕、进场提示、Super Chat 在本机可见；窗口是
- *     节点数上界 `OPS_EVENT_WINDOW`，溢出丢最旧，无常驻计时器。
+ *  2. **事件全量入缓冲**（REQ-16）：普通弹幕、进场提示、Super Chat 在本机可见；窗口是节点数
+ *     上界，**取自快照的 `config.feed.opsBuffer`**（docs/03 T-2.3 定义的口径），采纳时夹钳在
+ *     `OPS_WINDOW_MIN` ～ `OPS_WINDOW_MAX`；配置到达前用 `OPS_EVENT_WINDOW` 兜底。溢出丢最旧，
+ *     无常驻计时器。生效读数只由 `windowState()` 外显，面板不再自己算一份。
  *  3. **`rundown.state` 是单播帧**（DEC-51）：只有发起过 hello / save 的那条 ops 连接收得到，
  *     这里就是它的唯一落点；`reasonCode` 只在被拒那一次出现（不新增状态键）。
  *
  * 顶栏两枚 chip（脏计数 / 被拒来源）**没有接**：现读没有可消费的计数源 —— 脏计数要等面板
  * 编辑态（T-2.2 ～ T-2.8 的界面层尚未落码），被拒来源只活在网关 `/status`（DEC-51 明确
  * 被拒不发回执帧），那是 T-2.7 的只读端点面。宁可留空，不伪造读数。
+ * 事件窗口的生效读数同理：本棒只把它交出去（`windowState()`），外显落点是 T-2.3 的 feed 面板
+ * —— 那格挂载点的说明已经写着「上限与丢弃最旧计数」，不在顶栏另造一枚 chip。
  */
 import {
   applyEventToMetrics,
@@ -29,10 +33,21 @@ import {
 } from "@live-layout/shared";
 
 /**
- * 本机事件缓冲的条数上界（写在这一处，理由：ops 面板的滚动区一屏约十行，50 条够回看一段
- * 而不会让内存态跟着场次长度长；与网关侧 `opsBuffer` 是两件事——那是重连快照的取材窗口）。
+ * 本机事件缓冲条数上界的**兜底值**：快照带来 `config.feed.opsBuffer` 之前用它。
+ * 口径（第三棒裁决）：这条窗口不是这里自立的第二个数，而是网关侧 `feed.opsBuffer` 的读数，
+ * 所以兜底值取配置表里 opsBuffer 的示例值（现读网关侧的默认也是同一个数）。三个数一律由
+ * `apps/overlay/test/ops-collect.test.mjs` 按 `packages/shared/src/config.ts` 的字段声明做
+ * 漂移锁——与 `feed.ts` 的 FEED_WINDOW↔maxItems 同一手法（配置表在 `@live-layout/shared/server`
+ * 入口，浏览器侧 import 不到，只能源文本对表）。
  */
-export const OPS_EVENT_WINDOW = 50;
+export const OPS_EVENT_WINDOW = 200;
+
+/**
+ * 采纳配置值时的夹钳区间。外部数据不能直接决定本机分配多少节点：`opsBuffer` 被人写成十万，
+ * 就是把运营面板变成内存占用回归。上下限同取自配置表的 min / max（漂移由同一条用例锁）。
+ */
+export const OPS_WINDOW_MIN = 20;
+export const OPS_WINDOW_MAX = 5000;
 
 /** 一条入站帧的本机记录（帧型与时刻是面板与诊断面的共同坐标） */
 export interface OpsEventRecord {
@@ -74,6 +89,18 @@ export interface OpsCounters {
   phase: LinkState;
 }
 
+/** 事件缓冲窗口的当前生效读数（面板要点名「被夹钳过」的，不只是数字） */
+export interface OpsWindowState {
+  /** 生效上界（节点数） */
+  limit: number;
+  /** 这个数从哪来：调用方显式 `window` > 快照配置 > 兜底默认 */
+  source: "option" | "config" | "default";
+  /** 配置里的原始读数（夹钳前）；尚未收到带值的配置为 null */
+  configured: number | null;
+  /** `configured` 越界被夹过 → true。面板要显示「已夹到 N」，不能静默吞掉配错 */
+  clamped: boolean;
+}
+
 export interface OpsCollector {
   applyEnvelope(envelope: Envelope): void;
   setPhase(phase: LinkState): void;
@@ -82,13 +109,18 @@ export interface OpsCollector {
   extensions(): SnapshotExtensions | null;
   rundown(): RundownView | null;
   counters(): OpsCounters;
+  windowState(): OpsWindowState;
   subscribe(listener: () => void): () => void;
 }
 
 export interface OpsCollectorOptions {
   /** 本地时钟：测试注入 */
   now?: () => number;
-  /** 事件缓冲上界，默认 `OPS_EVENT_WINDOW` */
+  /**
+   * 事件缓冲上界。缺省 → 先取 `OPS_EVENT_WINDOW`，收到带 `config.feed.opsBuffer` 的快照后
+   * 采纳配置值（夹钳区间内）。**显式传值即钉死**：配置不再改写它——这一位是给测试与宿主的
+   * 口径，不是远端可调项，所以它不过夹钳（过夹钳反而会让 `window: 3` 这类夹具读不出溢出）。
+   */
   window?: number;
 }
 
@@ -110,13 +142,32 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 /**
+ * 从快照的 `config` 投影里取 `feed.opsBuffer`（`runtime-config.ts` 的 sanitize 会把这两层带上）。
+ * 形状一律不担保：config 是外部数据，缺项 / 非数值 / NaN 都当「这条快照没给口径」，维持现值。
+ */
+function configuredOpsBuffer(config: unknown): number | undefined {
+  const feed = asRecord(config)["feed"];
+  const value = asRecord(feed)["opsBuffer"];
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/**
  * 造本机层的收帧器。与上屏 `createStore()` 各一份实例：两条连接、两份状态（DEC-21）。
  * 载荷一律现校——链路给的是外部数据，坏帧在 `classifyEnvelope` 之前已被丢掉，
  * 但类型正确而内容奇怪的帧（`events` 不是数组）仍要在这里挡住，否则面板拿到就炸。
  */
 export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector {
   const now = opts.now ?? (() => Date.now());
-  const limit = Math.max(1, Math.floor(opts.window ?? OPS_EVENT_WINDOW));
+  /** 调用方显式口径（测试 / 宿主）：给了就钉死，配置值不再改写；非有限数当没给 */
+  const explicit =
+    typeof opts.window === "number" && Number.isFinite(opts.window)
+      ? Math.max(1, Math.floor(opts.window))
+      : null;
+  let win: OpsWindowState =
+    explicit === null
+      ? { limit: OPS_EVENT_WINDOW, source: "default", configured: null, clamped: false }
+      : { limit: explicit, source: "option", configured: null, clamped: false };
+  let limit = win.limit;
 
   let metrics: MetricMap = emptyMetricMap();
   let events: OpsEventRecord[] = [];
@@ -162,6 +213,24 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
     }
   }
 
+  /**
+   * 采纳快照带来的 `feed.opsBuffer`。显式 `window` 优先（那是调用方的口径，不是远端可调项）；
+   * 配置值过夹钳。越界不抛也不静默——原始读数与 `clamped` 留在 `windowState()` 里，
+   * 面板要点名「配置值越界，已夹到 N」。
+   *
+   * 这里只换 `limit`，不另写一段裁剪：快照分支本来就用新上界整段重载 `events`，
+   * 缩窗在同一条快照内生效（`config.apply` 的热改不在本棒——那条回显仍归 T-2.4 消费）。
+   */
+  function adoptWindowFromConfig(config: unknown): void {
+    if (win.source === "option") return;
+    const raw = configuredOpsBuffer(config);
+    if (raw === undefined) return;
+    const configured = Math.floor(raw);
+    const next = Math.min(OPS_WINDOW_MAX, Math.max(OPS_WINDOW_MIN, configured));
+    win = { limit: next, source: "config", configured, clamped: next !== configured };
+    limit = next;
+  }
+
   return {
     applyEnvelope(envelope) {
       counters.frames += 1;
@@ -170,6 +239,8 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
 
       if (envelope.type === "session.snapshot") {
         counters.snapshots += 1;
+        // 窗口口径先于事件装载：本条快照带来的历史要按即将生效的上界裁，而不是先装再等下条帧
+        adoptWindowFromConfig(payload["config"]);
         const raw = payload["metrics"];
         metrics = { ...emptyMetricMap(), ...(raw && typeof raw === "object" ? raw : {}) };
         const list = payload["events"];
@@ -258,6 +329,9 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
     },
     counters() {
       return { ...counters };
+    },
+    windowState() {
+      return { ...win };
     },
     subscribe(listener) {
       listeners.add(listener);

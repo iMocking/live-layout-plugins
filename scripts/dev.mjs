@@ -384,8 +384,13 @@ async function main() {
     log(`· 网关已就绪：${banner.ws}`);
   }
 
+  // LH_GATEWAY_PORT 只在这里转发：vite 的注入位要跟着 `--gateway-port` 走，否则
+  // `npm run dev -- --gateway-port <n>` 会把页面指回端口表里 gateway 的默认值（横幅、注入位、
+  // /status 三处就该分叉成两个数）。这里不出现端口字面——T-4.4 只许有一份端口表。
+  // 键名与 apps/overlay/gateway-inject.ts 的 GATEWAY_PORT_ENV 同源，漂移由用例机检。
   const v = spawnProc("overlay", [VITE_BIN, ...viteServeArgs({ host, port: devPort })], {
     cwd: OVERLAY_DIR,
+    env: { ...process.env, LH_GATEWAY_PORT: String(gatewayPort) },
   });
   const ready = await waitFor(async () => {
     if (v.spawnError || v.exit) return "dead";

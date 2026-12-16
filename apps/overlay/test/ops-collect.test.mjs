@@ -24,6 +24,15 @@ const opsCollect = await import(new URL("ops/collect.ts", SRC).href);
 const clientMod = await import(new URL("link/client.ts", SRC).href);
 
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, SRC)), "utf8");
+/**
+ * 配置表的源文本。`opsBuffer` 的字段声明在 `@live-layout/shared/server` 入口里（浏览器入口取不到，
+ * 硬 import 会把配置校验器带进产物、撞产物纯净性），所以这里按源文本对表——与 feed.test.mjs 锁
+ * FEED_WINDOW↔maxItems 同一手法。
+ */
+const CONFIG_SRC = readFileSync(
+  fileURLToPath(new URL("../../../packages/shared/src/config.ts", SRC)),
+  "utf8",
+);
 const stripComments = (text) =>
   text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 
@@ -124,8 +133,8 @@ test("本机事件缓冲是全量（普通弹幕 / 进场 / SC 都在），上�
   assert.equal(c.events()[2].seq, 3, "序号是连接内单调的（面板按它回看）");
 });
 
-test("事件缓冲的上界是节点数、溢出丢最旧并计数（OPS_EVENT_WINDOW 写在一处）", () => {
-  assert.equal(opsCollect.OPS_EVENT_WINDOW, 50);
+test("事件缓冲的上界是节点数、溢出丢最旧并计数（OPS_EVENT_WINDOW 只是兜底位）", () => {
+  assert.equal(opsCollect.OPS_EVENT_WINDOW, 200);
   const c = opsCollect.createOpsCollector({ now: () => 1700000000000, window: 3 });
   for (let i = 0; i < 5; i += 1) {
     c.applyEnvelope(
@@ -171,6 +180,122 @@ test("事件缓冲的上界是节点数、溢出丢最旧并计数（OPS_EVENT_W
     "实时帧的序号接续快照（窗口上界 2 留最新两条：快照用到了 12，实时那条该是 13）",
   );
   assert.equal(new Set(after.map((r) => r.seq)).size, 2, "序号集合出现重号");
+});
+
+/* ------------------------------------------------------------------ *
+ * 1b. 事件窗口的口径：从快照 config.feed.opsBuffer 取，带显式夹钳（T-2.3）
+ * ------------------------------------------------------------------ */
+
+const snapWithBuffer = (opsBuffer, eventCount = 0) =>
+  env("session.snapshot", {
+    seq: 0,
+    metrics: {},
+    events: Array.from({ length: eventCount }, (_unused, i) => ({
+      t: "chat.raw",
+      actor: actor(`观众${String(i)}`),
+      text: `历史第 ${String(i)} 条`,
+      origin: "open",
+    })),
+    ...(opsBuffer === undefined ? {} : { config: { feed: { maxItems: 8, opsBuffer } } }),
+  });
+
+test("ops 窗口取自快照的 feed.opsBuffer，读数含来源与夹钳痕迹", () => {
+  const c = opsCollect.createOpsCollector({ now: () => 1700000000000 });
+  assert.deepEqual(
+    c.windowState(),
+    { limit: opsCollect.OPS_EVENT_WINDOW, source: "default", configured: null, clamped: false },
+    "没收到配置时的兜底读数不对",
+  );
+  c.applyEnvelope(snapWithBuffer(40));
+  assert.deepEqual(c.windowState(), {
+    limit: 40,
+    source: "config",
+    configured: 40,
+    clamped: false,
+  });
+  // 生效值真作用到装载：opsBuffer=25 的快照带 30 条历史 → 只留最新 25 条并计丢弃
+  const shrunk = opsCollect.createOpsCollector({ now: () => 1700000000000 });
+  shrunk.applyEnvelope(snapWithBuffer(25, 30));
+  assert.equal(shrunk.events().length, 25);
+  assert.equal(shrunk.counters().dropped, 5);
+  assert.equal(shrunk.windowState().limit, 25);
+  // 下一条实时帧按新上界滚动（窗口不是只读出来的装饰值）
+  for (let i = 0; i < 5; i += 1) {
+    shrunk.applyEnvelope(env("chat.raw", { actor: actor(`新观众${String(i)}`), origin: "open" }));
+  }
+  assert.equal(shrunk.events().length, 25);
+  assert.equal(shrunk.counters().dropped, 10);
+  // 后面的快照没带 config：维持已采纳的口径，不回落到兜底值（否则口径会随帧型抖动）
+  shrunk.applyEnvelope(env("session.snapshot", { seq: 9, metrics: {}, events: [] }));
+  assert.deepEqual(shrunk.windowState(), {
+    limit: 25,
+    source: "config",
+    configured: 25,
+    clamped: false,
+  });
+});
+
+test("配置值越界一律夹钳并留痕，形状坏了维持现值（外部数据不决定本机分配多少节点）", () => {
+  for (const [raw, expected] of [
+    [60000, opsCollect.OPS_WINDOW_MAX],
+    [1, opsCollect.OPS_WINDOW_MIN],
+    [0, opsCollect.OPS_WINDOW_MIN],
+    [-50, opsCollect.OPS_WINDOW_MIN],
+    [250.7, 250],
+  ]) {
+    const c = opsCollect.createOpsCollector({ now: () => 1700000000000 });
+    c.applyEnvelope(snapWithBuffer(raw));
+    const state = c.windowState();
+    assert.equal(state.limit, expected, `${raw} 应夹到 ${expected}`);
+    assert.equal(state.source, "config");
+    assert.equal(state.configured, Math.floor(raw), "原始读数被夹钳值盖掉，面板就点不出配错");
+    assert.equal(state.clamped, expected !== Math.floor(raw));
+  }
+  // 坏形状：没有 feed、opsBuffer 非数值、NaN —— 都不该改口径，也不该炸
+  for (const payload of [
+    { seq: 0, metrics: {}, events: [], config: {} },
+    { seq: 0, metrics: {}, events: [], config: { feed: { opsBuffer: "80" } } },
+    { seq: 0, metrics: {}, events: [], config: { feed: { opsBuffer: Number.NaN } } },
+    { seq: 0, metrics: {}, events: [], config: "nope" },
+  ]) {
+    const c = opsCollect.createOpsCollector({ now: () => 1700000000000 });
+    c.applyEnvelope(env("session.snapshot", payload));
+    assert.deepEqual(c.windowState(), {
+      limit: opsCollect.OPS_EVENT_WINDOW,
+      source: "default",
+      configured: null,
+      clamped: false,
+    });
+  }
+  // 显式 window 是调用方口径，钉死不被配置改写（测试夹具与宿主的旋钮不是远端可调项）
+  const pinned = opsCollect.createOpsCollector({ now: () => 1700000000000, window: 3 });
+  pinned.applyEnvelope(snapWithBuffer(40));
+  assert.deepEqual(pinned.windowState(), {
+    limit: 3,
+    source: "option",
+    configured: null,
+    clamped: false,
+  });
+});
+
+test("OPS_EVENT_WINDOW / OPS_WINDOW_MIN / OPS_WINDOW_MAX 与配置表 opsBuffer 声明同源", () => {
+  const block = /opsBuffer:\s*Object\.freeze\(\{[\s\S]*?\n\s*\}\)/.exec(CONFIG_SRC);
+  assert.ok(block, "config.ts 里找不到 opsBuffer 的字段声明——口径已改，这条锁失效了");
+  const pick = (key) => Number(new RegExp(`${key}:\\s*(\\d+)`).exec(block[0])?.[1]);
+  for (const key of ["min", "max", "example"]) {
+    assert.ok(Number.isFinite(pick(key)), `opsBuffer 的 ${key} 读不出来：${block[0].slice(0, 90)}`);
+  }
+  assert.equal(
+    pick("example"),
+    opsCollect.OPS_EVENT_WINDOW,
+    "兜底窗口与配置表的示例值分叉：本机层与网关侧不再是同一个口径",
+  );
+  assert.equal(pick("min"), opsCollect.OPS_WINDOW_MIN, "夹钳下限与配置表分叉");
+  assert.equal(pick("max"), opsCollect.OPS_WINDOW_MAX, "夹钳上限与配置表分叉");
+  // 反例：锁对漂移敏感（把示例值改一个数，谓词必须读出新的数；恒等改写不算反证）
+  const drifted = block[0].replace(/example:\s*200/, "example: 201");
+  assert.notEqual(drifted, block[0], "反例臂是恒等改写（锁对漂移不敏感）");
+  assert.equal(Number(new RegExp("example:\\s*(\\d+)").exec(drifted)[1]), 201);
 });
 
 test("rundown.state 是单播帧：原样进内存态，reasonCode 只在被拒那一次出现（DEC-51）", () => {

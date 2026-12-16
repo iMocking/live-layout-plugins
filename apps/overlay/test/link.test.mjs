@@ -268,17 +268,51 @@ test("new WebSocket 在整个 src 下只命中 transport.ts 一个文件（接�
   assert.equal(/new\s+WebSocket\b/.test(secondSite), true, "抓建连点的谓词失效");
 });
 
-test("端点解析只有两级（注入位 → 查询参数），两级都缺就是不建连", () => {
+test("端点解析两级、查询参数压注入位（宿主注入默认端点后 ?gw= 仍能覆盖）", () => {
   assert.equal(endpoint.resolveGatewayUrl("", undefined), null, "无注入无参数时不该编一个地址");
   assert.equal(endpoint.resolveGatewayUrl("?other=1", undefined), null, "别的查询参数不算端点");
+  assert.equal(
+    endpoint.resolveGatewayUrl("", "127.0.0.1:9002"),
+    "ws://127.0.0.1:9002/ws",
+    "注入位要能单独成立（vite 注入的那一行就是这个用法）",
+  );
   assert.equal(
     endpoint.resolveGatewayUrl(`?${endpoint.ENDPOINT_PARAM}=127.0.0.1:9003`, undefined),
     "ws://127.0.0.1:9003/ws",
   );
   assert.equal(
     endpoint.resolveGatewayUrl("?gw=127.0.0.1:9003", "127.0.0.1:9002"),
+    "ws://127.0.0.1:9003/ws",
+    "查询参数必须压过注入位：宿主写了默认端点后，手写 ?gw= 若被静默忽略就是一次看不见的错连",
+  );
+  // 键 `gw` 在场就以它为准：值不可用 → null（不建连），**不**回落到注入位。回落的代价是
+  // 「运营以为连的是自己写的那台、画面却来自默认网关」，比停在 unconfigured 更难发现。
+  assert.equal(
+    endpoint.resolveGatewayUrl("?gw=http://127.0.0.1:9003", "127.0.0.1:9002"),
+    null,
+    "写坏的覆盖地址被静默回落到了注入位",
+  );
+  assert.equal(endpoint.resolveGatewayUrl("?gw=", "127.0.0.1:9002"), null, "空覆盖值回落了");
+  // 对照臂一：非 gw 键不得吃掉注入位（has() 判定失效时会一起回落成 null）
+  assert.equal(
+    endpoint.resolveGatewayUrl("?view=ops", "127.0.0.1:9002"),
     "ws://127.0.0.1:9002/ws",
-    "注入位必须压过查询参数（直播姬的浏览器源按素材注入）",
+    "别的查询参数让注入位失效了",
+  );
+  // 对照臂二：旧优先级（注入位优先）在同组输入上读数不同 ⇒ 上面那条断言抓得到回退，不是恒真
+  const legacyOrder = (query, injected) =>
+    endpoint.normalizeEndpoint(injected) ??
+    endpoint.normalizeEndpoint(new URLSearchParams(query).get(endpoint.ENDPOINT_PARAM));
+  const input = ["gw=127.0.0.1:9003", "127.0.0.1:9002"];
+  assert.equal(
+    legacyOrder(...input),
+    "ws://127.0.0.1:9002/ws",
+    "对照臂没复刻出旧序形制，这条反证无效",
+  );
+  assert.notEqual(
+    legacyOrder(...input),
+    endpoint.resolveGatewayUrl(`?${input[0]}`, input[1]),
+    "现序与旧序读数相同：优先级锁是恒真断言",
   );
   // 反例：查询参数名与同页开关禁形不重叠（DEC-2 / DEC-44 的 view 一系）
   assert.equal(endpoint.ENDPOINT_PARAM, "gw");

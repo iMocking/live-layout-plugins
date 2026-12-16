@@ -10,9 +10,14 @@
  *  3. 契约里 `LinkState` 本来就有 `unconfigured` 一档（`common.ts`）：没配端点是**有名字的
  *     正常状态**，不需要伪造一个连接目标去够它。
  *
- * 因此解析顺序只有两级（都不引入新依赖）：注入的全局 → 查询参数。两级都拿不到就返回
- * `null`，调用方（`client.ts`）进 `unconfigured` 且不建连 —— 画面仍是零数据的完整画面
- * （REQ-14 / AC-A-15 的新形态：连不上也照旧）。
+ * 默认端点不来自本文件：宿主在 HTML 上写注入位（`apps/overlay/vite.config.ts` +
+ * `gateway-inject.ts`，端口取自 `packages/shared/src/ports.ts`），这里只消费 `window.__LH_GATEWAY__`。
+ * 因此解析顺序是两级，且**查询参数在前**（都不引入新依赖）：`?gw=` → 宿主注入的全局 → `null`。
+ * 查询参数压过注入位是这条链的可用性判据：宿主一旦注入了默认端点（`apps/overlay/vite.config.ts`
+ * 的注入位），「手写了 `?gw=` 却被静默忽略」就成了一个看不见的错连——运营以为在看 A 的数，
+ * 画面连的是默认那台。反过来，注入位缺失时页面仍回到 `unconfigured`，本文件不编任何地址。
+ * 拿不到可用端点就返回 `null`，调用方（`client.ts`）进 `unconfigured` 且不建连 —— 画面仍是
+ * 零数据的完整画面（REQ-14 / AC-A-15 的新形态：连不上也照旧）。
  */
 import { LOOPBACK_HOST } from "@live-layout/shared";
 
@@ -57,13 +62,16 @@ export function normalizeEndpoint(raw: unknown): string | null {
 }
 
 /**
- * 解析页面该连哪条地址。`injected` 是宿主注入值（优先级最高：直播姬的浏览器源可以按素材配
- * 一段前置脚本），`search` 是 `location.search`。两者都缺 → `null` = 未配置端点。
+ * 解析页面该连哪条地址。`search` 是 `location.search`，`injected` 是宿主注入值（默认端点）。
+ * 优先级：查询参数 > 注入位 > `null`（未配置）。
+ * 键 `gw` 一旦出现在查询串里就以它为准：值不可用也返回 `null`，**不**回落到注入位——
+ * 写错的覆盖地址若静默连上默认那台，页面显示的读数就来自运营没打算看的网关，这比不连更坏。
+ * 两者都缺 → `null` = 未配置端点（`client.ts` 不建连，画面停在零数据形态）。
  */
 export function resolveGatewayUrl(search: string, injected?: unknown): string | null {
-  const fromInjected = normalizeEndpoint(injected);
-  if (fromInjected) return fromInjected;
-  if (typeof search !== "string" || search === "") return null;
-  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-  return normalizeEndpoint(params.get(ENDPOINT_PARAM));
+  if (typeof search === "string" && search !== "") {
+    const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+    if (params.has(ENDPOINT_PARAM)) return normalizeEndpoint(params.get(ENDPOINT_PARAM));
+  }
+  return normalizeEndpoint(injected);
 }

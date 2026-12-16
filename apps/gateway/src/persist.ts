@@ -79,14 +79,16 @@ export function emptyRundownDoc(): RundownDoc {
 let tempSeq = 0;
 
 /**
- * 副本名：把 `<stem>.local.<ext>` 换成 `<stem>.local.bak`，其它名字退到 `<名>.bak`。
- * 前一种形制命中 `.gitignore` 已有的 `*.local.bak`（现仓零命中，正是为这份副本预留的位），
- * 所以本棒不需要新增忽略规则（DEC-51 的边界）。
+ * 副本名：**一律**带 `.local.` 词段。`<stem>.local.<ext>` 换成 `<stem>.local.bak`，
+ * 其它名字退到 `<名>.local.bak`（保留原名，只追加词段）。
+ * 两条都命中 `.gitignore` 已有的 `*.local.bak`（现仓零命中，正是为这份副本预留的位），
+ * 所以不需要新增忽略规则（DEC-51 的边界）。退到裸 `<名>.bak` 的旧形制已被否掉：那种名字
+ * 不在任何忽略规则里，一次写盘就可能把本机数据摆进 `git status`，被顺手提交。
  */
 export function backupPathFor(file: string): string {
   const base = basename(file);
   const local = base.replace(/\.local\.[A-Za-z0-9]{1,8}$/i, ".local.bak");
-  return join(dirname(file), local === base ? `${base}.bak` : local);
+  return join(dirname(file), local === base ? `${base}.local.bak` : local);
 }
 
 /**

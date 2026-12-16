@@ -1,11 +1,46 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import { DEFAULT_PORTS, LOOPBACK_HOST } from "@live-layout/shared";
+import { gatewayInjection } from "./gateway-inject.ts";
 
 // base 构建期可配（REQ-30 / DEC-23）：npm run build:overlay -- --base=/overlay/ 或 OVERLAY_BASE=/overlay/
 const base = process.env.OVERLAY_BASE ?? "/";
 
+/**
+ * 网关端点注入位（第三棒裁决：由 vite 写注入位，运行时代码不写死端口）。
+ * `transformIndexHtml` 同一条钩子覆盖 dev 响应与 build 产物，所以 `npm run dev` 与构建后的静态托管
+ * 拿到的是同一行 <script>；端口取自 packages/shared/ports.ts，`LH_GATEWAY_PORT` 由 scripts/dev.mjs
+ * 按 `--gateway-port` 转发过来（形制与优先级见 apps/overlay/gateway-inject.ts）。
+ * 注入的是**默认值**：`resolveGatewayUrl` 里查询参数 `?gw=` 压过它，运维手写不会被静默忽略。
+ */
+const gateway = gatewayInjection(process.env);
+
+/** 注入锚：三枚入口都把 `<head>` 写成独立一行；找不到锚就抛，让构建点名而不是静默少注入 */
+const HEAD_ANCHOR = "<head>";
+
+/**
+ * 钩子返回**字符串**（自己按锚点插一行），不用 vite 的 tag 描述符：实测 vite 7.3.8 走
+ * `injectTo: "head-prepend"` 时会把注入串在锚点处展开成 `<<script>…></<script>…>>`，
+ * 产物 HTML 的结构直接被破坏（一次构建就能看出来，但没人想在产物里读到它）。
+ * 自插的代价是锚点形制成了判据的一部分 —— 由 apps/overlay/test/gateway-inject.test.mjs 锁住。
+ */
+function injectGatewayEndpoint(): Plugin {
+  return {
+    name: "lh-gateway-endpoint",
+    enforce: "pre",
+    transformIndexHtml: (html: string) => {
+      const at = html.indexOf(HEAD_ANCHOR);
+      if (at === -1) {
+        throw new Error(`lh-gateway-endpoint: 入口 HTML 里没有 ${HEAD_ANCHOR}，注入位无法落地`);
+      }
+      const insert = at + HEAD_ANCHOR.length;
+      return `${html.slice(0, insert)}\n    ${gateway.tag}${html.slice(insert)}`;
+    },
+  };
+}
+
 export default defineConfig({
   base,
+  plugins: [injectGatewayEndpoint()],
   build: {
     // 产物集中到仓库根 dist/（2026-12-15 裁决：仅构建产物集中，不是 copy-and-run 交付包）。
     // 必须带 `/overlay` 这一段：emptyOutDir 会把 outDir 整个清空，写 `../../dist` 会让

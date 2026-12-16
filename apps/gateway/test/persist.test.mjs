@@ -104,15 +104,31 @@ test("rundownFile 是 gatewayPaths 的派生字段，随 repoRoot 整体搬迁",
   }
 });
 
-test("副本名命中既有忽略规则，非 local 名退化到 <名>.bak", () => {
+test("副本名一律带 .local.：local 名换词尾、非 local 名追加词段，两者都落进既有忽略规则", () => {
   const root = tempRoot();
   assert.equal(basename(backupPathFor(join(root, "rundown.local.json"))), "rundown.local.bak");
   assert.equal(basename(backupPathFor(join(root, "danmaku.local.txt"))), "danmaku.local.bak");
-  assert.equal(basename(backupPathFor(join(root, "notes.md"))), "notes.md.bak");
+  // 非 `.local.` 命名的输入：旧形制在这里退化成裸 `notes.md.bak`（不在任何忽略规则里），
+  // 用户裁决改为「一律带 .local.」——原名保留、只追加词段，于是副本永远不会摆进 git status。
+  assert.equal(basename(backupPathFor(join(root, "notes.md"))), "notes.md.local.bak");
+  assert.equal(basename(backupPathFor(join(root, "NOTES"))), "NOTES.local.bak");
+  for (const name of ["rundown.local.json", "danmaku.local.txt", "notes.md", "NOTES"]) {
+    const bak = basename(backupPathFor(join(root, name)));
+    assert.equal(bak.includes(".local."), true, `${name} → ${bak} 丢了 .local. 词段`);
+    assert.equal(bak.endsWith(".local.bak"), true, `${name} → ${bak} 不匹配 *.local.bak`);
+  }
   assert.equal(
     dirname(backupPathFor(join(root, "sub", "rundown.local.json"))),
     join(root, "sub"),
     "副本必须与目标同目录，否则追加写成了跨目录写",
+  );
+  // 对照臂：判据用的是 .gitignore 里那条规则的字面，裸 .bak 不命中（否则上面两条循环是空断言）
+  const ignore = readFileSync(join(REPO_ROOT, ".gitignore"), "utf8");
+  assert.equal(ignore.includes("*.local.bak"), true, ".gitignore 的 *.local.bak 规则不见了");
+  assert.equal(
+    "notes.md.bak".endsWith(".local.bak"),
+    false,
+    "对照臂失效：裸 .bak 也算命中，上面的 .local. 锁就成了空断言",
   );
 });
 
