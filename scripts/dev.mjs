@@ -3,8 +3,9 @@
  * 一键启动（docs/03 T-4.4 · AC-A-02 / AC-A-56）
  *
  * 一条命令把「网关 + overlay dev server」起起来，并把能直接抄进直播姬的地址打在面上。
- * 端点只有这些：三枚 HTML 入口（index / probe / ops）**共用同一枚 dev server**，加网关的
- * ws 与 status（DEC-44：ops 不新开端口）。`apps/console`（M2b）不存在，这里不为它预留假端点。
+ * 端点只有这些：各 HTML 入口（清单只从 vite 的 input 表读，不在此另写名单）**共用同一枚
+ * dev server**，加网关的 ws 与 status（DEC-44：ops 不新开端口）。`apps/console`（M2b）不存在，
+ * 这里不为它预留假端点。
  *
  * 三条设计取舍，都是被现盘缺陷逼出来的，别再改回去：
  *  1. **直接 spawn vite 可执行文件**（root 走 cwd），不再 `npm run dev --workspace … -- --port`。
@@ -62,6 +63,8 @@ const ROLE_BY_FILE = {
   "index.html": "观众可见层画面",
   "probe.html": "B-1 alpha 探针",
   "ops.html": "本机运营面",
+  "preview.html": "主题实时预览（编辑器 iframe / 独立打开）",
+  "editor.html": "主题编辑器（所见即所得）",
 };
 
 const USAGE_LINES = [
@@ -356,7 +359,7 @@ async function main() {
   if (!args.noGateway && !ensureGatewayEntry()) return 1;
 
   log(`本机一键启动（npm run dev · ${ROOT.split("\\").join("/")}）`);
-  log(`· dev server 绑 ${host}:${devPort}——三枚入口共用它，ops 不新开端口（DEC-44）`);
+  log(`· dev server 绑 ${host}:${devPort}——${urls.length} 枚入口共用它，ops 不新开端口（DEC-44）`);
 
   let banner = null;
   if (!args.noGateway) {

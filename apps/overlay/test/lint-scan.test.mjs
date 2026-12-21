@@ -98,7 +98,7 @@ function animRe() {
  * 它过去是本文件唯一一份「本地私有清单」，理由是仓库级禁令会把 apps/gateway 的 Node 心跳
  * 判成假红；现在仓库扫描按 **browser 档**（apps/overlay/src/**）分面，网关不在射程内，
  * 于是谓词回到共享表，本文件只负责把同一谓词跑在 implFiles() 这个**更宽**的面上
- * （入口清单按上面 entryHtmlNames() 从 vite 的 input 派生，现读三枚），不再维护第二份清单。
+ * （入口清单按上面 entryHtmlNames() 从 vite 的 input 派生），不再维护第二份清单。
  */
 const LOOP_RULE_ID = ["browser", "resident", "loop"].join("-");
 const LOOP_RULE = SCAN_RULES.find((r) => r.id === LOOP_RULE_ID);

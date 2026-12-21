@@ -1,0 +1,177 @@
+/*
+ * 「经典分区」版式样式（DEC-61～DEC-64）。
+ * - 一眼只用 `var(--lh-*)`：颜色 / 圆角 / 线宽 / 字体全部随主题变量热改（theme/runtime.ts）；
+ * - 分区定位由 markup 的内联 left/top/width/height 给出（与 CLASSIC_LAYOUT 同源），这里只管观感；
+ * - `data-filled="false"` = 该区透明（用户裁决①）：撤底板与阴影，边框与锚点保留；
+ * - 内层 `.lh-cells` / `.lh-feed` / `.lh-status` 覆写 hud.css 的绝对定位，让它们排在分区里。
+ */
+.lh-classic {
+  position: absolute;
+  inset: 0;
+  display: block;
+  pointer-events: none;
+}
+
+.lh-classic-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--lh-radius-xl);
+}
+
+.lh-classic-bg[data-bg-kind="gradient"] {
+  background: linear-gradient(135deg, var(--lh-hairline-stroke), transparent 55%, var(--lh-glow-soft));
+}
+
+.lh-classic-bg[data-bg-kind="image"] {
+  background: var(--lh-theme-bg-image, none) center / cover no-repeat;
+}
+
+.lh-classic-region {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: var(--lh-radius-xl);
+  border: var(--lh-line-base) solid var(--lh-frame-stroke);
+  background: var(--lh-surface-fill);
+  box-shadow: 0 0 var(--lh-radius-md) var(--lh-glow-soft);
+}
+
+.lh-classic-region[data-filled="false"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+.lh-classic-banner,
+.lh-classic-rank {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--lh-radius-sm);
+  padding: 0 var(--lh-radius-lg);
+}
+
+.lh-classic-welcome {
+  font-family: var(--lh-font-display);
+  font-size: var(--lh-font-xl);
+  line-height: 1.1;
+  color: var(--lh-ink-fill);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lh-classic-welcome-sub {
+  font-family: var(--lh-font-body);
+  font-size: var(--lh-font-sm);
+  line-height: 1.2;
+  color: var(--lh-ink-dim-fill);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lh-classic-rank-title {
+  font-family: var(--lh-font-display);
+  font-size: var(--lh-font-lg);
+  line-height: 1.15;
+  color: var(--lh-color-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lh-classic-rank-sub {
+  font-family: var(--lh-font-body);
+  font-size: var(--lh-font-sm);
+  line-height: 1.2;
+  color: var(--lh-ink-dim-fill);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 主窗里的指标格：仍在分区内铺满，按主题的圆角 / 字阶走 */
+.lh-classic .lh-cells {
+  position: absolute;
+  inset: 0;
+  padding: calc(var(--lh-radius-lg) + var(--lh-font-sm)) calc(var(--lh-radius-lg) + var(--lh-font-sm));
+  box-sizing: border-box;
+}
+
+/* 侧栏：事件流占满上部，链路标记贴底 */
+.lh-classic-side {
+  display: flex;
+  flex-direction: column;
+}
+
+.lh-classic .lh-feed {
+  position: relative;
+  inset: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--lh-font-lg) var(--lh-radius-lg) var(--lh-radius-sm);
+}
+
+.lh-classic .lh-status {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+  height: var(--lh-font-xl);
+  padding: 0 var(--lh-radius-lg);
+  border-top: var(--lh-line-hairline) solid var(--lh-hairline-stroke);
+}
+
+/* 底部胶囊标签行：容器本身不画底板；填充开关作用在每枚胶囊上 */
+.lh-classic-labels {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--lh-radius-md);
+  padding: 0 var(--lh-radius-md);
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.lh-classic-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 var(--lh-radius-lg);
+  border-radius: var(--lh-radius-xl);
+  border: var(--lh-line-thin) solid var(--lh-frame-stroke);
+  background: var(--lh-surface-fill);
+  box-shadow: 0 0 var(--lh-radius-sm) var(--lh-glow-soft);
+  font-family: var(--lh-font-body);
+  font-size: var(--lh-font-md);
+  line-height: 1;
+  color: var(--lh-ink-fill);
+  white-space: nowrap;
+}
+
+.lh-classic-labels[data-filled="false"] .lh-classic-pill {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 立绘 / 贴纸（位图素材，用户裁决②）：贴底，压在分区之上；空串时 markup 里没有节点 */
+.lh-classic-decor {
+  position: absolute;
+  bottom: 0;
+  z-index: 2;
+  height: auto;
+  width: auto;
+  max-height: var(--lh-slot-frame-h);
+  max-width: 28%;
+  object-fit: contain;
+}
+
+.lh-classic-decor--left {
+  left: 0;
+}
+
+.lh-classic-decor--right {
+  right: 0;
+}

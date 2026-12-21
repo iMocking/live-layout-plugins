@@ -60,7 +60,7 @@ const DOC_NORMALIZED_TYPES = [
   "pin.ask",
 ];
 
-/** docs/02 §3.1 的控制类消息表（DEC-51 定稿新增末三型；docs 表格由 Leader 合并，本清单按代码面同步） */
+/** docs/02 §3.1 的控制类消息表（DEC-51 定稿新增末三型；DEC-61 主题新增末两型；本清单按代码面同步） */
 const DOC_CONTROL_TYPES = [
   "session.hello",
   "session.snapshot",
@@ -71,6 +71,8 @@ const DOC_CONTROL_TYPES = [
   "rundown.save",
   "rundown.state",
   "filter.append",
+  "theme.save",
+  "theme.state",
 ];
 
 function envelope(over = {}) {

@@ -250,6 +250,14 @@ test("src 下（除 link/transport.ts）不存在 WS/fetch/RAF/setInterval —�
     "ops/rundown.ts",
     "ops/feedlist.ts",
     "ops/panels.ts",
+    // DEC-61 主题 / 经典分区 / 预览 / 编辑器运行面：同一条纪律（无建连、无常驻循环）
+    "theme/runtime.ts",
+    "theme/stage.ts",
+    "classic/classic.ts",
+    "preview/main.ts",
+    "editor/main.ts",
+    "editor/draft.ts",
+    "editor/image.ts",
   ];
   const banned = [
     /new\s+WebSocket\b/,

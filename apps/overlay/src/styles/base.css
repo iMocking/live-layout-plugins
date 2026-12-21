@@ -15,7 +15,7 @@ body {
 }
 
 body {
-  font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: var(--lh-font-body);
   color: var(--lh-ink-fill);
   text-rendering: optimizeLegibility;
 }

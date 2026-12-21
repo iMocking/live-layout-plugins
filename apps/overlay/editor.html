@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN" data-contract="pending">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>主题编辑器</title>
+    <script type="module" src="/src/editor/main.ts"></script>
+  </head>
+  <body>
+    <!--
+      主题编辑器入口（DEC-61～DEC-64 / 所见即所得）：左侧改版式模板、风格预设与逐项覆盖，
+      右侧 iframe 打开 preview.html 实时收草稿；「保存并广播」经网关 theme.save 落盘并推给
+      所有视图（上屏页 / 本机层 / 预览页）。入口独立于 index.html 与 ops.html。
+    -->
+    <div class="lh-editor">
+      <header class="lh-editor-top">
+        <h1 class="lh-editor-title">主题编辑器</h1>
+        <span class="lh-editor-status" id="editor-status" data-state="idle">等待网关…</span>
+        <span class="lh-editor-message" id="editor-message" role="status" aria-live="polite"></span>
+        <div class="lh-editor-actions">
+          <button type="button" class="lh-editor-btn" id="editor-reset">还原预设覆盖</button>
+          <button type="button" class="lh-editor-btn lh-editor-btn--primary" id="editor-save">
+            保存并广播
+          </button>
+        </div>
+      </header>
+      <main class="lh-editor-body">
+        <aside class="lh-editor-side" id="editor-controls" aria-label="主题控件"></aside>
+        <section class="lh-editor-preview" aria-label="实时预览">
+          <div class="lh-editor-frame-box" id="editor-frame-box">
+            <iframe
+              id="editor-frame"
+              class="lh-editor-frame"
+              src="./preview.html"
+              title="实时预览"
+            ></iframe>
+          </div>
+        </section>
+      </main>
+    </div>
+  </body>
+</html>

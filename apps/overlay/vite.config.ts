@@ -17,7 +17,7 @@ const base = process.env.OVERLAY_BASE ?? "/";
  */
 const gateway = gatewayInjection(process.env);
 
-/** 注入锚：三枚入口都把 `<head>` 写成独立一行；找不到锚就抛，让构建点名而不是静默少注入 */
+/** 注入锚：每个入口都把 `<head>` 写成独立一行；找不到锚就抛，让构建点名而不是静默少注入 */
 const HEAD_ANCHOR = "<head>";
 
 /**
@@ -53,12 +53,21 @@ export default defineConfig({
     target: "es2023",
     sourcemap: false,
     rollupOptions: {
-      // 三入口（docs/04 B-1 步骤② / T-2.1 / DEC-44）：index.html = 观众可见层主页；
+      // 五入口（docs/04 B-1 步骤② / T-2.1 / DEC-44 / DEC-61）：index.html = 观众可见层主页；
       // probe.html = alpha 探针（/probe.html，dev server 无需构建即可开，build 后进 dist/overlay/probe.html）；
-      // ops.html = 本机层运营视图（第三枚**实体入口**，不是主页的查询参数开关，也不新开端口）。
-      // 探针与 ops 都按「物理分离」而非「参数分流」：与 DEC-2 同纪律——靠入口分离防「参数填错」，
-      // 也让上屏产物在结构上就不可能带进本机层 DOM（分区判据见 apps/overlay/test/ops-entry.test.mjs）。
-      input: { index: "index.html", probe: "probe.html", ops: "ops.html" },
+      // ops.html = 本机层运营视图（第三枚**实体入口**，不是主页的查询参数开关，也不新开端口）；
+      // preview.html = 主题实时预览（编辑器 iframe 与独立打开共用，只在本地渲染草稿）；
+      // editor.html = 主题编辑器（可视化改主题并经网关 theme.save 保存广播）。
+      // 探针 / ops / 预览 / 编辑器都按「物理分离」而非「参数分流」：与 DEC-2 同纪律——靠入口分离
+      // 防「参数填错」，也让上屏产物在结构上就不可能带进本机层与编辑器 DOM（分区判据见
+      // apps/overlay/test/ops-entry.test.mjs 与 test/bundle-purity.test.mjs 的产物引用图分组）。
+      input: {
+        index: "index.html",
+        probe: "probe.html",
+        ops: "ops.html",
+        preview: "preview.html",
+        editor: "editor.html",
+      },
     },
   },
   // 只绑环回地址：浏览器源填的本机 http 地址（docs/02 §1，A-2）

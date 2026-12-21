@@ -108,10 +108,12 @@ function sourceSurfaces() {
   const dirs = [join(OVERLAY_DIR, "src"), join(REPO_ROOT, "packages", "shared", "src")];
   const loose = [
     join(OVERLAY_DIR, "index.html"),
-    // 每枚 HTML 入口都要算进手写面：只列主页时，单独改 probe.html / ops.html 不会让
-    // 「产物过期」这条判据响（mtime 全都比产物旧），新鲜性检查会放过一份旧产物。
+    // 每枚 HTML 入口都要算进手写面：只列主页时，单独改 probe.html / ops.html / preview.html /
+    // editor.html 不会让「产物过期」这条判据响（mtime 全都比产物旧），新鲜性检查会放过一份旧产物。
     join(OVERLAY_DIR, "probe.html"),
     join(OVERLAY_DIR, "ops.html"),
+    join(OVERLAY_DIR, "preview.html"),
+    join(OVERLAY_DIR, "editor.html"),
     join(OVERLAY_DIR, "vite.config.ts"),
     // 注入位与 vite 配置同居 `OVERLAY_DIR` 根、不在 `src/**` 下：漏了它，只改注入源时
     // 新鲜性判定会判「产物仍新鲜」，禁集与三条体积就在跑旧产物（覆盖关系由下面那条测试现算）。
@@ -328,16 +330,16 @@ function shapeHits(list) {
 test("产物面按值形制扫描三族（房间号 / 密钥字段 / 高熵串）：现盘零命中，覆盖面与新鲜度带下限", () => {
   const built = artifacts();
   const count = (re) => built.filter((a) => re.test(a.rel)).length;
-  // 「产物缺失 / 空目录不算绿」沿用上面那条下限手法：三枚 HTML 入口与 assets 的 JS / CSS 都要在场。
+  // 「产物缺失 / 空目录不算绿」沿用上面那条下限手法：五枚 HTML 入口与 assets 的 JS / CSS 都要在场。
   // 数目掉下来是审计面被换掉，不是产物变干净了。
   assert.ok(
-    count(/\.html$/) >= 3,
+    count(/\.html$/) >= 5,
     `dist/overlay 只有 ${count(/\.html$/)} 枚 HTML 入口，先跑 npm run build`,
   );
-  // JS / CSS 的下限取**结构最小值**（三枚入口各一块），不取现盘读数 6 / 4：vite 怎么拆 chunk
-  // 是构建图细节，把它钉成下限会让一次合法的 chunk 合并变成假红。现盘是 6 块 JS + 4 块 CSS +
-  // 3 枚 HTML（2026-12-16 现读，共 13 件、无 .map），总量由下面的字节下限兜住。
-  assert.ok(count(/\.js$/) >= 3, `产物 JS 只有 ${count(/\.js$/)} 块，少于三枚入口`);
+  // JS / CSS 的下限取**结构最小值**（五枚入口各一块），不取现盘读数 9 / 5：vite 怎么拆 chunk
+  // 是构建图细节，把它钉成下限会让一次合法的 chunk 合并变成假红。现盘是 9 块 JS + 5 块 CSS +
+  // 5 枚 HTML（2026-12-22 现读，共 19 件、无 .map），总量由下面的字节下限兜住。
+  assert.ok(count(/\.js$/) >= 5, `产物 JS 只有 ${count(/\.js$/)} 块，少于五枚入口`);
   assert.ok(
     count(/\.css$/) >= 3,
     `产物 CSS 只有 ${count(/\.css$/)} 块：色值面（strip 的输入）没进审计，零命中就没有意义`,
@@ -415,40 +417,95 @@ test("值形制审计的尺子是准的：三族各注一枚形制值都咬得�
 /**
  * 产物 JS 的入口分组（三条预算的口径都从这里出）。
  *
+ * 自 DEC-61 起产物有**五枚** HTML 入口（index / probe / ops / preview / editor），vite 的拆包
+ * 也不再是「一个入口一块同名 chunk」：共享 chunk 会被多枚入口同时引用。因此分组按**产物引用图**
+ * 算，不按文件名猜 —— 文件名既有 content hash 轮换，前缀也可能撞名（比如一块被主页引用的 chunk
+ * 恰好叫 ops-*），按前缀归类会静默错账。
+ *
  * 口径（写死在这里，免得下次读数时对不上）：
- * - **播出面** = 观众可见层真正加载的那些 chunk：主页入口 `index-*.js` 加上 vite 拆出来的共享
- *   chunk（现读盘**四块**：`index-*.js` + `client-*.js` + `metrics-*.js` + `geometry-*.js`；
- *   后三块是主页与探针页共享的 import，但主页必然加载，所以整块算进播出面，判定偏保守）。
- * - **探针页** = 独立入口 `probe-*.js`（B-1 alpha 探针，`/probe.html`）。它是调试工具、**不上屏**，
- *   所以单独一条预算，不与播出面互相占用额度。
- * - **本机层** = 独立入口 `ops-*.js`（T-2.1 / DEC-44 的 ops.html）。它同样**不上屏**，
- *   所以也不能算进播出面：把运营面板的代码计入「上屏 JS 预算」会让「ops 多加一格面板」与
- *   「上屏面膨胀」两种回归共用一个数字（与探针单列同理由）。本组**只记录读数、不设上限**——
- *   预算数值只能由用户拍板并附实测（见下面两条注释里的裁决记录），这里不预抬也不新立。
- * 分组靠入口文件名前缀，不按体积猜；三条预算都要求**分组非空**，否则「0 字节」会伪装成通过。
+ * - 从 `dist/overlay/*.html` 现读每枚入口实际引用的 `/assets/*.js`（script 标签引用）；
+ * - **播出面（onAir）** = 出现在主页 `index.html` 引用集里的一切 JS：主页入口 chunk 加上它必然
+ *   加载的共享 chunk（现读盘**五块**：`index` + `client` + `metrics` + `geometry` + `letterbox`）。
+ *   哪怕某块也被别的入口引用，只要主页加载就整块计入播出面，判定偏保守；
+ * - **探针页（probe）** = 被 `probe.html` 引用且不在主页引用集里的 chunk（现读盘只有其入口
+ *   `probe-*.js`）。它是调试工具、**不上屏**，单独一条预算（4096），不与播出面互相占用额度；
+ * - **本机层（ops）** = 只被 `ops.html` 引用的 chunk（现读盘 `ops-*.js` 一块）。同样**不上屏**、
+ *   不占播出面预算（T-2.1 / DEC-44）；本组**只记录读数、不设上限**——预算数值只能由用户拍板
+ *   并附实测（见下面两条注释里的裁决记录），这里不预抬也不新立；
+ * - **预览页（preview）与编辑器（editor）** = 各自只被其 HTML 引用的 chunk。预览 iframe 与编辑器
+ *   同属本机工具面、不上屏（DEC-61），同样只记录不设上限；它们与上屏面共用的 chunk 已按第 2 条
+ *   归入播出面；
+ * - 被多枚非主页入口共同引用且主页不引用的 chunk 记 `sharedOffscreen`，没有入口引用的记
+ *   `orphan` —— 两者都要求现盘为空（出现就说明拆包口径变了，要重新定分组）。
+ * 分组谓词 `classifyJs` 单独成函数，反例臂在夹具引用图上逐条验证；三组预算都要求**分组非空**，
+ * 否则「0 字节」会伪装成通过。
  */
-function jsChunks() {
-  const js = artifacts().filter((a) => a.rel.endsWith(".js"));
-  const pick = (face) => js.filter((a) => classifyJs(a.rel) === face);
-  const sum = (list) => list.reduce((acc, a) => acc + a.bytes, 0);
-  const probe = pick("probe");
-  const ops = pick("ops");
-  const onAir = pick("onAir");
-  return {
-    probe,
-    ops,
-    onAir,
-    probeBytes: sum(probe),
-    opsBytes: sum(ops),
-    onAirBytes: sum(onAir),
-  };
+const ENTRY_FACES = {
+  index: "onAir",
+  probe: "probe",
+  ops: "ops",
+  preview: "preview",
+  editor: "editor",
+};
+const ENTRY_NAMES = Object.keys(ENTRY_FACES);
+
+function artifactName(a) {
+  return a.rel.slice(a.rel.lastIndexOf("/") + 1);
 }
 
-/** 分组谓词单独成函数：反例臂要能在不碰产物的前提下证明「ops 不再落进播出面」 */
-function classifyJs(rel) {
-  if (/(?:^|\/)probe-[^/]+\.js$/.test(rel)) return "probe";
-  if (/(?:^|\/)ops-[^/]+\.js$/.test(rel)) return "ops";
-  return "onAir";
+/** 从产物 HTML 现读「入口名 → 该页实际引用的 JS 文件名集」 */
+function entryRefs(list = artifacts()) {
+  const jsNames = new Set(list.filter((a) => a.rel.endsWith(".js")).map(artifactName));
+  const refs = {};
+  for (const entry of ENTRY_NAMES) {
+    const html = list.find((a) => artifactName(a) === `${entry}.html`);
+    refs[entry] = new Set();
+    if (!html) continue;
+    for (const m of html.text.matchAll(/\/assets\/([A-Za-z0-9_.-]+\.js)\b/g)) {
+      if (jsNames.has(m[1])) refs[entry].add(m[1]);
+    }
+  }
+  return refs;
+}
+
+/** 分组谓词单独成函数：反例臂要能在不碰产物的前提下证明「归属跟着引用图走」 */
+function classifyJs(rel, refs) {
+  const name = artifactName({ rel });
+  const owners = ENTRY_NAMES.filter((entry) => refs[entry]?.has(name));
+  if (owners.includes("index")) return "onAir";
+  if (owners.length === 1) return ENTRY_FACES[owners[0]];
+  if (owners.length === 0) return "orphan";
+  return "sharedOffscreen";
+}
+
+function jsChunks() {
+  const list = artifacts();
+  const refs = entryRefs(list);
+  const js = list.filter((a) => a.rel.endsWith(".js"));
+  const groups = {
+    onAir: [],
+    probe: [],
+    ops: [],
+    preview: [],
+    editor: [],
+    sharedOffscreen: [],
+    orphan: [],
+  };
+  for (const chunk of js) {
+    groups[classifyJs(chunk.rel, refs)].push(chunk);
+  }
+  const sum = (items) => items.reduce((acc, a) => acc + a.bytes, 0);
+  return {
+    refs,
+    ...groups,
+    onAirBytes: sum(groups.onAir),
+    probeBytes: sum(groups.probe),
+    opsBytes: sum(groups.ops),
+    previewBytes: sum(groups.preview),
+    editorBytes: sum(groups.editor),
+    sharedOffscreenBytes: sum(groups.sharedOffscreen),
+    orphanBytes: sum(groups.orphan),
+  };
 }
 
 /** 两条上限的单位都是**未压缩磁盘字节**（`statSync().size`），gzip 只作记录、不作判定依据。 */
@@ -464,7 +521,8 @@ test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖�
   //   （gzip 合计 6201）。文件名带 vite 的 content hash，逐构建轮换（实测过 index-ChJ81O9S /
   //   index-BYy8morE 两代），所以这里**只锁字节数与面口径**，名字只作现场注、不作断言锚点；
   //   分组判据**当时**是 jsChunks 里的「probe- 前缀 = 探针页，其余 = 播出面」——**现盘已不是这句**：
-  //   自 DEC-48 起分组走 `classifyJs()`（现读 `:243`），第三枚 `ops-*` 单独成组、不再计入本条。
+  //   自 DEC-48 起非播出入口单独成组、不再计入本条；自 DEC-61 起分组改按产物引用图
+  //   （`classifyJs(rel, refs)`，见上方口径注释），五枚入口各归其组、共享 chunk 留在播出面。
   // 上限**当时**是 20480 = 20 KiB，对 16110 的余量 **4370 字节（+27%）**。那处变更是 **2026-12-15
   //   用户裁决**抬的，不是这一批实测把它顶上去的：抬升依据只有旧上限 16384 对 16110 仅剩 **274 字节（1.7%）**
   //   余量——T-1.4 数据绑定与 T-1.5 事件流的渲染代码必然撑不过去，留着的后果是下一棒为了跑绿
@@ -503,10 +561,21 @@ test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖�
   //   不进这条判定），探针条现读 3258 < 4096，本批未受影响。
   //   **代价要点名（canary 依旧不咬）**：「开发期模块被内联 ≈ +2680 字节」这个历史量级，在 40960
   //   时代对 31409 基线是 31409 + 2680 = 34089 < 40960（还剩 6871）⇒ **size 这条臂对「开发期模块
-  //   被内联」仍然失效**，防假绿只剩 `:191` 那条「浏览器产物里没有仓库扫描规则表 / 配置校验器 /
+  //   被内联」仍然失效**，防假绿只剩上面那条「浏览器产物里没有仓库扫描规则表 / 配置校验器 /
   //   密钥模块的痕迹」（禁集由 `SCAN_RULES` + `EXPLICIT_FORBIDDEN` 推导，另有下限断言防绕）与上面的 vendor /
   //   字面断言。要把 canary 推回能咬的位置，唯一正当路径是按实测把基线压到 ≤ 40960 − 2680 =
   //   **38280** 以下再重定，不是把上限压回去逼下一棒删功能代码（DEC-40 的原话在这里依旧成立）。
+  // ── 2026-12-22 DEC-61 主题编辑器 / 经典分区模板 / 实时预览落地后的现读（同一口径，未抬上限）──
+  //   播出面 **39337** 字节 = `index-*.js` 878（gzip 522）+ `metrics-*.js` 8385（gzip 3224）+
+  //   `client-*.js` 8152（gzip 3145）+ `geometry-*.js` 969（gzip 480）+ `letterbox-*.js` 20953
+  //   （gzip 7511）；gzip 合计 14882。分组归属以 `dist/overlay/index.html` 的 script 引用为准
+  //   （该页只引这五块）—— 五枚入口的引用图见 `entryRefs()`；`preview.html` 引的是同一组共享
+  //   chunk（同归播出面，偏保守），编辑器自带的校验器（`editor-*.js`）只被 `editor.html` 引用、
+  //   不进播出面。新余量：40960 − 39337 = **1623 字节**（3.96%，严格小于上限）。
+  //   **canary 重新咬住**：基线 39337 已高于 38280（= 40960 − 2680），把开发期模块 reintroduce
+  //   回浏览器入口的量级（+2680 字节）会让 39337 + 2680 = 42017 越线 —— size 这条臂恢复了对
+  //   「开发期模块被内联」的拦截能力，不再只靠禁止 token 一条线。
+  //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
   assert.ok(
     onAirBytes < ON_AIR_LIMIT,
     `播出面 JS（index + 共享 chunk）合计 ${onAirBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(
@@ -522,9 +591,9 @@ test("尺寸闸门（探针页）：B-1 探针 JS 单独预算 —— 它是调�
     `探针分组为空（没找到 probe-*.js）—— 入口命名变了，这条预算就成了空断言`,
   );
   // 实测基线（与上面同一次 `npm run build`，同一口径：未压缩磁盘字节）：
-  //   探针入口 chunk **3223** 字节（gzip 1220）。上限 4096 = 4 KiB，余量 873 字节（+27%）。
-  //   文件名 hash 变过（共享 chunk 变了，如 probe-sEbNiIIn 只是当时那一代的注记），**字节数没变**：
-  //   T-1.3 的图标与偏移令牌都不进探针。
+  //   探针入口 chunk **3258** 字节（gzip 1238）。上限 4096 = 4 KiB，余量 838 字节（20.5%）。
+  //   文件名 hash 变过（共享 chunk 变了，如 probe-sEbNiIIn 只是当时那一代的注记），字节数随
+  //   源码小改动变动（现读 3258）：T-1.3 的图标与偏移令牌都不进探针。
   // 为什么单列：探针页不参与播出，把它和上屏面加在一起考核，会让「探针多测一项」与
   //   「上屏面膨胀」两种完全不同的回归共用一个数字。单列后各自的 canary 反而更灵：
   //   开发期模块一旦被内联进探针（+2680 字节量级）就立刻越线。
@@ -538,37 +607,98 @@ test("尺寸闸门（探针页）：B-1 探针 JS 单独预算 —— 它是调�
 });
 
 /**
- * 本机层（ops）分组：口径修正，不是新预算。
+ * 非播出入口分组：口径修正，不是新预算。
  *
  * 2026-12-16 的 T-2.1 加了第三枚实体入口后，旧的「probe 单列、其余都算播出面」会把
  * `ops-*.js` 计入上屏 JS——那是**语义错**（ops 不上屏），后果比多几字节更糟：播出面余量
  * 被运营面板吃掉，下一棒为了跑绿要么删 ops 功能要么抬上限，而两条都不该由构建产物逼出来。
- * 本条只锁分组本身与读数，**不设上限**（预算数值只能由用户拍板并附实测，见上面两条注释）。
+ * DEC-61 又加了 `preview.html`（实时预览）与 `editor.html`（主题编辑器）两枚不上屏入口；
+ * 它们的入口 chunk 同样单列、只记录不设上限（预算数值只能由用户拍板并附实测，见上面注释）。
+ *
+ * 本条的判据分两层：产物的**真实引用图**（五枚入口都有引用、分组两两不相交、无游离 chunk）
+ * 与**分类器夹具**（引用图定归属，文件名前缀不参与判定）。
  */
-test("分组口径：ops 入口单独成组，不占播出面预算（T-2.1 / DEC-44，只记录不设限）", () => {
-  const { ops, onAir, opsBytes } = jsChunks();
-  assert.ok(
-    ops.length >= 1,
-    "产物里没有 ops-*.js —— 入口命名或构建面变了，本机层就不再与播出面同图，本条成了空断言",
-  );
+test("分组口径：不上屏入口（probe / ops / preview / editor）单独成组、不占播出面预算", () => {
+  const {
+    refs,
+    onAir,
+    probe,
+    ops,
+    preview,
+    editor,
+    sharedOffscreen,
+    orphan,
+    opsBytes,
+    previewBytes,
+    editorBytes,
+  } = jsChunks();
+  for (const entry of ENTRY_NAMES) {
+    assert.ok(
+      refs[entry] && refs[entry].size >= 1,
+      `产物 ${entry}.html 没有引用任何 JS chunk —— 入口或引用提取失效（分组口径会静默变空）`,
+    );
+  }
+  assert.ok(onAir.length >= 1, "播出面分组为空 —— 入口引用图变了，闸门已失效");
+  assert.ok(probe.length >= 1, "产物里没有只被 probe.html 引用的 chunk —— probe 分组变成了空断言");
+  assert.ok(ops.length >= 1, "产物里没有只被 ops.html 引用的 chunk —— 本机层不再与播出面同图");
+  assert.ok(preview.length >= 1, "产物里没有只被 preview.html 引用的 chunk —— 预览入口失联");
+  assert.ok(editor.length >= 1, "产物里没有只被 editor.html 引用的 chunk —— 编辑器入口失联");
   assert.ok(opsBytes > 0, `ops 分组字节为 0（${JSON.stringify(ops.map((a) => a.rel))}）`);
-  const strays = onAir.filter((a) => classifyJs(a.rel) === "ops").map((a) => a.rel);
-  assert.deepEqual(strays, [], `ops chunk 仍混在播出面分组里：${strays.join(",")}`);
+  assert.ok(
+    previewBytes > 0,
+    `preview 分组字节为 0（${JSON.stringify(preview.map((a) => a.rel))}）`,
+  );
+  assert.ok(editorBytes > 0, `editor 分组字节为 0（${JSON.stringify(editor.map((a) => a.rel))}）`);
+  assert.deepEqual(
+    orphan.map((a) => a.rel),
+    [],
+    `产物里有没被任何 HTML 引用的游离 JS chunk：${JSON.stringify(orphan.map((a) => a.rel))}`,
+  );
+  assert.deepEqual(
+    sharedOffscreen.map((a) => a.rel),
+    [],
+    `出现被多枚非主页入口共享、主页不引用的 chunk（要重新定分组口径）：${JSON.stringify(
+      sharedOffscreen.map((a) => a.rel),
+    )}`,
+  );
+  // 两两不相交：同一块 chunk 不会同时落在播出面与任一不上屏组（按构造即真，仍锁住口径）
+  const onAirNames = new Set(onAir.map(artifactName));
+  for (const [label, list] of [
+    ["probe", probe],
+    ["ops", ops],
+    ["preview", preview],
+    ["editor", editor],
+  ]) {
+    const overlap = list.map(artifactName).filter((name) => onAirNames.has(name));
+    assert.deepEqual(overlap, [], `${label} 分组与播出面重叠：${overlap.join(",")}`);
+  }
 
-  // 反证臂（谓词不恒真）：同一分类器对四种入口前缀各归其组；共享 chunk 留在播出面（偏保守）。
-  // 夹具名刻意短：本文件在仓库 source 扫描面里，`dist/overlay/assets/…-hash.js` 那种整串
-  // 会被 high-entropy-token 判成密钥形态（斜杠与连字符都在该规则的字符类里）。
-  const fixture = [
-    ["assets/index-1.js", "onAir"],
+  // 反证臂（谓词不恒真）：引用图夹具逐条喂给分类器。名字刻意短（原因同前：本文件在仓库
+  // source 扫描面里，长 hash 名会撞 high-entropy-token）。
+  // 关键一条是 `assets/ops-1.js` 被 index.html 引用 ⇒ 必须归播出面：归属跟着引用图走，
+  // 文件名前缀（ops-/probe-/editor-）不参与判定。
+  const fixture = {
+    index: new Set(["shared.js", "ops-1.js", "entry-1.js"]),
+    probe: new Set(["shared.js", "probe-1.js"]),
+    ops: new Set(["shared.js", "ops-2.js"]),
+    preview: new Set(["shared.js", "preview-1.js", "common-1.js"]),
+    editor: new Set(["shared.js", "editor-1.js", "common-1.js"]),
+  };
+  const cases = [
+    ["assets/shared.js", "onAir"],
+    ["assets/ops-1.js", "onAir"],
     ["assets/probe-1.js", "probe"],
-    ["assets/ops-1.js", "ops"],
-    ["assets/geometry-1.js", "onAir"],
+    ["assets/ops-2.js", "ops"],
+    ["assets/preview-1.js", "preview"],
+    ["assets/editor-1.js", "editor"],
+    ["assets/common-1.js", "sharedOffscreen"],
+    ["assets/stray-1.js", "orphan"],
   ];
-  for (const [name, face] of fixture) {
+  for (const [name, face] of cases) {
     assert.equal(
-      classifyJs(name),
+      classifyJs(name, fixture),
       face,
-      `分类器把 ${name} 归到了 ${classifyJs(name)}，应为 ${face}`,
+      `分类器把 ${name} 归到了 ${classifyJs(name, fixture)}，应为 ${face}`,
     );
   }
 });
@@ -592,7 +722,10 @@ test("结构根因：浏览器入口不再转发开发期模块，专用入口�
   const read = (...parts) =>
     readFileSync(join(REPO_ROOT, "packages", "shared", "src", ...parts), "utf8");
   const barrel = read("index.ts");
-  for (const leaked of ["./scan-rules.js", "./config.js", "./secrets.js"]) {
+  // theme.ts（主题校验器与全部默认文案）与开发期模块同理：它自带大量说明字符串，只许
+  // 走专用子入口 `@soforge/live-layout-shared/theme`（客户端 / 网关各自按需要导入），
+  // 不许经浏览器主入口 barrel 漏进播出面。
+  for (const leaked of ["./scan-rules.js", "./config.js", "./secrets.js", "./theme.js"]) {
     assert.equal(
       barrel.includes(leaked),
       false,
@@ -602,13 +735,14 @@ test("结构根因：浏览器入口不再转发开发期模块，专用入口�
   const server = read("server.ts");
   assert.ok(server.includes("./config.js"), "/server 入口要带上配置校验器");
   assert.ok(server.includes("./secrets.js"), "/server 入口要带上密钥引用机制");
+  assert.ok(server.includes("./theme.js"), "/server 入口要带上主题校验器（theme.save 落盘要过它）");
   const dev = read("dev.ts");
   assert.ok(dev.includes("./scan" + "-rules.js"), "/dev 入口要带上仓库扫描规则表");
 
   const exportsMap = JSON.parse(
     readFileSync(join(REPO_ROOT, "packages", "shared", "package.json"), "utf8"),
   ).exports;
-  for (const sub of [".", "./server", "./dev", "./package.json"]) {
+  for (const sub of [".", "./server", "./dev", "./theme", "./package.json"]) {
     assert.ok(exportsMap[sub], `package.json exports 缺少 ${sub}`);
   }
 });

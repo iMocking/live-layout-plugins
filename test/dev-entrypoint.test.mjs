@@ -203,15 +203,15 @@ test("参数转发反例：裸位置参数、缺值、未知旗标、--host 一�
 
 // ---------------------------------------------------------------- 横幅地址同源
 
-test("横幅地址与 vite input 表同源：三枚入口、不带 /apps/overlay 前缀（T-4.4 / DEC-44）", () => {
+test("横幅地址与 vite input 表同源：五枚入口、不带 /apps/overlay 前缀（T-4.4 / DEC-44 / DEC-61）", () => {
   const entries = parseOverlayEntries(runnerText("apps/overlay/vite.config.ts"));
   assert.deepEqual(
     entries.map((e) => e.key),
-    ["index", "probe", "ops"],
-    "入口表键集变了：横幅会少一行，用户照抄就抄不到（ops 是第三枚实体入口，DEC-44）",
+    ["index", "probe", "ops", "preview", "editor"],
+    "入口表键集变了：横幅会少一行，用户照抄就抄不到（ops 是第三枚实体入口，DEC-44；preview/editor 是 DEC-61 的主题预览与编辑器）",
   );
   const urls = overlayUrls({ host: "127.0.0.1", port: 5173, entries });
-  assert.ok(urls.length >= 3, `只算出 ${urls.length} 条入口地址`);
+  assert.ok(urls.length >= 5, `只算出 ${urls.length} 条入口地址`);
   for (const u of urls) {
     assert.equal(
       u.url,

@@ -18,6 +18,9 @@
  *     **不**从快照的 config 投影里取（第 1 条）。拿不到阈值（`null`）时礼物条目一律不上屏。
  *  4. **`session.end` 清空事件键**（docs/02 §3.1）：指标回到空占位、事件流回到空态行，
  *     槽位几何与边框一概不动 —— 清的是数据，不是画面。
+ *  5. **主题是网关下发的权威投影**（DEC-61～DEC-64）：`theme.state` 只把解析后的主题对象
+ *     原样存下，本文件不做主题校验、不 import `theme.ts` 的运行时 —— 那套判定只属于本机层
+ *     与网关，观众可见层的产物里不该多出一份校验器。
  *
  * 未知 / 畸形 / 高版本帧在这里**不会出现**：`link/client.ts` 已经把过 `classifyEnvelope`，
  * 三条忽略路径只加传输计数。本层的 `ignored` 只表示「已接受但上屏面无动作」。
@@ -32,6 +35,7 @@ import {
   type MetricMap,
   type Normalized,
 } from "@soforge/live-layout-shared";
+import type { ResolvedTheme, ThemeConfig } from "@soforge/live-layout-shared/theme";
 import { clipFeed, feedEntryFor, FEED_WINDOW, type FeedEntry } from "../feed/feed.ts";
 
 /** `session.snapshot` 允许被消费的核心字段（DEC-35 / AC-A-52 的收口点，扩展三项不在其中） */
@@ -107,6 +111,12 @@ export interface LinkStore {
   feed(): FeedEntry[];
   status(): StatusView;
   counters(): StoreCounters;
+  /** 当前解析后的主题（`theme.state` 一次都没收到时为 null，画法层用默认令牌） */
+  theme(): ResolvedTheme | null;
+  /** 当前持久化口径的主题配置（预设 + 覆盖），编辑器回显用 */
+  themeConfig(): ThemeConfig | null;
+  /** 主题修订号（网关每次成功保存 +1；还没收到主题帧时为 null） */
+  themeRev(): number | null;
   /** 数据面变化订阅：返回退订函数。链路只在这里通知画法层，不自建循环 */
   subscribe(listener: () => void): () => void;
 }
@@ -174,6 +184,9 @@ export function createStore(opts: StoreOptions = {}): LinkStore {
   let liveEnded = false;
   /** 事件序号：快照与实时帧共用一条序号流，只用于 DOM 稳定键与「哪条最新」 */
   let seq = 0;
+  let resolvedTheme: ResolvedTheme | null = null;
+  let persistedTheme: ThemeConfig | null = null;
+  let themeRev: number | null = null;
   const counters: StoreCounters = {
     snapshots: 0,
     events: 0,
@@ -258,6 +271,15 @@ export function createStore(opts: StoreOptions = {}): LinkStore {
     return "snapshot";
   }
 
+  function applyThemeState(payload: Record<string, unknown>): ApplyKind {
+    const { theme, config, rev } = payload;
+    if (theme && typeof theme === "object") resolvedTheme = theme as ResolvedTheme;
+    if (config && typeof config === "object") persistedTheme = config as ThemeConfig;
+    if (typeof rev === "number" && Number.isFinite(rev)) themeRev = rev;
+    touch();
+    return "control";
+  }
+
   function applyLinkStatus(payload: Record<string, unknown>): ApplyKind {
     counters.linkStatus += 1;
     gatewayDegraded = payload["degraded"] === true;
@@ -288,6 +310,8 @@ export function createStore(opts: StoreOptions = {}): LinkStore {
           return applySnapshot(envelope);
         case "link.status":
           return applyLinkStatus(payload);
+        case "theme.state":
+          return applyThemeState(payload);
         case "session.end":
           return applySessionEnd();
         case "session.hello":
@@ -296,6 +320,7 @@ export function createStore(opts: StoreOptions = {}): LinkStore {
         case "rundown.save":
         case "rundown.state":
         case "filter.append":
+        case "theme.save":
           // 已接受但上屏面无动作：控制帧不改画面，本机层的消费面在 ops/collect.ts
           counters.ignored += 1;
           return "ignored";
@@ -327,6 +352,15 @@ export function createStore(opts: StoreOptions = {}): LinkStore {
     },
     counters() {
       return { ...counters };
+    },
+    theme() {
+      return resolvedTheme;
+    },
+    themeConfig() {
+      return persistedTheme;
+    },
+    themeRev() {
+      return themeRev;
     },
     subscribe(listener) {
       listeners.add(listener);

@@ -11,6 +11,12 @@ import { SOURCE_KINDS, type SourceKind, type ViewKind } from "./common.js";
 import { DEFAULT_GIFT_COIN } from "./events.js";
 import { HUD_SLOTS, SLOT_NAMES, isInsideSafe, resolveSlots, type SlotName } from "./slots.js";
 import { DEFAULT_PORTS, devServerUrl, gatewayWsUrl } from "./ports.js";
+import {
+  STYLE_PRESET_KEYS,
+  TEMPLATE_KEYS,
+  validateThemeConfig,
+  type ThemeConfig,
+} from "./theme.js";
 import { canvasTokens, SAFE_INSET } from "./tokens.js";
 
 export type IssueCode =
@@ -66,6 +72,7 @@ export interface OverlayConfig {
   feed: { maxItems: number; opsBuffer: number };
   filter: { path: string };
   transport: { gateway: string; devServer: string };
+  theme: ThemeConfig;
 }
 
 type Scalar = string | number | boolean;
@@ -96,7 +103,14 @@ export interface SlotsField extends FieldBase {
   example: Record<string, unknown>;
 }
 
-export type ConfigField = LeafField | ObjectField | SlotsField;
+export interface ThemeField extends FieldBase {
+  kind: "theme";
+  example: unknown;
+  /** 示例配置里 theme 对象内的子字段说明（`theme.template` / `theme.style`） */
+  subDocs?: Readonly<Record<string, string>>;
+}
+
+export type ConfigField = LeafField | ObjectField | SlotsField | ThemeField;
 
 /** 示例文件中允许出现的说明性键（校验器忽略，不算 unknown-key） */
 export const DOC_KEYS = ["_readme", "_doc"] as const;
@@ -274,6 +288,17 @@ export const OVERLAY_CONFIG_FIELDS: Record<string, ConfigField> = Object.freeze(
         example: devServerUrl(DEFAULT_PORTS.devServer),
       }),
     }),
+  }),
+  theme: Object.freeze({
+    kind: "theme",
+    doc: "版式模板 + 风格主题（DEC-61～DEC-64）：template 选版式，style 选六套预设之一，overrides 再逐项覆盖色值/圆角/线宽/字体/背景/立绘/分区开关/文案；由主题编辑器写入",
+    subDocs: Object.freeze({
+      template:
+        "版式模板：cyber = 科技 HUD（既有上屏面）；classic = 经典分区（参考图布局，分区可配）",
+      style:
+        "风格预设：cute / tech / warm / game / cyber / ink 六选一；清空 overrides 即回到所选预设",
+    }),
+    example: Object.freeze({ template: "cyber", style: "cyber" }),
   }),
 });
 
@@ -476,6 +501,10 @@ function walk(path: string, field: ConfigField, value: unknown, issues: ConfigIs
     checkSlots(path, value, issues);
     return;
   }
+  if (field.kind === "theme") {
+    issues.push(...validateThemeConfig(value, path));
+    return;
+  }
   checkLeaf(path, field, value, issues);
 }
 
@@ -602,6 +631,27 @@ function toSchema(field: ConfigField): JsonSchema {
       description: field.doc,
     };
   }
+  if (field.kind === "theme") {
+    return {
+      type: "object",
+      additionalProperties: false,
+      required: ["template", "style"],
+      description: field.doc,
+      properties: {
+        template: { type: "string", enum: [...TEMPLATE_KEYS], description: "版式模板" },
+        style: {
+          type: "string",
+          enum: [...STYLE_PRESET_KEYS],
+          description: "风格预设；可再叠加 overrides 逐项覆盖",
+        },
+        overrides: {
+          type: "object",
+          description:
+            "逐项覆盖（colors / alpha / radius / lineWidth / fonts / background / decor / regions / texts）",
+        },
+      },
+    };
+  }
   return leafSchema(field);
 }
 
@@ -632,6 +682,11 @@ function collectDocs(prefix: string, field: ConfigField, into: Record<string, st
   if (field.kind === "object") {
     for (const [key, child] of Object.entries(field.fields)) {
       collectDocs(`${prefix}.${key}`, child, into);
+    }
+  }
+  if (field.kind === "theme" && field.subDocs) {
+    for (const [key, doc] of Object.entries(field.subDocs)) {
+      into[`${prefix}.${key}`] = doc;
     }
   }
 }

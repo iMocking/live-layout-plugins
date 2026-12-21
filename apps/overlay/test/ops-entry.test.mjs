@@ -28,9 +28,10 @@ const APP = fileURLToPath(new URL("../", import.meta.url));
 const REPO_ROOT = resolve(APP, "..", "..");
 const DIST = join(REPO_ROOT, "dist", "overlay");
 
-/** 上屏面入口（观众可见层主页 + B-1 探针）；本机层入口单独列 */
-const VIEWER_ENTRIES = ["index.html", "probe.html"];
+/** 上屏与主题可视面入口（观众可见层主页 + B-1 探针 + 实时预览）；本机层与编辑器入口单独列 */
+const VIEWER_ENTRIES = ["index.html", "probe.html", "preview.html"];
 const OPS_ENTRY = "ops.html";
+const EDITOR_ENTRY = "editor.html";
 
 const rel = (abs) => relative(APP, abs).split("\\").join("/");
 const read = (abs) => readFileSync(abs, "utf8");
@@ -178,15 +179,19 @@ function mountIds(text) {
 
 // ---------------------------------------------------------------- 用例
 
-test("入口装配：ops 是 vite input 表里的第三枚实体入口", () => {
+test("入口装配：ops / preview / editor 都是 vite input 表里的实体入口（DEC-44 / DEC-61）", () => {
   const inputs = declaredInputs();
-  const missing = ["index", "probe", "ops"].filter((k) => !Object.hasOwn(inputs, k));
+  const missing = ["index", "probe", "ops", "preview", "editor"].filter(
+    (k) => !Object.hasOwn(inputs, k),
+  );
   assert.deepEqual(
     missing,
     [],
     `input 表缺入口键：${missing.join(",")}（现读键=${Object.keys(inputs).join(",")}）`,
   );
   assert.equal(inputs.ops, OPS_ENTRY, "ops 入口没指向独立 HTML 文件，分区就退化成了同页逻辑");
+  assert.equal(inputs.preview, "preview.html", "preview 入口没指向独立 HTML 文件");
+  assert.equal(inputs.editor, EDITOR_ENTRY, "editor 入口没指向独立 HTML 文件");
   for (const [key, file] of Object.entries(inputs)) {
     assert.ok(isFile(join(APP, file)), `input.${key} 指向的 ${file} 不在盘上`);
     assert.match(file, /\.html$/, `input.${key} 不是 HTML 入口：${file}`);
@@ -213,33 +218,38 @@ test("分区标记自检：ops 谓词在本机层有命中、对合法文本不�
 });
 
 /**
- * 两枚上屏入口各自的模块图规模下限（现读实测，不是猜的）：主页拖着 frame/hud/debug 三层的
- * 样式与模块，探针页刻意笨。下限只为「解析器别什么都没跟到」兜底，不锁文件名与 hash。
+ * 各入口模块图规模下限（现读实测，不是猜的）：主页拖着 frame/hud/debug 三层的样式与模块，
+ * 探针页刻意笨，预览页与编辑器各有自己的挂载面。下限只为「解析器别什么都没跟到」兜底，
+ * 不锁文件名与 hash。
  */
-const GRAPH_FLOOR = { "index.html": 8, "probe.html": 4 };
+const GRAPH_FLOOR = { "index.html": 8, "probe.html": 4, "preview.html": 8, "editor.html": 6 };
 
-test("上屏入口与可达模块图里 ops 专有节点为 0（T-2.1 判据①）", () => {
+test("上屏 / 预览 / 编辑器入口与可达模块图里 ops 专有节点为 0（T-2.1 判据①）", () => {
   const offenders = [];
-  for (const name of VIEWER_ENTRIES) {
+  for (const name of [...VIEWER_ENTRIES, EDITOR_ENTRY]) {
     const htmlAbs = join(APP, name);
     offenders.push(...opsMarkHits(read(htmlAbs)).map((h) => `${name} → ${h}`));
     const graph = moduleGraph(htmlAbs);
     assert.equal(
       graph.unresolved.length,
       0,
-      `上屏模块图有 ${graph.unresolved.length} 条跟不到的说明符（${JSON.stringify(
+      `${name} 模块图有 ${graph.unresolved.length} 条跟不到的说明符（${JSON.stringify(
         graph.unresolved.slice(0, 4),
       )}）—— 解析器失血会让「0 命中」变成假绿`,
     );
     assert.ok(
       graph.files.length >= GRAPH_FLOOR[name],
-      `从 ${name} 只跟到 ${graph.files.length} 个文件（下限 ${GRAPH_FLOOR[name]}），上屏面不像真的被枚举了`,
+      `从 ${name} 只跟到 ${graph.files.length} 个文件（下限 ${GRAPH_FLOOR[name]}），入口面不像真的被枚举了`,
     );
     for (const f of graph.files) {
       offenders.push(...opsMarkHits(read(f)).map((h) => `${rel(f)} → ${h}`));
     }
   }
-  assert.deepEqual(offenders, [], `上屏面出现了本机层专有节点：${JSON.stringify(offenders)}`);
+  assert.deepEqual(
+    offenders,
+    [],
+    `上屏 / 预览 / 编辑器面出现了本机层专有节点：${JSON.stringify(offenders)}`,
+  );
 });
 
 test("本机层不引用观众可见层的渲染模块：共享令牌、不共享 DOM（DEC-2）", () => {
@@ -276,6 +286,7 @@ test("路由面不存在同页切换开关：?mode=ops 一族在源码与产物�
   const routingFiles = [
     ...VIEWER_ENTRIES.map((n) => join(APP, n)),
     join(APP, OPS_ENTRY),
+    join(APP, EDITOR_ENTRY),
     join(APP, "vite.config.ts"),
     ...walkFiles(join(APP, "src")),
   ];
@@ -315,7 +326,7 @@ test("路由面不存在同页切换开关：?mode=ops 一族在源码与产物�
   }
 });
 
-test("产物分区：ops.html 单独成页，上屏入口引用的资源里没有 ops 节点", () => {
+test("产物分区：ops.html 单独成页，上屏 / 预览 / 编辑器入口引用的资源里没有 ops 节点", () => {
   assert.ok(
     distFiles.length >= 4,
     `dist/overlay 只有 ${distFiles.length} 个文件 —— 先跑 npm run build:overlay`,
@@ -326,7 +337,7 @@ test("产物分区：ops.html 单独成页，上屏入口引用的资源里没�
     opsMarkHits(read(opsOut)).length >= 1,
     "产物 ops.html 不带本机层标记（入口内容被换了？）",
   );
-  for (const name of VIEWER_ENTRIES) {
+  for (const name of [...VIEWER_ENTRIES, EDITOR_ENTRY]) {
     const abs = join(DIST, name);
     assert.ok(isFile(abs), `产物缺 ${name}`);
     assert.deepEqual(

@@ -5,8 +5,22 @@
 import { frameSvg } from "./frame/frame.ts";
 import { renderSlotLayer } from "./hud/hud.ts";
 import { safeAreaLayer } from "./debug/debug.ts";
+import { classicMarkup } from "./classic/classic.ts";
+import type { ResolvedTheme } from "@soforge/live-layout-shared/theme";
 
 export function renderOverlay(safeAreaDebug: boolean): string {
   const debug = safeAreaDebug ? "\n" + safeAreaLayer() : "";
   return [frameSvg(), renderSlotLayer(), debug].join("\n");
+}
+
+/** 按主题选版式模板（DEC-61～DEC-64）：`classic` 走经典分区，其余仍是默认 cyber HUD */
+export function renderOverlayFor(
+  theme: ResolvedTheme | null | undefined,
+  safeAreaDebug: boolean,
+): string {
+  if (theme && theme.template === "classic") {
+    const debug = safeAreaDebug ? "\n" + safeAreaLayer() : "";
+    return [classicMarkup(theme), debug].join("\n");
+  }
+  return renderOverlay(safeAreaDebug);
 }

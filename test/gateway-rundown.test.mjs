@@ -8,6 +8,8 @@
  *     连接翻不出来），也不广播（别的 ops 会话同样收不到）。反证臂是正向的：同一条保存必须
  *     让发起方收到恰好一帧，否则「谁都没收到」也能让这组断言变绿。
  *  2. **三枚写帧共用来源门槛、但按帧种分列计数**（REQ-47 / AC-A-54 的复用面 + DEC-51 第 4 项）。
+ *     本文件说的是那三枚（`config.apply` / `rundown.save` / `filter.append`）；第四枚
+ *     `theme.save` 的来源门与分列计数见 `test/gateway-theme.test.mjs`。
  *     并进 `configRejectedOrigin` 会让「配置改不动」与「清单存不下来」在状态端点上读成同一件事；
  *     给 `/status` 加 `refused` 一类的键会让一次被拒的写留下可见痕迹（AC-A-53 的探测机判据）。
  *
@@ -434,7 +436,7 @@ test("加了三个类型之后，未知 type / 高版本 / 下行方向仍是「
   assert.equal(hub.stats().counters.rundownRejected, 0, "忽略不是拒绝，不该进写盘计数");
 });
 
-test("契约枚举面：九个类型都在 CONTROL_TYPES 里，新增三型的方向唯一", () => {
+test("契约枚举面：十一个类型都在 CONTROL_TYPES 里，新增五型的方向唯一", () => {
   assert.deepEqual(
     [...CONTROL_TYPES].sort(),
     [
@@ -447,10 +449,14 @@ test("契约枚举面：九个类型都在 CONTROL_TYPES 里，新增三型的�
       "session.end",
       "session.hello",
       "session.snapshot",
+      "theme.save",
+      "theme.state",
     ].sort(),
   );
   assert.equal(CONTROL_TYPES.includes("rundown.state"), true);
   assert.equal(CONTROL_TYPES.includes("filter.append"), true);
+  assert.equal(CONTROL_TYPES.includes("theme.save"), true);
+  assert.equal(CONTROL_TYPES.includes("theme.state"), true);
 });
 
 /* ------------------------------------------------------------------ *

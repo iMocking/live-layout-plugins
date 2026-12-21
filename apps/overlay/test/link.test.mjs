@@ -269,6 +269,13 @@ test("new WebSocket 在整个 src 下只命中 transport.ts 一个文件（接�
     "ops/panels.ts",
     "feed/feed.ts",
     "hud/hud.ts",
+    "theme/runtime.ts",
+    "theme/stage.ts",
+    "classic/classic.ts",
+    "preview/main.ts",
+    "editor/main.ts",
+    "editor/draft.ts",
+    "editor/image.ts",
   ];
   const hits = files.filter((rel) => /new\s+WebSocket\b/.test(stripComments(read(rel))));
   assert.deepEqual(hits, ["link/transport.ts"], `建连点扩散到：${hits.join(", ")}`);
@@ -393,6 +400,8 @@ test("overlay 运行面不含写死的开发端口常量（T-4.2 产物审计，
     "ops/rundown.ts",
     "ops/feedlist.ts",
     "ops/panels.ts",
+    "preview/main.ts",
+    "editor/main.ts",
   ];
   for (const rel of files) {
     const code = stripComments(read(rel));
@@ -635,6 +644,10 @@ test("stop() 撤掉待触发的重连；link/ 里没有任何常驻循环原语"
     "link/bind.ts",
     "feed/feed.ts",
     "main.ts",
+    "theme/runtime.ts",
+    "theme/stage.ts",
+    "preview/main.ts",
+    "editor/main.ts",
   ]) {
     const code = stripComments(read(rel));
     assert.equal(/\bsetInterval\b/.test(code), false, `${rel} 用了 setInterval`);
@@ -1097,6 +1110,10 @@ test("上屏接线不含 ops 标记，也不画 rundown / 名单正文（AC-A-16
     "link/client.ts",
     "feed/feed.ts",
     "hud/hud.ts",
+    "theme/runtime.ts",
+    "theme/stage.ts",
+    "classic/classic.ts",
+    "preview/main.ts",
   ];
   for (const rel of viewerFiles) {
     const code = stripComments(read(rel));

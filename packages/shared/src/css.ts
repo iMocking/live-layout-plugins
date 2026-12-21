@@ -63,6 +63,8 @@ export function renderTokensCss(tokens: Tokens = TOKENS): string {
       "font",
       Object.fromEntries(Object.entries(tokens.fontStep).map(([k, v]) => [k, px(v)])),
     ),
+    `  --${CSS_PREFIX}-font-display: ${tokens.typeface.display};`,
+    `  --${CSS_PREFIX}-font-body: ${tokens.typeface.body};`,
   );
 
   lines.push(
@@ -93,12 +95,13 @@ export function renderTokensCss(tokens: Tokens = TOKENS): string {
   }
 
   // 组合值只用 var() + color-mix 派生，避免引入第二处色值字面量。
-  const a = (key: AlphaTokenKey) => percentOf(tokens.alpha[key]);
+  // 透明度走 `calc(var(--lh-alpha-*) * 100%)` 而不是烘焙成百分比字面量：主题覆盖
+  // `--lh-alpha-*`（theme/runtime.ts）时派生色随之热改，填底 / 描边的透明度滑杆才真的所见即所得。
   lines.push(`  /* 派生值：只引用上面的令牌，不引入新色值 */`);
   lines.push(`  --${CSS_PREFIX}-ink-fill: var(--${CSS_PREFIX}-color-ink);`);
   for (const { name, color, alpha } of COMPOSED_VARS) {
     lines.push(
-      `  --${CSS_PREFIX}-${name}: color-mix(in srgb, var(--${CSS_PREFIX}-color-${cssName(color)}) ${a(alpha)}, transparent);`,
+      `  --${CSS_PREFIX}-${name}: color-mix(in srgb, var(--${CSS_PREFIX}-color-${cssName(color)}) calc(var(--${CSS_PREFIX}-alpha-${cssName(alpha)}) * 100%), transparent);`,
     );
   }
   lines.push("}", "");
@@ -122,10 +125,6 @@ const COMPOSED_VARS: ReadonlyArray<{
   { name: "degraded-fill", color: "degraded", alpha: "dim" },
   { name: "alert-fill", color: "alert", alpha: "pulse" },
 ]);
-
-export function percentOf(alpha: number): string {
-  return `${Math.round(alpha * 100)}%`;
-}
 
 export function formatPercent(ratio: number): string {
   const pct = ratio * 100;

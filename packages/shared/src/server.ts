@@ -12,3 +12,4 @@
 export * from "./index.js";
 export * from "./config.js";
 export * from "./secrets.js";
+export * from "./theme.js";

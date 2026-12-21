@@ -34,6 +34,8 @@
   --lh-font-lg: 36px;
   --lh-font-xl: 48px;
   --lh-font-xxl: 64px;
+  --lh-font-display: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --lh-font-body: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   --lh-canvas-w: 1920px;
   --lh-canvas-h: 1080px;
   --lh-safe-inset: 5%;
@@ -73,13 +75,13 @@
   --lh-slot-status-z: 5;
   /* 派生值：只引用上面的令牌，不引入新色值 */
   --lh-ink-fill: var(--lh-color-ink);
-  --lh-surface-fill: color-mix(in srgb, var(--lh-color-surface) 62%, transparent);
-  --lh-surface-alt-fill: color-mix(in srgb, var(--lh-color-surface-alt) 62%, transparent);
-  --lh-frame-stroke: color-mix(in srgb, var(--lh-color-primary) 85%, transparent);
-  --lh-hairline-stroke: color-mix(in srgb, var(--lh-color-secondary) 50%, transparent);
-  --lh-glow-soft: color-mix(in srgb, var(--lh-color-glow) 35%, transparent);
-  --lh-glow-pulse: color-mix(in srgb, var(--lh-color-glow) 90%, transparent);
-  --lh-ink-dim-fill: color-mix(in srgb, var(--lh-color-ink-dim) 85%, transparent);
-  --lh-degraded-fill: color-mix(in srgb, var(--lh-color-degraded) 50%, transparent);
-  --lh-alert-fill: color-mix(in srgb, var(--lh-color-alert) 90%, transparent);
+  --lh-surface-fill: color-mix(in srgb, var(--lh-color-surface) calc(var(--lh-alpha-surface) * 100%), transparent);
+  --lh-surface-alt-fill: color-mix(in srgb, var(--lh-color-surface-alt) calc(var(--lh-alpha-surface) * 100%), transparent);
+  --lh-frame-stroke: color-mix(in srgb, var(--lh-color-primary) calc(var(--lh-alpha-stroke) * 100%), transparent);
+  --lh-hairline-stroke: color-mix(in srgb, var(--lh-color-secondary) calc(var(--lh-alpha-dim) * 100%), transparent);
+  --lh-glow-soft: color-mix(in srgb, var(--lh-color-glow) calc(var(--lh-alpha-glow) * 100%), transparent);
+  --lh-glow-pulse: color-mix(in srgb, var(--lh-color-glow) calc(var(--lh-alpha-pulse) * 100%), transparent);
+  --lh-ink-dim-fill: color-mix(in srgb, var(--lh-color-ink-dim) calc(var(--lh-alpha-stroke) * 100%), transparent);
+  --lh-degraded-fill: color-mix(in srgb, var(--lh-color-degraded) calc(var(--lh-alpha-dim) * 100%), transparent);
+  --lh-alert-fill: color-mix(in srgb, var(--lh-color-alert) calc(var(--lh-alpha-pulse) * 100%), transparent);
 }

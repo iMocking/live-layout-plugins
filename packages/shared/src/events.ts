@@ -127,7 +127,18 @@ export type ControlMessage =
   /** 网关 → 发起 hello / save 的那**一条** ops 连接：权威清单投影（绝不广播，DEC-51） */
   | ({ t: "rundown.state" } & RundownStatePayload)
   /** ops → 网关：往**当前生效**的名单文件追加一行（无路径参数、无回执帧，DEC-51） */
-  | { t: "filter.append"; line: string };
+  | { t: "filter.append"; line: string }
+  /** editor → 网关：整份主题（模板 + 风格 + 覆盖）落盘并广播；成功/失败均由网关回 `theme.state` */
+  | { t: "theme.save"; theme: unknown }
+  /** 网关 → 连接：当前生效主题（解析后的 ResolvedTheme）与主题配置；带 reasonCode 表示上次保存被拒 */
+  | {
+      t: "theme.state";
+      rev: number;
+      theme: unknown;
+      config?: unknown;
+      reasonCode?: string;
+      issues?: { path: string; message?: string }[];
+    };
 
 export const CONTROL_TYPES = [
   "session.hello",
@@ -139,6 +150,8 @@ export const CONTROL_TYPES = [
   "rundown.save",
   "rundown.state",
   "filter.append",
+  "theme.save",
+  "theme.state",
 ] as const;
 
 export type ControlType = (typeof CONTROL_TYPES)[number];

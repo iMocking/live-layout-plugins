@@ -34,6 +34,8 @@ export type LogLayer =
   | "rundown"
   /** 不上屏名单的重读与追加（REQ-17 / DEC-51；同上，行内容不进日志） */
   | "filter"
+  /** 主题保存与广播（DEC-61～DEC-64；只报 rev / 模板 / 风格 / 字段路径，主题正文不进日志） */
+  | "theme"
   | "redact"
   | "gateway";
 

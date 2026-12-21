@@ -1,0 +1,448 @@
+/* 主题编辑器界面（editor.html 专用；颜色全部走 tokens.css 的变量，不落任何色值字面） */
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--lh-color-surface);
+  color: var(--lh-color-ink);
+  font-family: var(--lh-font-body);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.lh-editor {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.lh-editor-top {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--lh-color-surface-alt);
+  border-bottom: 1px solid var(--lh-hairline-stroke);
+}
+
+.lh-editor-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.lh-editor-status {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--lh-hairline-stroke);
+  color: var(--lh-color-ink-dim);
+  white-space: nowrap;
+}
+
+.lh-editor-status[data-state="connected"] {
+  color: var(--lh-color-primary);
+  border-color: var(--lh-color-primary);
+}
+
+.lh-editor-status[data-state="degraded"] {
+  color: var(--lh-color-degraded);
+  border-color: var(--lh-color-degraded);
+}
+
+.lh-editor-status[data-state="disconnected"],
+.lh-editor-status[data-state="unconfigured"] {
+  color: var(--lh-color-alert);
+  border-color: var(--lh-color-alert);
+}
+
+.lh-editor-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--lh-color-ink-dim);
+}
+
+.lh-editor-message[data-state="ok"] {
+  color: var(--lh-color-primary);
+}
+
+.lh-editor-message[data-state="error"] {
+  color: var(--lh-color-alert);
+}
+
+.lh-editor-message[data-state="info"] {
+  color: var(--lh-color-degraded);
+}
+
+.lh-editor-actions {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 8px;
+}
+
+.lh-editor-btn {
+  appearance: none;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 12px;
+  border-radius: var(--lh-radius-sm);
+  border: 1px solid var(--lh-hairline-stroke);
+  background: var(--lh-color-surface);
+  color: var(--lh-color-ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lh-editor-btn:hover:not(:disabled) {
+  border-color: var(--lh-color-primary);
+}
+
+.lh-editor-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.lh-editor-btn:focus-visible {
+  outline: 2px solid var(--lh-color-primary);
+  outline-offset: 1px;
+}
+
+.lh-editor-btn--primary {
+  background: var(--lh-color-primary);
+  border-color: var(--lh-color-primary);
+  color: var(--lh-color-surface);
+  font-weight: 600;
+}
+
+.lh-editor-btn--small {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.lh-editor-body {
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 0;
+}
+
+.lh-editor-side {
+  flex: 0 0 400px;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 4px 16px 48px;
+  border-right: 1px solid var(--lh-hairline-stroke);
+  background: var(--lh-color-surface);
+}
+
+.lh-editor-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px;
+  background: var(--lh-surface-alt-fill);
+}
+
+.lh-editor-frame-box {
+  position: relative;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--lh-radius-md);
+  border: 1px solid var(--lh-hairline-stroke);
+  background: linear-gradient(135deg, var(--lh-color-surface-alt), var(--lh-color-surface));
+}
+
+.lh-editor-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  border: 0;
+  transform-origin: 0 0;
+  display: block;
+}
+
+.lh-editor-group {
+  padding: 8px 0 12px;
+  border-bottom: 1px solid var(--lh-hairline-stroke);
+}
+
+.lh-editor-group:last-child {
+  border-bottom: 0;
+}
+
+.lh-editor-group-title {
+  margin: 4px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lh-color-primary);
+}
+
+.lh-editor-group-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--lh-color-ink-dim);
+}
+
+.lh-editor-subtitle {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lh-color-ink-dim);
+}
+
+.lh-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.lh-editor-row--stack {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lh-editor-label {
+  flex: 0 0 104px;
+  color: var(--lh-color-ink-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lh-editor-row--stack .lh-editor-label,
+.lh-editor-media .lh-editor-label {
+  flex: 0 0 auto;
+}
+
+.lh-editor-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lh-editor-card {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  text-align: left;
+  font: inherit;
+  color: var(--lh-color-ink);
+  background: var(--lh-color-surface-alt);
+  border: 1px solid var(--lh-hairline-stroke);
+  border-radius: var(--lh-radius-sm);
+  cursor: pointer;
+}
+
+.lh-editor-card:hover {
+  border-color: var(--lh-color-primary);
+}
+
+.lh-editor-card[aria-pressed="true"] {
+  border-color: var(--lh-color-primary);
+  background: color-mix(in srgb, var(--lh-color-primary) 14%, var(--lh-color-surface-alt));
+}
+
+.lh-editor-card:focus-visible {
+  outline: 2px solid var(--lh-color-primary);
+  outline-offset: 1px;
+}
+
+.lh-editor-card-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lh-editor-card-desc {
+  font-size: 12px;
+  color: var(--lh-color-ink-dim);
+}
+
+.lh-editor-swatches {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lh-editor-preset {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--lh-color-ink);
+  background: var(--lh-color-surface-alt);
+  border: 1px solid var(--lh-hairline-stroke);
+  border-radius: var(--lh-radius-sm);
+  cursor: pointer;
+}
+
+.lh-editor-preset:hover {
+  border-color: var(--lh-color-primary);
+}
+
+.lh-editor-preset[aria-pressed="true"] {
+  border-color: var(--lh-color-primary);
+  background: color-mix(in srgb, var(--lh-color-primary) 14%, var(--lh-color-surface-alt));
+}
+
+.lh-editor-preset:focus-visible {
+  outline: 2px solid var(--lh-color-primary);
+  outline-offset: 1px;
+}
+
+.lh-editor-preset-dots {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.lh-editor-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid var(--lh-hairline-stroke);
+  box-sizing: border-box;
+}
+
+.lh-editor-dot--primary {
+  background: var(--swatch-primary);
+}
+
+.lh-editor-dot--secondary {
+  background: var(--swatch-secondary);
+}
+
+.lh-editor-dot--surface {
+  background: var(--swatch-surface);
+}
+
+.lh-editor-color {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--lh-hairline-stroke);
+  border-radius: var(--lh-radius-sm);
+  background: var(--lh-color-surface-alt);
+  cursor: pointer;
+}
+
+.lh-editor-hex {
+  font-size: 12px;
+  color: var(--lh-color-ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-editor-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--lh-color-primary);
+}
+
+.lh-editor-value {
+  flex: 0 0 60px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--lh-color-ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.lh-editor-input,
+.lh-editor-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--lh-color-ink);
+  background: var(--lh-color-surface-alt);
+  border: 1px solid var(--lh-hairline-stroke);
+  border-radius: var(--lh-radius-sm);
+}
+
+.lh-editor-input:focus-visible,
+.lh-editor-select:focus-visible {
+  outline: 2px solid var(--lh-color-primary);
+  outline-offset: 1px;
+}
+
+.lh-editor-input[data-invalid="true"] {
+  border-color: var(--lh-color-alert);
+}
+
+.lh-editor-media {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.lh-editor-media-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lh-editor-file {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--lh-color-ink-dim);
+}
+
+.lh-editor-thumb {
+  flex: 0 0 auto;
+  max-width: 64px;
+  max-height: 40px;
+  border-radius: var(--lh-radius-sm);
+  border: 1px solid var(--lh-hairline-stroke);
+  object-fit: contain;
+}
+
+.lh-editor-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lh-editor-check input {
+  accent-color: var(--lh-color-primary);
+}
+
+.lh-editor-labels {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lh-editor-label-row {
+  margin-bottom: 0;
+}

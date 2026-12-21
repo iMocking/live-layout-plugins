@@ -21,13 +21,20 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
+  DEFAULT_THEME_CONFIG,
   ENVELOPE_VERSION,
   LOOPBACK_HOST,
+  exampleConfigObject,
+  resolveTheme,
+  toThemeConfig,
+  validateOverlayConfig,
+  validateThemeConfig,
   type Envelope,
   type LinkStatus,
   type MetricMap,
   type SourceContext,
   type SourceKind,
+  type ThemeConfig,
 } from "@soforge/live-layout-shared/server";
 import { loadBootstrap, redactedStatus, type Bootstrap } from "./bootstrap.js";
 import { GatewayLogger, silentLogger, type LogLayer } from "./logging.js";
@@ -39,7 +46,16 @@ import {
   configWriteOrigins,
   type BindTarget,
 } from "./loopback.js";
-import { Hub, type HubClient, type InboundApi, type InboundOutcome } from "./hub.js";
+import {
+  Hub,
+  MAX_CONNECTIONS_PER_VIEW,
+  MAX_UNDECLARED_CONNECTIONS,
+  type HubClient,
+  type InboundApi,
+  type InboundOutcome,
+  type InboundThemeResult,
+  type InboundThemeState,
+} from "./hub.js";
 import { ManualScheduler, StubSource, realScheduler, type Scheduler } from "./stub-source.js";
 import { SourceRegistry, type GatewaySource } from "./sources.js";
 import {
@@ -52,11 +68,12 @@ import {
   type GatewayConfigPatch,
 } from "./runtime-config.js";
 import { auditLines } from "./redact.js";
-import { gatewayPaths, type GatewayPaths } from "./paths.js";
+import { gatewayPaths, readJsonFile, type GatewayPaths } from "./paths.js";
 import {
   appendFilterLine as appendFilterFile,
   readRundownDoc,
   saveRundown as saveRundownFile,
+  writeAtomic,
 } from "./persist.js";
 
 export const WS_PATH = "/ws";
@@ -203,6 +220,22 @@ export async function startGateway(
     now,
     configDir: paths.configDir,
   });
+
+  /**
+   * 主题状态（DEC-61～DEC-64）：`configDoc` 是主题写入时的配置底稿（合法配置取其克隆；
+   * 缺失时用示例配置打底），`themeState` 是当前生效投影（解析后的 ResolvedTheme + 归一化配置 + rev）。
+   * 主题只能经 `theme.save` 改动；`config.apply` 不动 theme 字段。
+   */
+  let configDoc: Record<string, unknown> | undefined = bootstrap.config
+    ? (structuredClone(bootstrap.config) as unknown as Record<string, unknown>)
+    : undefined;
+  let themeState: InboundThemeState = {
+    rev: 0,
+    theme: resolveTheme(bootstrap.config?.theme),
+    config: bootstrap.config?.theme
+      ? toThemeConfig(bootstrap.config.theme)
+      : { ...DEFAULT_THEME_CONFIG },
+  };
 
   const registry = new SourceRegistry({
     giftCoin: effective.giftCoin,
@@ -384,6 +417,85 @@ export async function startGateway(
       });
       return { ok: true };
     },
+
+    /* ---------------- 主题（DEC-61～DEC-64） ---------------- */
+
+    themeState() {
+      return themeState;
+    },
+    saveTheme(theme: unknown): InboundThemeResult {
+      const issues = validateThemeConfig(theme);
+      if (issues.length > 0) {
+        logger.warn("theme", "主题校验未通过", {
+          fields: issues.map((i) => i.path).join(","),
+        });
+        return {
+          ok: false,
+          reasonCode: "invalid-theme",
+          issues: issues.map((i) => ({ path: i.path, message: i.message })),
+        };
+      }
+      const normalized = toThemeConfig(theme as ThemeConfig);
+      // 底稿：有合法配置用它的克隆；没有则现读在盘配置 —— 缺失时用示例配置打底，
+      // 存在但读不动的坏文件**拒绝覆盖**（否则一次主题保存会悄悄抹掉用户手改的配置）
+      let base: Record<string, unknown> | undefined = configDoc
+        ? structuredClone(configDoc)
+        : undefined;
+      if (!base) {
+        const read = readJsonFile(paths.configFile);
+        if (read.ok === false && read.reason !== "missing") {
+          logger.warn("theme", "在盘配置不可读，拒绝用主题写入覆盖", { reason: read.reason });
+          return { ok: false, reasonCode: "config-invalid" };
+        }
+        if (read.ok === true) {
+          const checked = validateOverlayConfig(read.value);
+          if (!checked.ok) {
+            logger.warn("theme", "在盘配置字段非法，拒绝用主题写入覆盖", {
+              fields: checked.issues.map((i) => i.path).join(","),
+            });
+            return {
+              ok: false,
+              reasonCode: "config-invalid",
+              issues: checked.issues.map((i) => ({ path: i.path, message: i.message })),
+            };
+          }
+          base = structuredClone(read.value) as Record<string, unknown>;
+        } else {
+          base = exampleConfigObject();
+        }
+      }
+      const doc = base;
+      doc.theme = normalized;
+      const verdict = validateOverlayConfig(doc);
+      if (!verdict.ok) {
+        return {
+          ok: false,
+          reasonCode: "config-invalid",
+          issues: verdict.issues.map((i) => ({ path: i.path, message: i.message })),
+        };
+      }
+      const wrote = writeAtomic(paths.configFile, `${JSON.stringify(doc, null, 2)}\n`);
+      if (!wrote.ok) {
+        logger.warn("theme", "主题写盘失败", {
+          reasonCode: wrote.reasonCode,
+          detail: wrote.detail,
+        });
+        return { ok: false, reasonCode: wrote.reasonCode };
+      }
+      configDoc = doc;
+      themeState = {
+        rev: themeState.rev + 1,
+        theme: resolveTheme(normalized),
+        config: normalized,
+      };
+      logger.info("theme", "主题已写入本机配置", {
+        rev: themeState.rev,
+        template: normalized.template,
+        style: normalized.style,
+        bytes: wrote.bytes,
+      });
+      return { ok: true, state: themeState };
+    },
   };
 
   /* ---------------- HTTP ---------------- */
@@ -421,8 +533,8 @@ export async function startGateway(
       },
       transport: {
         connections: clients.size,
-        perView: 1,
-        undeclaredBudget: 2,
+        perView: MAX_CONNECTIONS_PER_VIEW,
+        undeclaredBudget: MAX_UNDECLARED_CONNECTIONS,
         // 配置写准入的本机来源白名单（REQ-47 / AC-A-54）：成员与含义的唯一来源是
         // loopback.ts 的 CONFIG_WRITE_ORIGINS，这里只是把它现算出来给本机看，别再抄一份
         configOrigins: [...configWriteOrigins(served.port, served.host)],

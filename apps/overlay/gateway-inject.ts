@@ -49,7 +49,7 @@ export interface GatewayInjection {
 }
 
 /**
- * 组装注入行。三枚 HTML 入口共用同一个值（主页 / 探针 / 本机层连的是同一个网关）。
+ * 组装注入行。各 HTML 入口共用同一个值（主页 / 探针 / 本机层 / 主题预览 / 编辑器连的是同一个网关）。
  * 值经 `JSON.stringify` 转义：这里只有本机端口，但注入语句的形制应当与「将来值可能来自外部」一致。
  */
 export function gatewayInjection(env: Record<string, string | undefined>): GatewayInjection {

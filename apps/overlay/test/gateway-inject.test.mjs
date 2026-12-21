@@ -7,7 +7,7 @@
  *  ② **端口出现第二份真相**：注入串里抄死一个数字，或 `--gateway-port` 没转发过来，于是横幅、
  *     注入位、`/status` 三处给出不同地址——用户照横幅填却连不上页面连的那台。
  *
- * 判据分三面：纯函数（配置期形制）／源文本接线（钩子与转发确实在位）／产物面（三枚入口真带上）。
+ * 判据分三面：纯函数（配置期形制）／源文本接线（钩子与转发确实在位）／产物面（各入口真带上）。
  * 产物那条**先断新鲜度**再看内容：`dist/` 在 .gitignore 里，比配置源旧的产物会制造假绿，
  * 那种绿不算证据（口径同 apps/overlay/test/ops-entry.test.mjs 的「先断文件数下限」）。
  * 注入串是否撞产物纯净性的禁列，已在写码前用 `test/bundle-purity.test.mjs` 的真谓词实测（读数在回报）。
@@ -98,7 +98,7 @@ test("注入位与运行期解析闭环：同一个串经 resolveGatewayUrl 原�
   assert.equal(tag.split('"').length - 1, 2, "注入行的引号数量变了，值没被 JSON 转义");
   // D2 · `/ws` 词尾三处对齐（源文本对表）——这句才是 gateway-inject.ts 文件头声称的「按源文本机检」的本体。
   // 网关按 apps/gateway/src/server.ts 的 WS_PATH 拒升级（`if (path !== WS_PATH)`），注入位与运行期
-  // 各拼一份字面；换值时六道门全绿而三枚入口集体指错路径，所以这里把三处钉成同一个串。
+  // 各拼一份字面；换值时六道门全绿而各入口集体指错路径，所以这里把三处钉成同一个串。
   const decl = (text, name, where) => {
     const hit = new RegExp(`export const ${name} = "([^"]+)";`).exec(text);
     assert.ok(hit, `${where} 里读不出 export const ${name} = "…";（声明形制变了，对表要一起改）`);
@@ -118,7 +118,7 @@ test("注入位与运行期解析闭环：同一个串经 resolveGatewayUrl 原�
   assert.equal(
     inject.GATEWAY_WS_PATH,
     serverPath,
-    "注入位的路径与网关不一致：三枚入口会集体连到没人监听的词尾",
+    "注入位的路径与网关不一致：各入口会集体连到没人监听的词尾",
   );
   // 对照臂：上面两条是「相等」，值本身若是空串照样恒等——用形制断言堵掉这个空转
   assert.match(
@@ -145,7 +145,7 @@ test("vite 配置与 dev 脚本确实接线（钩子在 plugins 里、端口从 
   for (const needle of needles) {
     assert.equal(config.includes(needle), true, `vite.config.ts 缺 ${needle}：注入这条路断了`);
   }
-  // 三枚入口共用同一条钩子：函数体里不出现任何入口名（写了就是第二份入口清单，新页会静默漏注入）
+  // 各入口共用同一条钩子：函数体里不出现任何入口名（写了就是第二份入口清单，新页会静默漏注入）
   const pluginBody = config.slice(config.indexOf("function injectGatewayEndpoint"));
   assert.equal(
     /\.html/.test(pluginBody.slice(0, pluginBody.indexOf("export default"))),
@@ -213,7 +213,7 @@ test("env 缺省时注入指默认端口；构建脚本自己从不转发端口�
   assert.equal(/LH_GATEWAY_PORT/.test("LH_GATEWAY_PORT=9123 vite build"), true, "抓转发的谓词失效");
 });
 
-test("产物面：三枚入口 HTML 都带上注入行，且排在模块脚本之前（dev 与 build 同一条钩子）", () => {
+test("产物面：各入口 HTML 都带上注入行，且排在模块脚本之前（dev 与 build 同一条钩子）", () => {
   const missing = entryHtmlNames().filter((name) => !existsSync(join(DIST, name)));
   assert.deepEqual(
     missing,
@@ -221,7 +221,7 @@ test("产物面：三枚入口 HTML 都带上注入行，且排在模块脚本�
     `dist/overlay 缺 ${missing.join(", ")}——先跑 npm run build:overlay`,
   );
   const expected = inject.gatewayInjection(process.env).tag;
-  // 新鲜度的分母必须含**三枚入口源**：只比 vite.config.ts / gateway-inject.ts 时，单改
+  // 新鲜度的分母必须含**全部入口源**：只比 vite.config.ts / gateway-inject.ts 时，单改
   // `ops.html` 不会让下面的「注入位次早于模块脚本」「CR=0」响——它们会拿旧产物判绿。
   const sources = [
     CONFIG_PATH,

@@ -108,6 +108,15 @@ export const motionTokens = Object.freeze({
   fps: 30,
 });
 
+/**
+ * 字体族令牌（REQ-4 / 主题编辑）：显示字（标题、徽标）与正文字。
+ * 只写字体栈，不写色值；主题编辑器可覆盖这两项（写入本机配置的 overrides.fonts）。
+ */
+export const typefaceTokens = Object.freeze({
+  display: '"Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif',
+  body: '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif',
+});
+
 /** 画布令牌：v1 只有 16:9 横屏（REQ-5 / REQ-7 / DEC-4） */
 export const canvasTokens = Object.freeze({
   width: 1920,
@@ -131,10 +140,220 @@ export const TOKENS = Object.freeze({
   radius: radiusTokens,
   offset: offsetTokens,
   fontStep: fontStepTokens,
+  typeface: typefaceTokens,
   motion: motionTokens,
   canvas: canvasTokens,
   safeInset: SAFE_INSET,
 });
+
+/**
+ * 一套风格预设可覆盖的令牌子集（不含 probeBorder：探针是测量基准，不跟皮肤漂）。
+ * 六套预设的色值全部只写在这里（tokens.ts 是颜色豁免面），`theme.ts` 只读不抄。
+ */
+export interface StylePresetTokens {
+  color: Readonly<
+    Record<
+      | "primary"
+      | "secondary"
+      | "glow"
+      | "ink"
+      | "inkDim"
+      | "surface"
+      | "surfaceAlt"
+      | "degraded"
+      | "alert",
+      string
+    >
+  >;
+  alpha: Readonly<Record<"surface" | "stroke" | "glow" | "dim" | "scrim" | "pulse", number>>;
+  radius: Readonly<Record<"sm" | "md" | "lg" | "xl", number>>;
+  lineWidth: Readonly<Record<"hairline" | "thin" | "base" | "frame", number>>;
+  fonts: Readonly<Record<"display" | "body", string>>;
+}
+
+export const STYLE_PRESET_KEYS = ["cute", "tech", "warm", "game", "cyber", "ink"] as const;
+export type StylePresetKey = (typeof STYLE_PRESET_KEYS)[number];
+
+/**
+ * 六套内置风格预设（cute 可爱 / tech 科技 / warm 温馨 / game 游戏 / cyber 赛博 / ink 水墨）。
+ * 全是静态令牌组合，不含任何运行时逻辑；用户主题以「预设 + 逐项覆盖」表示（theme.ts 的 resolveTheme）。
+ */
+export const STYLE_PRESET_TOKENS: Readonly<Record<StylePresetKey, StylePresetTokens>> =
+  Object.freeze({
+    cute: Object.freeze({
+      color: Object.freeze({
+        primary: "#7CC7FF",
+        secondary: "#FF9EC4",
+        glow: "#BFE9FF",
+        ink: "#2B3A67",
+        inkDim: "#5B6C9A",
+        surface: "#F4FAFF",
+        surfaceAlt: "#DCEFFF",
+        degraded: "#FFB54D",
+        alert: "#FF6B8A",
+      }),
+      alpha: Object.freeze({
+        surface: 0.92,
+        stroke: 0.85,
+        glow: 0.4,
+        dim: 0.65,
+        scrim: 0.18,
+        pulse: 0.9,
+      }),
+      radius: Object.freeze({ sm: 10, md: 18, lg: 28, xl: 40 }),
+      lineWidth: Object.freeze({ hairline: 1, thin: 2, base: 3, frame: 4 }),
+      fonts: Object.freeze({
+        display: '"YouYuan", "Yuanti SC", "Microsoft YaHei", "PingFang SC", sans-serif',
+        body: '"Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif',
+      }),
+    }),
+    tech: Object.freeze({
+      color: Object.freeze({
+        primary: "#3AA0FF",
+        secondary: "#38E1C4",
+        glow: "#8CD4FF",
+        ink: "#F0F7FF",
+        inkDim: "#9DB6D6",
+        surface: "#081426",
+        surfaceAlt: "#12284A",
+        degraded: "#FFC24B",
+        alert: "#FF5A6E",
+      }),
+      alpha: Object.freeze({
+        surface: 0.72,
+        stroke: 0.85,
+        glow: 0.35,
+        dim: 0.55,
+        scrim: 0.28,
+        pulse: 0.9,
+      }),
+      radius: Object.freeze({ sm: 4, md: 8, lg: 12, xl: 18 }),
+      lineWidth: Object.freeze({ hairline: 1, thin: 2, base: 3, frame: 4 }),
+      fonts: Object.freeze({
+        display: '"Bahnschrift", "Segoe UI", "Microsoft YaHei", sans-serif',
+        body: '"Segoe UI", "Microsoft YaHei", system-ui, sans-serif',
+      }),
+    }),
+    warm: Object.freeze({
+      color: Object.freeze({
+        primary: "#FFB56B",
+        secondary: "#FF8FA3",
+        glow: "#FFE0B2",
+        ink: "#4A3426",
+        inkDim: "#8A6A55",
+        surface: "#FFF7EE",
+        surfaceAlt: "#FFE6CF",
+        degraded: "#F2A23A",
+        alert: "#E8596B",
+      }),
+      alpha: Object.freeze({
+        surface: 0.9,
+        stroke: 0.8,
+        glow: 0.35,
+        dim: 0.65,
+        scrim: 0.2,
+        pulse: 0.9,
+      }),
+      radius: Object.freeze({ sm: 10, md: 16, lg: 24, xl: 34 }),
+      lineWidth: Object.freeze({ hairline: 1, thin: 2, base: 3, frame: 4 }),
+      fonts: Object.freeze({
+        display: '"KaiTi", "STKaiti", "Microsoft YaHei", serif',
+        body: '"Microsoft YaHei", "PingFang SC", sans-serif',
+      }),
+    }),
+    game: Object.freeze({
+      color: Object.freeze({
+        primary: "#FFD23F",
+        secondary: "#7C4DFF",
+        glow: "#FFE985",
+        ink: "#FFF9E8",
+        inkDim: "#C8BCA8",
+        surface: "#1B1230",
+        surfaceAlt: "#2C1F52",
+        degraded: "#FF9F1C",
+        alert: "#FF4D6D",
+      }),
+      alpha: Object.freeze({
+        surface: 0.8,
+        stroke: 0.9,
+        glow: 0.4,
+        dim: 0.6,
+        scrim: 0.32,
+        pulse: 0.95,
+      }),
+      radius: Object.freeze({ sm: 4, md: 8, lg: 14, xl: 20 }),
+      lineWidth: Object.freeze({ hairline: 1, thin: 2, base: 3, frame: 5 }),
+      fonts: Object.freeze({
+        display: '"Impact", "Arial Black", "Microsoft YaHei", sans-serif',
+        body: '"Microsoft YaHei", "Segoe UI", sans-serif',
+      }),
+    }),
+    /** 赛博风 = 默认设计令牌本身（既有 HUD 的出厂主题） */
+    cyber: Object.freeze({
+      color: Object.freeze({
+        primary: colorTokens.primary,
+        secondary: colorTokens.secondary,
+        glow: colorTokens.glow,
+        ink: colorTokens.ink,
+        inkDim: colorTokens.inkDim,
+        surface: colorTokens.surface,
+        surfaceAlt: colorTokens.surfaceAlt,
+        degraded: colorTokens.degraded,
+        alert: colorTokens.alert,
+      }),
+      alpha: Object.freeze({
+        surface: alphaTokens.surface,
+        stroke: alphaTokens.stroke,
+        glow: alphaTokens.glow,
+        dim: alphaTokens.dim,
+        scrim: alphaTokens.scrim,
+        pulse: alphaTokens.pulse,
+      }),
+      radius: Object.freeze({
+        sm: radiusTokens.sm,
+        md: radiusTokens.md,
+        lg: radiusTokens.lg,
+        xl: radiusTokens.xl,
+      }),
+      lineWidth: Object.freeze({
+        hairline: lineWidthTokens.hairline,
+        thin: lineWidthTokens.thin,
+        base: lineWidthTokens.base,
+        frame: lineWidthTokens.frame,
+      }),
+      fonts: Object.freeze({
+        display: typefaceTokens.display,
+        body: typefaceTokens.body,
+      }),
+    }),
+    ink: Object.freeze({
+      color: Object.freeze({
+        primary: "#2F3542",
+        secondary: "#7A5C45",
+        glow: "#A8A29A",
+        ink: "#1E222A",
+        inkDim: "#5E6470",
+        surface: "#F5F1E8",
+        surfaceAlt: "#E5DFD2",
+        degraded: "#B0895A",
+        alert: "#A63D40",
+      }),
+      alpha: Object.freeze({
+        surface: 0.88,
+        stroke: 0.75,
+        glow: 0.25,
+        dim: 0.62,
+        scrim: 0.16,
+        pulse: 0.85,
+      }),
+      radius: Object.freeze({ sm: 2, md: 4, lg: 8, xl: 12 }),
+      lineWidth: Object.freeze({ hairline: 1, thin: 2, base: 2, frame: 3 }),
+      fonts: Object.freeze({
+        display: '"KaiTi", "STKaiti", "FangSong", "Microsoft YaHei", serif',
+        body: '"FangSong", "KaiTi", "Microsoft YaHei", serif',
+      }),
+    }),
+  });
 
 export type ColorTokenKey = keyof typeof colorTokens;
 export type AlphaTokenKey = keyof typeof alphaTokens;

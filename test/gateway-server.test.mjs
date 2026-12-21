@@ -23,7 +23,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { WebSocket } from "ws";
-import { ENVELOPE_VERSION, toEnvelope } from "@soforge/live-layout-shared/server";
+import { ENVELOPE_VERSION, resolveTheme, toEnvelope } from "@soforge/live-layout-shared/server";
 import {
   CLOSE_POLICY,
   CONFIG_WRITE_ORIGINS,
@@ -218,7 +218,7 @@ const chatMessage = (text, tag) =>
  * 1. 握手 / 快照对齐（重连补历史）
  * ------------------------------------------------------------------ */
 
-test("真 socket：hello 谈定视图、补发快照，下一条实时事件的 seq 紧接快照之后", async () => {
+test("真 socket：hello 谈定视图、补发快照与主题，下一条实时事件的 seq 紧接主题帧之后", async () => {
   const { gw, port } = await boot();
   gw.hub.broadcastEvent(chatMessage("握手前的弹幕", "before"));
 
@@ -240,9 +240,18 @@ test("真 socket：hello 谈定视图、补发快照，下一条实时事件的 
   );
   assert.equal(typeof snapshot.payload.link.state, "string", "快照要带链路状态");
 
+  // 握手回执里第二条是 theme.state（DEC-61）：上屏面渲染前要先拿到当前主题
+  const themeFrame = await waitFrame(rec, "theme.state");
+  assert.equal(themeFrame.seq, snapshot.seq + 1, "主题帧紧接快照之后");
+  assert.equal(themeFrame.payload.rev, 0);
+  assert.equal(themeFrame.payload.theme.template, "cyber");
+  assert.equal(themeFrame.payload.theme.style, "cyber");
+  assert.equal(themeFrame.payload.theme.colors.primary, resolveTheme().colors.primary);
+  assert.deepEqual(themeFrame.payload.config, { template: "cyber", style: "cyber" });
+
   gw.hub.broadcastEvent(chatMessage("握手后的弹幕", "after"));
   const liveFrame = await waitFrame(rec, "chat.cmd");
-  assert.equal(liveFrame.seq, snapshot.seq + 1, "客户端据此判定「没漏帧」");
+  assert.equal(liveFrame.seq, themeFrame.seq + 1, "客户端据此判定「没漏帧」");
   assert.equal(liveFrame.payload.text, "握手后的弹幕");
 
   const body = await status(port);
@@ -717,16 +726,28 @@ test("真 socket：整条桩时间线上屏，两个视图收到同一序列；�
   await waitFrame(overlay.rec, "session.end");
   await waitFrame(ops.rec, "session.end");
 
-  // `session.snapshot` 是握手期的独立快照；`rundown.state` 是**只单播给本机层**的权威投影
-  // （DEC-51 定稿），二者都不属于「同一事实喂两视图」的那条流，比较前先各自摘掉。
-  // 摘掉的口径不是放宽：下面立刻用「ops 恰一条 / overlay 零条」把这条差异单独钉死。
+  // `session.snapshot` / `theme.state` 是握手期的独立回执；`rundown.state` 是**只单播给本机层**
+  // 的权威投影（DEC-51 定稿），三者都不属于「同一事实喂两视图」的那条流，比较前先各自摘掉。
+  // 摘掉的口径不是放宽：下面立刻用「ops 恰一条 rundown.state / overlay 零条」与
+  // 「两视图各恰一条同内容的 theme.state」把这两类差异单独钉死。
   const stream = (rec) =>
-    rec.frames.filter((f) => f.type !== "session.snapshot" && f.type !== "rundown.state");
+    rec.frames.filter(
+      (f) =>
+        f.type !== "session.snapshot" && f.type !== "rundown.state" && f.type !== "theme.state",
+    );
   const overlayTypes = stream(overlay.rec).map((f) => f.type);
   assert.deepEqual(
     stream(ops.rec).map((f) => f.type),
     overlayTypes,
     "同一事实喂两个视图，顺序与条数都必须一致（REQ-25）",
+  );
+  const themeFrames = (rec) => rec.frames.filter((f) => f.type === "theme.state");
+  assert.equal(themeFrames(overlay.rec).length, 1, "overlay 握手补一条当前主题");
+  assert.equal(themeFrames(ops.rec).length, 1, "ops 握手同样补一条当前主题");
+  assert.deepEqual(
+    themeFrames(ops.rec)[0].payload,
+    themeFrames(overlay.rec)[0].payload,
+    "两视图拿到的是同一份主题投影",
   );
   const stateFrames = (rec) => rec.frames.filter((f) => f.type === "rundown.state");
   assert.equal(
@@ -754,8 +775,8 @@ test("真 socket：整条桩时间线上屏，两个视图收到同一序列；�
   }
   assert.deepEqual(
     stream(overlay.rec).map((f) => f.seq),
-    stream(overlay.rec).map((_, i) => i + 2),
-    "快照之后的每帧按连接内连续 seq 送达（客户端据此判漏帧）",
+    stream(overlay.rec).map((_, i) => i + 3),
+    "快照(1)与主题(2)之后的每帧按连接内连续 seq 送达（客户端据此判漏帧）",
   );
   assert.equal(
     overlayTypes.filter((t) => t === "link.status").length >= 2,

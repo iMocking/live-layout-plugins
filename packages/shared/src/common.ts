@@ -6,8 +6,8 @@
 export const SOURCE_KINDS = ["stub", "open", "enhancer"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
-/** 视图种类（docs/03 T-1.2 `session.hello` 声明视图，DEC-2 物理分区） */
-export const VIEW_KINDS = ["overlay", "ops"] as const;
+/** 视图种类（docs/03 T-1.2 `session.hello` 声明视图，DEC-2 物理分区；preview/editor 见 DEC-61） */
+export const VIEW_KINDS = ["overlay", "ops", "preview", "editor"] as const;
 export type ViewKind = (typeof VIEW_KINDS)[number];
 
 /**

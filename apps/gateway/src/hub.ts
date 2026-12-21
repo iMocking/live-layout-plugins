@@ -27,6 +27,7 @@ import {
   CONTROL_TYPES,
   ENVELOPE_VERSION,
   SUPPORTED_ENVELOPE_VERSIONS,
+  VIEW_KINDS,
   classifyEnvelope,
   toEnvelope,
   type ConfigIssue,
@@ -49,17 +50,18 @@ export const MAX_CONNECTIONS_PER_VIEW = 1;
 /** 未声明 hello 的连接上限（探针、测试、刚握手到一半的页面） */
 export const MAX_UNDECLARED_CONNECTIONS = 2;
 
-/** 过来源门槛的三枚上行写帧（帧种同时决定日志层名与原因码前缀，一处对齐） */
-type WriteFrameKind = "config" | "rundown" | "filter";
+/** 过来源门槛的四枚上行写帧（帧种同时决定日志层名与原因码前缀，一处对齐） */
+type WriteFrameKind = "config" | "rundown" | "filter" | "theme";
 
 /**
- * 帧种 → 被来源拒时走哪条计数。三条**分列**而不是共用 `configRejectedOrigin`（DEC-51 第 4 项）：
+ * 帧种 → 被来源拒时走哪条计数。各帧种**分列**而不是共用 `configRejectedOrigin`（DEC-51 第 4 项）：
  * 共用之后「配置写不进去」与「清单写不进去」在状态端点上是同一个数，排障时无法分流。
  */
 const ORIGIN_COUNTERS = {
   config: "configRejectedOrigin",
   rundown: "rundownRejectedOrigin",
   filter: "filterRejectedOrigin",
+  theme: "themeRejectedOrigin",
 } as const satisfies Record<WriteFrameKind, keyof HubCounters>;
 
 /** 拒绝文案里的帧种名（日志与状态面都只到这里为止，载荷正文一律不进） */
@@ -67,6 +69,7 @@ const FRAME_LABEL: Record<WriteFrameKind, string> = {
   config: "配置",
   rundown: "清单",
   filter: "名单",
+  theme: "主题",
 };
 
 export interface HubClient {
@@ -131,6 +134,15 @@ export interface HubCounters {
   filterAppended: number;
   filterRejected: number;
   filterRejectedOrigin: number;
+  /**
+   * 主题保存（DEC-61～DEC-64）：`themeSaved` 只在落盘成功后 +1；被拒分两列 ——
+   * `themeRejected` 是主题形状/取值不合法，`themeRejectedOrigin` 是来源不在本机白名单。
+   * `themeStatesSent` = 发出去的 `theme.state` 帧数（广播一次记 1，单播每帧记 1）。
+   */
+  themeSaved: number;
+  themeRejected: number;
+  themeRejectedOrigin: number;
+  themeStatesSent: number;
   pinsApplied: number;
   pinsUnknownRef: number;
   heartbeatsSent: number;
@@ -180,6 +192,17 @@ export type InboundRundownResult =
 
 export type InboundAppendResult = { ok: true } | { ok: false; reasonCode: string; detail: string };
 
+/** 当前生效主题的状态投影（解析后的 ResolvedTheme + 持久化的 ThemeConfig + 修订号） */
+export interface InboundThemeState {
+  rev: number;
+  theme: unknown;
+  config?: unknown;
+}
+
+export type InboundThemeResult =
+  | { ok: true; state: InboundThemeState }
+  | { ok: false; reasonCode: string; issues?: { path: string; message?: string }[] };
+
 export interface InboundApi {
   applyConfig(patch: GatewayConfigPatch): Promise<InboundConfigResult>;
   pin(refId: string): InboundPinResult;
@@ -189,6 +212,10 @@ export interface InboundApi {
   saveRundown(rev: unknown, items: unknown): InboundRundownResult;
   /** 往当前生效的名单文件追加一行，随后重读名单（载荷里没有路径参数） */
   appendFilterLine(line: unknown): InboundAppendResult;
+  /** 当前生效主题（握手时补发 `theme.state`）；旧夹具没接这一项时握手跳过主题帧 */
+  themeState?(): InboundThemeState;
+  /** 主题校验 → 落盘 → 返回新状态；成功由 Hub 广播，失败由 Hub 单播回执 */
+  saveTheme?(theme: unknown): InboundThemeResult;
 }
 
 export type InboundOutcome =
@@ -197,6 +224,7 @@ export type InboundOutcome =
   | { kind: "config"; ok: boolean }
   | { kind: "rundown"; ok: boolean; reasonCode?: string }
   | { kind: "filter-append"; ok: boolean; reasonCode?: string }
+  | { kind: "theme"; ok: boolean; reasonCode?: string }
   | { kind: "pin"; ok: boolean }
   | { kind: "ignored"; reason: string }
   | { kind: "malformed"; reason: string };
@@ -227,6 +255,10 @@ function zeroCounters(): HubCounters {
     filterAppended: 0,
     filterRejected: 0,
     filterRejectedOrigin: 0,
+    themeSaved: 0,
+    themeRejected: 0,
+    themeRejectedOrigin: 0,
+    themeStatesSent: 0,
     pinsApplied: 0,
     pinsUnknownRef: 0,
     heartbeatsSent: 0,
@@ -520,7 +552,7 @@ export class Hub {
     if (envelope.type === "session.hello") return this.applyHello(client, envelope, api);
 
     if (envelope.type === "config.apply") {
-      // 来源门槛见 admitWriteOrigin（三条写帧共用同一条判定，计数按帧种分列）
+      // 来源门槛见 admitWriteOrigin（四条写帧共用同一条判定，计数按帧种分列）
       if (!this.admitWriteOrigin(client, "config")) return { kind: "config", ok: false };
       const patch = (envelope.payload as { patch?: GatewayConfigPatch }).patch ?? {};
       const result = await api.applyConfig(patch);
@@ -605,6 +637,60 @@ export class Hub {
       return { kind: "filter-append", ok: false, reasonCode: result.reasonCode };
     }
 
+    /* ---------------- 主题保存（DEC-61～DEC-64） ---------------- */
+
+    if (envelope.type === "theme.save") {
+      const payload = envelope.payload as { theme?: unknown };
+      // 与其余写帧同一条来源门槛；被拒时不发下行帧（与 rundown 同理由）
+      if (!this.admitWriteOrigin(client, "theme")) {
+        return { kind: "theme", ok: false, reasonCode: "origin" };
+      }
+      if (typeof api.saveTheme !== "function") {
+        this.counters.themeRejected += 1;
+        this.noteError("theme-api-missing", "入站 API 未接 saveTheme：主题写盘通道没有接线");
+        this.log.warn("theme", "主题保存被忽略：写盘通道未接线", { clientId });
+        return { kind: "theme", ok: false, reasonCode: "api-missing" };
+      }
+      const result = api.saveTheme(payload.theme);
+      if (result.ok) {
+        this.counters.themeSaved += 1;
+        this.log.info("theme", "主题已保存并广播", { clientId, rev: result.state.rev });
+        const broadcast: Record<string, unknown> = {
+          rev: result.state.rev,
+          theme: result.state.theme,
+        };
+        if (result.state.config !== undefined) broadcast.config = result.state.config;
+        this.counters.themeStatesSent += 1;
+        this.broadcastControl("theme.state", broadcast);
+        return { kind: "theme", ok: true };
+      }
+      this.counters.themeRejected += 1;
+      const paths = (result.issues ?? []).map((i) => i.path).join(",");
+      this.noteError(`theme-${result.reasonCode}`, paths || result.reasonCode);
+      this.log.warn("theme", "主题保存被拒绝", {
+        clientId,
+        reasonCode: result.reasonCode,
+        fields: paths,
+      });
+      // 来源已过门槛：被拒也单播回**当前生效**状态 + 原因码 + 字段路径，编辑器据此回滚显示
+      if (typeof api.themeState === "function") {
+        const current = api.themeState();
+        const ack: Record<string, unknown> = {
+          rev: current.rev,
+          theme: current.theme,
+          reasonCode: result.reasonCode,
+          issues: (result.issues ?? []).map((i) => ({
+            path: i.path,
+            message: i.message ?? "",
+          })),
+        };
+        if (current.config !== undefined) ack.config = current.config;
+        this.counters.themeStatesSent += 1;
+        this.sendDirect(client, "theme.state", ack, client.seq + 1);
+      }
+      return { kind: "theme", ok: false, reasonCode: result.reasonCode };
+    }
+
     if (envelope.type === "action.pin") {
       const refId = String((envelope.payload as { refId?: unknown }).refId ?? "");
       const pinned = api.pin(refId);
@@ -631,7 +717,7 @@ export class Hub {
   }
 
   /**
-   * 三枚写帧共用的**帧级**来源门槛（REQ-47 / AC-A-54 的复用面）：判定与名单装配都取自
+   * 四条写帧共用的**帧级**来源门槛（REQ-47 / AC-A-54 的复用面）：判定与名单装配都取自
    * `loopback.ts`，缺 `Origin` 头仍按放行（本机脚本面，DEC-37 更新段定的边界不改）。
    * 拒绝只计本帧种的 origin 计数（DEC-51 第 4 项：并进 `configRejectedOrigin` 会让
    * 「配置改不动」与「清单存不下来」在状态端点上读成同一件事），并且**不动连接** ——
@@ -688,13 +774,15 @@ export class Hub {
 
   private applyHello(client: HubClient, envelope: Envelope, api: InboundApi): InboundOutcome {
     const payload = envelope.payload as { view?: unknown; v?: unknown };
-    const view = payload.view === "overlay" || payload.view === "ops" ? payload.view : null;
+    const view = (VIEW_KINDS as readonly string[]).includes(String(payload.view))
+      ? (payload.view as ViewKind)
+      : null;
     const declaredVersion =
       typeof payload.v === "number" && Number.isFinite(payload.v) ? payload.v : null;
 
     if (view === null) {
       this.counters.helloMissing += 1;
-      this.noteError("hello-view", "session.hello 的 view 不是 overlay / ops");
+      this.noteError("hello-view", `session.hello 的 view 不是 ${VIEW_KINDS.join(" / ")}`);
       this.log.warn("transport.ws", "握手的 view 无法识别，按未声明处理", { clientId: client.id });
     } else {
       this.anonymous.delete(client.id);
@@ -716,6 +804,15 @@ export class Hub {
     const snapshotSeq = client.seq + 1;
     const snapshot = this.snapshotPayloadFor(client.id, snapshotSeq);
     this.sendDirect(client, "session.snapshot", snapshot, snapshotSeq);
+    // 主题状态：所有视图握手都补一条 `theme.state`（上屏面在渲染前要拿到当前主题）。
+    // 与快照同口径走 sendDirect、seq 紧接快照；旧夹具的 api 没接 themeState 时跳过。
+    if (typeof api.themeState === "function") {
+      const state = api.themeState();
+      const themePayload: Record<string, unknown> = { rev: state.rev, theme: state.theme };
+      if (state.config !== undefined) themePayload.config = state.config;
+      this.counters.themeStatesSent += 1;
+      this.sendDirect(client, "theme.state", themePayload, client.seq + 1);
+    }
     // ops 握手后再补一条 rundown.state（DEC-51 定稿第 2 项：下行只给这一条 ops 连接，绝不广播、
     // 绝不进环形缓冲）。overlay 永远拿不到 —— 清单文本进观众可见层的通路就断在这里。
     // 这里**不套来源门槛**：来源名单管的是「改得动本机配置」，而 ops 本就是本机操作者界面，
