@@ -9,7 +9,7 @@
  * - `pinText` 特赦保留中文标签、不放图标（混合形态：六格图标 + 一格文本），
  *   所以这张表恰好六项 —— frame-static.test.mjs 按「表键集 = 默认白名单去掉 pinText」锁住它。
  */
-import type { MetricKey } from "@live-layout/shared";
+import type { MetricKey } from "@soforge/live-layout-shared";
 
 /** 一枚图标 = 主描线（2u）+ 可选细部（1u）；两组都只由 currentColor 取色 */
 export interface MetricIcon {

@@ -1,5 +1,5 @@
 import { defineConfig, type Plugin } from "vite";
-import { DEFAULT_PORTS, LOOPBACK_HOST } from "@live-layout/shared";
+import { DEFAULT_PORTS, LOOPBACK_HOST } from "@soforge/live-layout-shared";
 import { gatewayInjection } from "./gateway-inject.ts";
 
 // base 构建期可配（REQ-30 / DEC-23）：npm run build:overlay -- --base=/overlay/ 或 OVERLAY_BASE=/overlay/

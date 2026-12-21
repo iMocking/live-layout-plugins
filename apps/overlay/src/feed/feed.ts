@@ -18,7 +18,7 @@ import {
   isGiftQualified,
   isOverlayEventType,
   type Normalized,
-} from "@live-layout/shared";
+} from "@soforge/live-layout-shared";
 
 /**
  * 观众可见层的滚动窗口条数。与 `packages/shared/src/config.ts` 里 `feed.maxItems` 的示例值

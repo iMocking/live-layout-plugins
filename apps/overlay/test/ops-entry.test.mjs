@@ -99,7 +99,7 @@ function entryScripts(htmlAbs) {
   return out;
 }
 
-/** 从一枚 HTML 入口出发，沿相对说明符跟到闭包；bare 说明符（@live-layout/shared）不算成本地图 */
+/** 从一枚 HTML 入口出发，沿相对说明符跟到闭包；bare 说明符（@soforge/live-layout-shared）不算成本地图 */
 function moduleGraph(htmlAbs) {
   const seen = new Set();
   const unresolved = [];

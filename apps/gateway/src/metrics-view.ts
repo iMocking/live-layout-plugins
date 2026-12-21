@@ -13,7 +13,7 @@ import {
   ENHANCER_ONLY_KEYS,
   type MetricMap,
   type Normalized,
-} from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
 import { isGiftQualified } from "./timeline.js";
 
 export interface MetricsState {

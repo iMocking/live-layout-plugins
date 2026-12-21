@@ -1,5 +1,5 @@
 /**
- * `@live-layout/shared/dev` —— 开发期入口（scripts/ 与 test/ 专用）
+ * `@soforge/live-layout-shared/dev` —— 开发期入口（scripts/ 与 test/ 专用）
  *
  * 仓库扫描规则表（`scan-rules.ts`）是**开发工具的数据**，不是运行时契约：
  * 它必须把被禁关键词原样写出来（竖屏比例、非 npm 的包管理器名、豁免字段名等）

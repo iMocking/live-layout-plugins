@@ -107,7 +107,7 @@ const PATH_PATTERN = "^[A-Za-z0-9._/-]{1,120}\\.txt$";
 
 /**
  * REQ-11 的礼物阈值默认值（唯一声明处在 `events.ts`，那里是观众可见层也能到的入口）。
- * 本文件只具名再导出：`@live-layout/shared/server` 的既有引用面（配置示例、桩源、M1 过滤器）
+ * 本文件只具名再导出：`@soforge/live-layout-shared/server` 的既有引用面（配置示例、桩源、M1 过滤器）
  * 不必改说明符，而 `= 5000` 这个数全仓仍只写一次。
  */
 export { DEFAULT_GIFT_COIN };

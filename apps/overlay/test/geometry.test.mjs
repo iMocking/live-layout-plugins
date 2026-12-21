@@ -8,7 +8,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { HUD_SLOTS, SAFE_INSET, TOKENS, safeAreaViolations, safeRect } from "@live-layout/shared";
+import {
+  HUD_SLOTS,
+  SAFE_INSET,
+  TOKENS,
+  safeAreaViolations,
+  safeRect,
+} from "@soforge/live-layout-shared";
 
 const SRC = new URL("../src/", import.meta.url);
 const tokensCss = readFileSync(fileURLToPath(new URL("tokens/tokens.css", SRC)), "utf8");

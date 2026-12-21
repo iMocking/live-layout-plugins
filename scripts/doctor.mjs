@@ -7,7 +7,7 @@
  *
  * 只用 Node 内置模块：M0 不引入任何运行时依赖（docs/02 DEC-14「脚本，不是编排」）。
  * 顺序上 doctor 排在 build 之前（docs/04 P-1 → P-2），因此这里**不静态 import**
- * `@live-layout/shared`：构建前也能跑，只是相应项降级为 INFO。
+ * `@soforge/live-layout-shared`：构建前也能跑，只是相应项降级为 INFO。
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -180,9 +180,9 @@ async function checkWorkspaces() {
     );
 
   const expected = {
-    "@live-layout/shared": "packages/shared",
-    "@live-layout/gateway": "apps/gateway",
-    "@live-layout/overlay": "apps/overlay",
+    "@soforge/live-layout-shared": "packages/shared",
+    "@soforge/live-layout-gateway": "apps/gateway",
+    "@soforge/live-layout-overlay": "apps/overlay",
   };
   for (const [name, dir] of Object.entries(expected)) {
     const link = join(ROOT, "node_modules", ...name.split("/"));
@@ -262,11 +262,11 @@ async function checkDistWritable() {
 
 async function loadShared() {
   try {
-    return await import("@live-layout/shared");
+    return await import("@soforge/live-layout-shared");
   } catch (e) {
     record(
       "INFO",
-      "@live-layout/shared 可导入",
+      "@soforge/live-layout-shared 可导入",
       `导入失败：${e instanceof Error ? e.message : String(e)} —— 构建前属正常，先跑 npm run build`,
     );
     return null;

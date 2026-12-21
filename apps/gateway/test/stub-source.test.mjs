@@ -14,7 +14,7 @@ import {
   METRIC_KEYS,
   classifyEnvelope,
   fromEnvelope,
-} from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
 import {
   ManualScheduler,
   StubSource,

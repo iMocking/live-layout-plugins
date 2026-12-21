@@ -93,7 +93,7 @@ async function main() {
 
   let shared;
   try {
-    shared = await import("@live-layout/shared");
+    shared = await import("@soforge/live-layout-shared");
   } catch {
     shared = null;
   }
@@ -104,7 +104,7 @@ async function main() {
     log(`本机收尾（npm run stop · 账本 ${STATE_PATH}）`);
     if (!shared?.DEFAULT_PORTS) {
       fail(
-        "dev 账本不存在，且 @live-layout/shared 读不到，无法核对默认端口归属",
+        "dev 账本不存在，且 @soforge/live-layout-shared 读不到，无法核对默认端口归属",
         "下一步：npm run build 后重跑 npm run stop",
       );
       return 1;

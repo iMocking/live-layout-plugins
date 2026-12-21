@@ -18,8 +18,8 @@ import {
   metricByKey,
   overlayDefaultMetricKeys,
   overlayForbiddenMetricKeys,
-} from "@live-layout/shared";
-import type { MetricKey, MetricMap, MetricValue } from "@live-layout/shared";
+} from "@soforge/live-layout-shared";
+import type { MetricKey, MetricMap, MetricValue } from "@soforge/live-layout-shared";
 import { renderEmptyFeed } from "../feed/feed.ts";
 import { CHROME_ARM, CHROME_CUT, DOT, fmt, slotBboxAttr, slotBox } from "../geometry.ts";
 import { renderMetricIcon } from "./icons.ts";

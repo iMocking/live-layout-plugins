@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_PORTS, gatewayWsUrl } from "@live-layout/shared";
+import { DEFAULT_PORTS, gatewayWsUrl } from "@soforge/live-layout-shared";
 
 const APP = fileURLToPath(new URL("../", import.meta.url));
 const REPO_ROOT = resolve(APP, "..", "..");

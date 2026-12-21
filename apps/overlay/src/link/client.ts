@@ -16,6 +16,9 @@
  *     是被关掉的，不是靠闸门不咬。
  *  4. **消费预算**：每视图一条连接（DEC-21）。重连一定先 `close()` 旧的再建新的，
  *     网关侧 `enforceViewBudget` 也会把同视图的旧连接换掉 —— 两层都不靠「浏览器会复用」。
+ *  5. **每枚 socket 的迟到回调只属于自己的那一代连接**：旧连接迟到的 `onclose` 不许清掉新连接、
+ *     也不许排重连（否则一次 `retry()` 或一次替换会滚成重连风暴）；且被网关以
+ *     `replaced-by-new-view-connection` 顶替时是终态 —— 自动重连只会把对方顶掉，两页互踢。
  */
 import {
   ENVELOPE_VERSION,
@@ -25,7 +28,7 @@ import {
   type LinkState,
   type ViewKind,
   type WireMessage,
-} from "@live-layout/shared";
+} from "@soforge/live-layout-shared";
 import { browserSocket, type SocketFactory, type SocketLike } from "./transport.ts";
 
 /**
@@ -33,6 +36,9 @@ import { browserSocket, type SocketFactory, type SocketLike } from "./transport.
  * 手动干预」的分界。总尝试次数 = 序列长度，走完即终态（见文件头第 3 条）。
  */
 export const LINK_BACKOFF_MS: readonly number[] = Object.freeze([300, 900, 2400, 4800, 9600]);
+
+/** 网关同视图替换旧连接时用的 close reason（见 `apps/gateway/src/hub.ts` 的 `enforceViewBudget`） */
+export const REPLACED_CLOSE_REASON = "replaced-by-new-view-connection";
 
 /**
  * 上行帧的 `source` 取值。契约里这一位只表示**数据出处**（stub / open / enhancer / gateway），
@@ -207,16 +213,6 @@ export function createLinkClient(opts: LinkClientOptions): LinkClient {
     }
   }
 
-  function onClosed(): void {
-    counters.closes += 1;
-    socket = null;
-    if (stopped) {
-      setPhase("disconnected", "stopped");
-      return;
-    }
-    scheduleReconnect();
-  }
-
   function scheduleReconnect(): void {
     const wait = attempts < backoff.length ? backoff[attempts] : undefined;
     if (wait === undefined) {
@@ -238,6 +234,7 @@ export function createLinkClient(opts: LinkClientOptions): LinkClient {
       const next = makeSocket(opts.url as string);
       socket = next;
       next.onopen = () => {
+        if (socket !== next) return;
         counters.opens += 1;
         attempts = 0;
         seq = 0;
@@ -245,8 +242,26 @@ export function createLinkClient(opts: LinkClientOptions): LinkClient {
         counters.hellos += 1;
         write({ t: "session.hello", view: opts.view, v: ENVELOPE_VERSION });
       };
-      next.onmessage = onMessage;
-      next.onclose = onClosed;
+      next.onmessage = (event) => {
+        if (socket !== next) return;
+        onMessage(event);
+      };
+      next.onclose = (event) => {
+        counters.closes += 1;
+        // 旧连接迟到的 close（retry / stop 之后才到）不得动新连接的状态与排程
+        if (socket !== next) return;
+        socket = null;
+        if (stopped) {
+          setPhase("disconnected", "stopped");
+          return;
+        }
+        if (event?.reason === REPLACED_CLOSE_REASON) {
+          // 另一条同视图连接已接管：自动重连会把它顶掉，最终两页互相驱逐成风暴
+          setPhase("disconnected", REPLACED_CLOSE_REASON);
+          return;
+        }
+        scheduleReconnect();
+      };
       next.onerror = () => {
         counters.transportErrors += 1;
       };

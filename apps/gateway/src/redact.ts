@@ -8,12 +8,12 @@
  *    高熵长串、以及**没有安全标签前缀的** 6~10 位裸数字（房间号形态）。
  *
  * 判定形态与仓库扫描规则同口径：源码里禁止出现的字面量形态，等于日志里禁止出现的值形态。
- * 这里不复用 `@live-layout/shared/dev`（那是开发期扫描入口），运行期只依赖 `shared/server`；
+ * 这里不复用 `@soforge/live-layout-shared/dev`（那是开发期扫描入口），运行期只依赖 `shared/server`；
  * 若要把判定收进契约，应上移到 `shared/server`（已在交付说明里记为契约缺口）。
  *
  * 掩码只说「在不在、多长」（`set(len=N)` / `placeholder` / `missing`），沿用 `maskSecret()`。
  */
-import { maskSecret } from "@live-layout/shared/server";
+import { maskSecret } from "@soforge/live-layout-shared/server";
 
 export const REDACTED_MARK = "[redacted]";
 

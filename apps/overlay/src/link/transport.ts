@@ -16,7 +16,8 @@ export interface SocketLike {
   close(): void;
   onopen: (() => void) | null;
   onmessage: ((event: { data: unknown }) => void) | null;
-  onclose: (() => void) | null;
+  /** 真实 WebSocket 的 CloseEvent 带 code / reason；测试假件可无参调用 */
+  onclose: ((event?: { code?: number; reason?: string }) => void) | null;
   onerror: (() => void) | null;
 }
 

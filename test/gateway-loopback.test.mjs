@@ -15,7 +15,7 @@ import { connect } from "node:net";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
-import { LOOPBACK_HOST } from "@live-layout/shared/server";
+import { LOOPBACK_HOST } from "@soforge/live-layout-shared/server";
 import {
   GatewayLogger,
   STATUS_PATH,

@@ -15,7 +15,7 @@
  *
  * 优先级不在这里定：注入位是**默认值**，运维手写的 `?gw=` 在 `resolveGatewayUrl` 里压过它。
  */
-import { DEFAULT_PORTS, gatewayWsUrl } from "@live-layout/shared";
+import { DEFAULT_PORTS, gatewayWsUrl } from "@soforge/live-layout-shared";
 
 /** 注入位的全局名：与 `src/link/endpoint.ts` 的 `declare global` 同名，改名要两处一起改 */
 export const GATEWAY_GLOBAL = "__LH_GATEWAY__";

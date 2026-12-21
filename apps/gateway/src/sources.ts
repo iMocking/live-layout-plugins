@@ -14,8 +14,8 @@ import type {
   SourceContext,
   SourceKind,
   Unsubscribe,
-} from "@live-layout/shared/server";
-import { emptyMetricMap } from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
+import { emptyMetricMap } from "@soforge/live-layout-shared/server";
 import { StubSource, realScheduler, type Scheduler } from "./stub-source.js";
 
 export interface SourceBuildOptions {
@@ -57,7 +57,13 @@ export class UnavailableSource implements RoomEventSource {
 
   async start(_ctx: SourceContext): Promise<void> {
     this.stopped = false;
-    this.publish({ ...this.status, sinceTs: _ctx.now() });
+    this.publish({
+      kind: this.kind,
+      state: "unconfigured",
+      degraded: false,
+      reasonCode: this.reasonCode,
+      sinceTs: _ctx.now(),
+    });
   }
 
   async stop(): Promise<void> {

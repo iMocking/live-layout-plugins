@@ -7,7 +7,7 @@
  *   页面里没有任何 `data-layer="debug-safe"` 节点（测试断言这一点）。
  * - 线框几何与槽位表同源：矩形 = `safeRect()`，标注 = `SAFE_INSET` 换算。
  */
-import { HUD_SLOTS, TOKENS, formatPercent } from "@live-layout/shared";
+import { HUD_SLOTS, TOKENS, formatPercent } from "@soforge/live-layout-shared";
 import { BOTTOM, CANVAS, CENTER, INSET, RIGHT, SAFE, fmt } from "../geometry.ts";
 
 export interface OverlayFlags {

@@ -9,7 +9,7 @@
  * 绑定只能来自 `config.transport.gateway` 或 `--host/--port`，且必须是环回地址：
  * 拒绝非环回绑定发生在 `listen()` 之前（DEC-18 / AC-A-23）。
  */
-import { ENVELOPE_VERSION, METRIC_KEYS, SLOT_NAMES } from "@live-layout/shared/server";
+import { ENVELOPE_VERSION, METRIC_KEYS, SLOT_NAMES } from "@soforge/live-layout-shared/server";
 import { loadBootstrap, redactedStatus } from "./bootstrap.js";
 import { gatewayPaths } from "./paths.js";
 import { LOG_EXPORT_PATH, startGateway, type GatewayServer } from "./server.js";

@@ -15,7 +15,7 @@ import {
   exampleConfigDocument,
   exampleSecretsDocument,
   renderTokensCss,
-} from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
 import { REPO_ROOT } from "./lib/repo.mjs";
 
 /** 产物清单：相对路径 → 生成函数 */

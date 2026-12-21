@@ -25,7 +25,7 @@
  * 数值纪律：源码里不出现 6~10 位裸数字（REQ-1 的字面量扫描覆盖测试与源码），
  * 所有边界值都由 `giftCoin` 算出来；`uid` 用小整数表达「兼容位存在与否」而不是真 uid。
  */
-import type { Actor, LinkStatus, Normalized } from "@live-layout/shared/server";
+import type { Actor, LinkStatus, Normalized } from "@soforge/live-layout-shared/server";
 import { createRng, rngInt, rngPick, type Rng } from "./rng.js";
 
 /** 每个步骤在时间线上的用途；断言与日志都靠它，而不是靠下标 */
@@ -435,4 +435,4 @@ export function timelineDigest(timeline: StubTimeline): string {
  * 桩时间线保证 count=1 的边界值礼物在两种口径下结论一致，见测试
  * `边界值礼物在两种阈值口径下判定一致`。
  */
-export { giftQualifiedValue, isGiftQualified } from "@live-layout/shared/server";
+export { giftQualifiedValue, isGiftQualified } from "@soforge/live-layout-shared/server";

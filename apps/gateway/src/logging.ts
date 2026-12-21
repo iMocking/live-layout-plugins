@@ -10,7 +10,7 @@
  * 不接任何远端上报（DEC-26：不做 analytics、不做崩溃上报）。
  */
 import { redactRecord, findLeaks, type LeakHit } from "./redact.js";
-import { DEFAULT_GIFT_COIN } from "@live-layout/shared/server";
+import { DEFAULT_GIFT_COIN } from "@soforge/live-layout-shared/server";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 

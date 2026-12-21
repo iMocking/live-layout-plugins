@@ -1,13 +1,13 @@
 /**
  * 令牌 → CSS 自定义属性（唯一生成路径）
  *
- * overlay 侧的 `src/styles/tokens.css` 是**生成物**，本函数是唯一来源。
+ * overlay 侧的 `apps/overlay/src/tokens/tokens.css` 是**生成物**，本函数是唯一来源。
  * `apps/overlay/test` 会断言：文件内容与本函数输出逐字节一致（漂移即失败），
  * 且除该文件外 overlay 侧不再出现任何色值字面量 —— 于是「改一处主色令牌」不需要第二处同步。
  *
  * 本模块是纯函数：不碰文件系统、不碰浏览器 API（docs/02 §2 对 shared 的约束）。
  */
-import { HUD_SLOTS, SLOT_NAMES, safeArea } from "./slots.js";
+import { SLOT_NAMES, computeHudSlots, safeArea } from "./slots.js";
 import { TOKENS, type AlphaTokenKey, type ColorTokenKey, type Tokens } from "./tokens.js";
 
 export const CSS_PREFIX = "lh";
@@ -32,7 +32,8 @@ function entries(prefix: string, obj: Record<string, string | number>): string[]
 
 /** 生成 CSS 自定义属性正文（不含任何选择器规则，M0 阶段不产出可见样式） */
 export function renderTokensCss(tokens: Tokens = TOKENS): string {
-  const safe = safeArea();
+  const safe = safeArea(tokens);
+  const slots = computeHudSlots(tokens);
   const lines: string[] = [
     GENERATED_HEADER,
     " * 单一来源见 docs/02-技术方案.md §5 与 REQ-4；改颜色请改令牌再重新生成。",
@@ -81,7 +82,7 @@ export function renderTokensCss(tokens: Tokens = TOKENS): string {
   );
 
   for (const name of SLOT_NAMES) {
-    const box = HUD_SLOTS[name];
+    const box = slots[name];
     lines.push(
       `  --${CSS_PREFIX}-slot-${name}-x: ${px(box.x)};`,
       `  --${CSS_PREFIX}-slot-${name}-y: ${px(box.y)};`,

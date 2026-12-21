@@ -9,7 +9,7 @@
  *
  * 导出的都是「返回标记字符串」的纯函数，`main.ts` 挂载它们；测试在 Node 侧直接调用。
  */
-import { HUD_SLOTS } from "@live-layout/shared";
+import { HUD_SLOTS } from "@soforge/live-layout-shared";
 import {
   BEAD,
   BOTTOM,

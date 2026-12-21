@@ -17,6 +17,7 @@ import {
   canvasTokens,
   colorTokenValues,
   colorTokens,
+  computeHudSlots,
   cssName,
   fontStepTokens,
   formatPercent,
@@ -143,6 +144,55 @@ test("生成的 CSS 变量：每个令牌出现且仅出现一次", () => {
     m[0].trim().replace(/:$/, ""),
   );
   assert.equal(new Set(names).size, names.length, "CSS 变量名不得重复");
+});
+
+test("自定义令牌驱动安全区、槽位与生成 CSS：不再引用默认画布/默认几何", () => {
+  const custom = {
+    ...TOKENS,
+    canvas: { ...TOKENS.canvas, width: 1280, height: 720 },
+    safeInset: 0.1,
+    radius: { ...TOKENS.radius, sm: 4, md: 8, lg: 16, xl: 20 },
+    fontStep: { ...TOKENS.fontStep, xs: 14, sm: 18, md: 20, lg: 30, xl: 40, xxl: 50 },
+  };
+  assert.deepEqual(safeRect(custom), { x: 128, y: 72, w: 1024, h: 576 });
+  const area = safeArea(custom);
+  assert.equal(area.safeInset, 0.1);
+  assert.equal(area.insetX, 128);
+  assert.equal(area.insetY, 72);
+  assert.deepEqual(area.rect, safeRect(custom));
+  const slots = computeHudSlots(custom);
+  assert.deepEqual(slots.frame, { x: 128, y: 72, w: 1024, h: 576, z: 0 });
+  assert.deepEqual(slots.title, { x: 160, y: 104, w: 578, h: 48, z: 2 });
+  assert.deepEqual(slots.metrics, { x: 160, y: 168, w: 578, h: 96, z: 3 });
+  assert.deepEqual(slots.feed, { x: 770, y: 168, w: 350, h: 396, z: 4 });
+  assert.deepEqual(slots.status, { x: 770, y: 580, w: 350, h: 36, z: 5 });
+  assert.deepEqual(safeAreaViolations(slots, safeRect(custom)), []);
+  const css = renderTokensCss(custom);
+  const lines = [
+    `--${CSS_PREFIX}-canvas-w: 1280px;`,
+    `--${CSS_PREFIX}-canvas-h: 720px;`,
+    `--${CSS_PREFIX}-safe-inset: 10%;`,
+    `--${CSS_PREFIX}-safe-x: 128px;`,
+    `--${CSS_PREFIX}-safe-y: 72px;`,
+    `--${CSS_PREFIX}-safe-w: 1024px;`,
+    `--${CSS_PREFIX}-safe-h: 576px;`,
+    `--${CSS_PREFIX}-slot-title-x: 160px;`,
+    `--${CSS_PREFIX}-slot-title-h: 48px;`,
+    `--${CSS_PREFIX}-slot-feed-x: 770px;`,
+    `--${CSS_PREFIX}-slot-feed-w: 350px;`,
+    `--${CSS_PREFIX}-slot-feed-h: 396px;`,
+    `--${CSS_PREFIX}-slot-status-y: 580px;`,
+    `--${CSS_PREFIX}-slot-status-h: 36px;`,
+    `--${CSS_PREFIX}-radius-lg: 16px;`,
+    `--${CSS_PREFIX}-font-xxl: 50px;`,
+  ];
+  for (const line of lines) assert.ok(css.includes(line), `自定义令牌输出缺少 ${line}`);
+  assert.equal(css.includes(`--${CSS_PREFIX}-canvas-w: 1920px;`), false);
+  assert.equal(css.includes(`--${CSS_PREFIX}-safe-inset: 5%;`), false);
+  // 自定义调用不得反向污染模块默认表（默认仍是 1920×1080 / 5%）
+  assert.deepEqual(safeRect(), { x: 96, y: 54, w: 1728, h: 972 });
+  assert.equal(HUD_SLOTS.frame.x, 96);
+  assert.equal(renderTokensCss().includes(`--${CSS_PREFIX}-safe-inset: 5%;`), true);
 });
 
 test("主色只有一个来源：改令牌后色值字面量数量不变（扫描 # 色值验证）", () => {

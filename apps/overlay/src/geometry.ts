@@ -7,8 +7,8 @@
  *
  * 纯函数模块：不碰 DOM、不 import CSS —— `apps/overlay/test` 在 Node 侧直接导入它做断言。
  */
-import { HUD_SLOTS, TOKENS, safeRect } from "@live-layout/shared";
-import type { Rect, SlotName } from "@live-layout/shared";
+import { HUD_SLOTS, TOKENS, safeRect } from "@soforge/live-layout-shared";
+import type { Rect, SlotName } from "@soforge/live-layout-shared";
 
 export const CANVAS = { width: TOKENS.canvas.width, height: TOKENS.canvas.height };
 

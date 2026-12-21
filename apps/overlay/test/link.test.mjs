@@ -28,7 +28,7 @@ import {
   ENVELOPE_VERSION,
   EMPTY_VALUE_PLACEHOLDER,
   overlayForbiddenMetricKeys,
-} from "@live-layout/shared";
+} from "@soforge/live-layout-shared";
 
 const SRC = new URL("../src/", import.meta.url);
 const overlay = await import(new URL("compose.ts", SRC).href);
@@ -155,7 +155,12 @@ function fakeTransport(opts = {}) {
       close() {
         s.closes += 1;
         // 真实 socket 的 close 会异步触发 onclose；这里同步触发，测试才不用等事件循环
-        s.onclose?.();
+        // （deferClose 关掉同步触发，用来复现「旧连接的回调迟到」）
+        if (!opts.deferClose) s.onclose?.();
+      },
+      /** 对端关连接：带 CloseEvent 的 code / reason（浏览器真实形制） */
+      remoteClose(code = 1006, reason = "") {
+        s.onclose?.({ code, reason });
       },
       open() {
         s.onopen?.();
@@ -680,6 +685,95 @@ test("预算走完后不再自续；retry() 复位预算并可再次握手（REQ
   assert.equal(hello.payload.v, ENVELOPE_VERSION);
   assert.equal(hello.source, clientMod.UPSTREAM_SOURCE);
   h.dispose();
+});
+
+test("retry() 关旧 socket 触发的同步 onclose 不排幽灵重连", () => {
+  const h = wired();
+  const first = h.transport.sockets[0];
+  first.open();
+  assert.equal(h.client.phase, "connected");
+  h.client.retry();
+  assert.equal(h.transport.sockets.length, 2, "retry 应只建一条新连接");
+  assert.equal(h.clock.pending(), 0, "旧 socket 的同步 onclose 在 retry 里排了幽灵重连");
+  assert.equal(h.client.counters().reconnects, 0, "retry 不是重连排程");
+  assert.equal(first.closes, 1);
+  h.dispose();
+});
+
+test("旧连接迟到的 onclose / onmessage 不碰新连接（异步 close 夹具）", () => {
+  const clock = fakeClock();
+  const transport = fakeTransport({ deferClose: true });
+  const frames = [];
+  const client = clientMod.createLinkClient({
+    view: "overlay",
+    url: "ws://127.0.0.1:9100/ws",
+    socket: transport,
+    schedule: clock.schedule,
+    clear: clock.clear,
+    now: clock.now,
+    onFrame: (envelope) => frames.push(envelope),
+  });
+  client.start();
+  const old = transport.sockets[0];
+  old.open();
+  client.retry();
+  assert.equal(transport.sockets.length, 2);
+  const fresh = transport.sockets[1];
+  fresh.open();
+  assert.equal(client.phase, "connected");
+  // 旧连接这时才把 close 送到（真实浏览器里 close() 的 onclose 是异步的）
+  old.remoteClose(1006, "");
+  assert.equal(client.phase, "connected", "旧 onclose 把新连接打成断链");
+  assert.equal(clock.pending(), 0, "旧 onclose 排了重连");
+  assert.equal(transport.sockets.length, 2, "旧 onclose 又建了一条连接");
+  assert.equal(client.counters().reconnects, 0);
+  // 旧连接迟到的帧也不得交给新连接的回调
+  old.push({ type: "event.follow", payload: { actor: actor() } });
+  assert.equal(frames.length, 0, "旧连接的迟到帧被放进了业务回调");
+  fresh.push({ type: "event.follow", payload: { actor: actor() } });
+  assert.equal(frames.length, 1, "身份守卫把新连接自己的帧也吞了");
+  client.stop();
+  fresh.remoteClose(1006, "");
+  assert.equal(client.phase, "disconnected");
+  assert.equal(clock.pending(), 0, "stop 之后迟到的 onclose 又排了重连");
+  assert.equal(transport.sockets.length, 2);
+});
+
+test("同视图顶替的 close 是终态：不自动重连，手动 retry 仍可再连", () => {
+  const clock = fakeClock();
+  const transport = fakeTransport();
+  const phases = [];
+  const client = clientMod.createLinkClient({
+    view: "overlay",
+    url: "ws://127.0.0.1:9100/ws",
+    socket: transport,
+    schedule: clock.schedule,
+    clear: clock.clear,
+    now: clock.now,
+    onFrame: () => {},
+    onPhase: (change) => phases.push(change),
+  });
+  client.start();
+  const first = transport.sockets[0];
+  first.open();
+  first.remoteClose(1000, clientMod.REPLACED_CLOSE_REASON);
+  assert.equal(client.phase, "disconnected");
+  assert.equal(phases.at(-1).reasonCode, clientMod.REPLACED_CLOSE_REASON);
+  assert.equal(client.counters().reconnects, 0, "被顶替后仍排了重连 → 同视图两页互相驱逐");
+  assert.equal(clock.scheduled.length, 0, "被顶替后留了待触发定时器");
+  assert.equal(clock.pending(), 0);
+  assert.equal(transport.sockets.length, 1);
+  // 手动 retry 是复位入口，不是自动续命
+  client.retry();
+  assert.equal(transport.sockets.length, 2, "手动 retry 被终态挡住");
+  const second = transport.sockets[1];
+  second.open();
+  assert.equal(client.phase, "connected");
+  // 对照臂：其他 reason 的 close 仍走有界重连（不是见到 1000 就终态）
+  second.remoteClose(1000, "normal-close");
+  assert.equal(clock.pending(), 1, "普通 close 没有排重连（谓词抓宽了）");
+  assert.equal(client.counters().reconnects, 1);
+  client.stop();
 });
 
 /* ------------------------------------------------------------------ *

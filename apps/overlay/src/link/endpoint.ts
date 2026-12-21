@@ -19,7 +19,7 @@
  * 拿不到可用端点就返回 `null`，调用方（`client.ts`）进 `unconfigured` 且不建连 —— 画面仍是
  * 零数据的完整画面（REQ-14 / AC-A-15 的新形态：连不上也照旧）。
  */
-import { LOOPBACK_HOST } from "@live-layout/shared";
+import { LOOPBACK_HOST } from "@soforge/live-layout-shared";
 
 /** 网关的 WebSocket 路径（与 `apps/gateway/src/server.ts` 的 `WS_PATH` 同值；那边是服务端定义，这里是客户端拼接） */
 export const WS_PATH = "/ws";

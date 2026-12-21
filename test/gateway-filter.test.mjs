@@ -36,7 +36,7 @@ import {
   OVERLAY_CONFIG_FIELDS,
   exampleConfigObject,
   validateOverlayConfig,
-} from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
 import {
   applyPatch,
   confineFilterPath,

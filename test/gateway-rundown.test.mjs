@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
-import { CONTROL_TYPES, ENVELOPE_VERSION, toEnvelope } from "@live-layout/shared/server";
+import { CONTROL_TYPES, ENVELOPE_VERSION, toEnvelope } from "@soforge/live-layout-shared/server";
 import {
   GatewayLogger,
   ManualScheduler,

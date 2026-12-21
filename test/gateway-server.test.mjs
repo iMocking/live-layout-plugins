@@ -23,7 +23,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { WebSocket } from "ws";
-import { ENVELOPE_VERSION, toEnvelope } from "@live-layout/shared/server";
+import { ENVELOPE_VERSION, toEnvelope } from "@soforge/live-layout-shared/server";
 import {
   CLOSE_POLICY,
   CONFIG_WRITE_ORIGINS,
@@ -449,7 +449,48 @@ test("真 socket：config.apply 的音量 / 阈值 / 名单 / enhancer / 换源�
   );
   assert.equal(switched.kind, "open");
   assert.equal(switched.available, false);
+  assert.equal(switched.link.state, "unconfigured");
+  assert.equal(switched.link.degraded, false);
+  assert.equal(switched.link.reasonCode, "source-not-ready");
   assert.equal(rec.closed, null, "换源不得把运维页面踢下线");
+
+  // 同一枚 UnavailableSource 会被缓存复用：切回 stub 时它先被 stop（状态改写成
+  // disconnected/degraded），再次切到 open 时 start 必须发新鲜的未配置态，不能把 stop 残态带回来
+  rec.send({
+    v: ENVELOPE_VERSION,
+    seq: 7,
+    ts: Date.now(),
+    source: UP,
+    type: "config.apply",
+    payload: { patch: { source: { active: "stub" } } },
+  });
+  await waitStatus(
+    port,
+    (b) => (b.source.implementation === "StubSource" ? true : null),
+    "切回 stub",
+  );
+  rec.send({
+    v: ENVELOPE_VERSION,
+    seq: 8,
+    ts: Date.now(),
+    source: UP,
+    type: "config.apply",
+    payload: { patch: { source: { active: "open" } } },
+  });
+  const reSwitched = await waitStatus(
+    port,
+    (b) =>
+      b.source.implementation === "UnavailableSource" && b.source.link.state === "unconfigured"
+        ? b.source
+        : null,
+    "再次切到 open 后状态回到未配置（不带 stop 残态）",
+  );
+  assert.equal(reSwitched.kind, "open");
+  assert.equal(reSwitched.link.state, "unconfigured");
+  assert.equal(reSwitched.link.degraded, false, "重新启动的不可用源带着 stop 时的 degraded 残态");
+  assert.equal(reSwitched.link.reasonCode, "source-not-ready");
+  assert.equal(reSwitched.link.sinceTs, 1700000000000);
+  assert.equal(rec.closed, null, "再次换源仍不得把运维页面踢下线");
 });
 
 test("脏补丁：越界值、未知键、坏 filter 形状都只被拒绝，配置不动、连接保留", async () => {

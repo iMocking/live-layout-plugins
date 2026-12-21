@@ -14,7 +14,7 @@
  *
  * 这里没有计时器、没有循环、不碰几何：外显一律由调用方在「帧到达 / 操作发生」时驱动（REQ-8）。
  */
-import { EMPTY_VALUE_PLACEHOLDER } from "@live-layout/shared";
+import { EMPTY_VALUE_PLACEHOLDER } from "@soforge/live-layout-shared";
 
 /** 与 `src/feed/feed.ts` 的 `escapeText` 同一份规则（漂移锁见 apps/overlay/test/ops-rundown.test.mjs） */
 export function escapeOpsText(value: string): string {

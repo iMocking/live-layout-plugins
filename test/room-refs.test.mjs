@@ -20,8 +20,8 @@ import {
   isPlaceholderValue,
   resolveRoomRefs,
   validateOverlayConfig,
-} from "@live-layout/shared/server";
-import { looksLikeRealValue } from "@live-layout/shared/dev";
+} from "@soforge/live-layout-shared/server";
+import { looksLikeRealValue } from "@soforge/live-layout-shared/dev";
 import { scanText } from "../scripts/lib/scan.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

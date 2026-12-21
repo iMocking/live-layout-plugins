@@ -70,9 +70,9 @@ npm run doctor
 | 类型     | `npm run typecheck`     | 三单元零错误                                                |
 | 格式     | `npm run lint:format`   | Prettier（`docs/` 与生成物、锁文件在 `.prettierignore` 内） |
 | 仓库机检 | `node scripts/lint.mjs` | 9 条扫描规则 + 表外的 `color-single-source` = **10 条检查** |
-| 自动化   | `npm test`              | 全部用例绿（现读 405 条 / 29 件，`node --test`）            |
+| 自动化   | `npm test`              | 全部用例绿（现读 412 条 / 29 件，`node --test`）            |
 
-用例数只在一个口径下有意义：对四个测试目录（`test/`、`apps/gateway/test/`、`apps/overlay/test/`、`packages/shared/test/`）数行首的 `test(` 声明，现读 141 + 70 + 153 + 41 = **405**（文件数 13 + 3 + 10 + 3 = 29），与 `node --test` 汇总行的 `tests` 同形。这个数字随每批用例变动（版本链 218 / 221 / 223 / 228 / 236 / 249 → 351 → 399 → 403 → **405**，最后一跳到 `54a6a4c`（产物面值形制审计两条）止），引用前现读，别把它当不变量。更早那轮的 +13 全来自 T-4.4 的新件 `test/dev-entrypoint.test.mjs`（11 条纯函数 + 2 条实跑臂）；实跑臂只占系统分配的空闲端口、自带收尾，但它与账本都是**全局单文件**，与别人的常驻 dev 实例并发跑 `npm test` 会互踩，那属环境项不是回归。
+用例数只在一个口径下有意义：对四个测试目录（`test/`、`apps/gateway/test/`、`apps/overlay/test/`、`packages/shared/test/`）数行首的 `test(` 声明，现读 144 + 70 + 156 + 42 = **412**（文件数 13 + 3 + 10 + 3 = 29），与 `node --test` 汇总行的 `tests` 同形。这个数字随每批用例变动（版本链 218 / 221 / 223 / 228 / 236 / 249 → 351 → 399 → 403 → 405 → **412**，最后一跳到当前工作区（`test/repo-scan` 3 条、`link` 3 条、`tokens-slots` 1 条）止；405 之前那跳是 `54a6a4c`），引用前现读，别把它当不变量。更早那轮的 +13 全来自 T-4.4 的新件 `test/dev-entrypoint.test.mjs`（11 条纯函数 + 2 条实跑臂）；实跑臂只占系统分配的空闲端口、自带收尾，但它与账本都是**全局单文件**，与别人的常驻 dev 实例并发跑 `npm test` 会互踩，那属环境项不是回归。
 
 一条纪律：每道闸门都必须**能响**。新增判据要配一次注入红证与一条对照臂，绿 run 只证明当时的步骤表。为了让门禁变绿而放宽规则、加豁免、删断言或抬高阈值，一律视为缺陷而不是修复。
 
@@ -91,8 +91,8 @@ npm run doctor
 ## 本机安全边界
 
 - **只绑环回**：网关与 dev server 都只监听 `127.0.0.1`；绑定地址在 `listen()` 之前过 `evaluateBind()`。
-- **Origin 白名单（REQ-47 / AC-A-54）**：配置写入帧按来源判定——白名单成员是 `apps/gateway/src/loopback.ts` 的 `CONFIG_WRITE_ORIGINS`（本机 dev server 源）加本进程的网关自托管源，其余来源的 `config.apply` 在**帧级整帧拒**，不断连接，并计入 `hub.counters.configRejectedOrigin`（经 `/status` 外显）。被驳回的两个备选：握手期直拒、一次性本机 token。
-- **两条已知边界，别读成完整收口**：① 缺 `Origin` 头按放行处理（非浏览器客户端不带可防伪的 Origin，本机进程本来就有本机权限）——这道门挡的是「同机的另一个网页」；② 直播姬内嵌页实际发出的 Origin 尚未实测，清单不全时本条按未闭合计。
+- **Origin 白名单（REQ-47 / AC-A-54）**：三枚写帧（`config.apply` / `rundown.save` / `filter.append`）按来源判定——白名单成员是 `apps/gateway/src/loopback.ts` 的 `CONFIG_WRITE_ORIGINS`（本机 dev server 源）加本进程的网关自托管源，其余来源在该帧级整帧拒，不断连接，并按帧种计入 `hub.counters.configRejectedOrigin` / `rundownRejectedOrigin` / `filterRejectedOrigin`（经 `/status` 外显）。被驳回的两个备选：握手期直拒、一次性本机 token。
+- **边界不止一条，别读成完整收口**：① 缺 `Origin` 头按放行处理（非浏览器客户端不带可防伪的 Origin，本机进程本来就有本机权限）——这道门挡的是「同机的另一个网页」；② 直播姬内嵌页实际发出的 Origin 尚未实测，清单不全时本条按未闭合计；`file://` 的 `"null"` 形制白名单也表达不了。③ 来源门槛只覆盖上面三枚写帧：`action.pin` 不过来源门（只经 `buildPin` 校验候选编号存在且为提问类消息），读侧同样不设来源门——声明 `view: "ops"` 的跨源连接接入时仍会收到 `rundown.state`（含清单正文）与 `session.snapshot`，此不对称在 `docs/02-技术方案.md` §9 已登记为待裁决项（读到 ≠ 写得到）。
 - **名单装载限定在配置目录内**：解析后断言仍落在 `configDir`（词法轴 + realpath 轴各拦一条），不是靠收紧路径正则。
 - **仓库内不出现真实房间号与凭据**：夹具与测试同样受限；`room-id-literal` 会拦 6–10 位数字字面量，但该规则的档位**不含 `docs/`**——文档面这条只有人工纪律。
 

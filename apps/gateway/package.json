@@ -1,5 +1,5 @@
 {
-  "name": "@live-layout/gateway",
+  "name": "@soforge/live-layout-gateway",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "start": "node ../../dist/gateway/main.js --serve"
   },
   "dependencies": {
-    "@live-layout/shared": "*",
+    "@soforge/live-layout-shared": "*",
     "@types/ws": "^8.18.2",
     "ws": "^8.23.2"
   }

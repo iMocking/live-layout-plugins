@@ -18,7 +18,7 @@ import {
   type LinkState,
   type MetricKey,
   type MetricMap,
-} from "@live-layout/shared";
+} from "@soforge/live-layout-shared";
 import { renderEmptyFeed, renderFeed } from "../feed/feed.ts";
 import { metricCellValues, withMetricValues } from "../hud/hud.ts";
 import type { FeedEntry } from "../feed/feed.ts";

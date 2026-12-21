@@ -26,8 +26,8 @@ import {
   SCAN_RULES,
   colorLiteralHits,
   looksLikeRealValue,
-} from "@live-layout/shared/dev";
-import { isBuildOutput } from "../scripts/lib/repo.mjs";
+} from "@soforge/live-layout-shared/dev";
+import { isBuildOutput, isLocalOnly } from "../scripts/lib/repo.mjs";
 import {
   BROWSER_SURFACE_PREFIX,
   isBrowserSurface,
@@ -94,7 +94,7 @@ function tempDir(prefix) {
  * ------------------------------------------------------------------ */
 
 test("源码面扫描非空：真的扫到了文件，构建产物全部排除在外", () => {
-  const { scanned, excluded } = scanRepo();
+  const { scanned, excluded, skippedLocal } = scanRepo();
   assert.ok(scanned.length >= 40, `扫描面过窄（${scanned.length} 个文件），闸门不可信`);
   assert.ok(
     scanned.every((f) => !isBuildOutput(f.rel)),
@@ -104,11 +104,24 @@ test("源码面扫描非空：真的扫到了文件，构建产物全部排除�
     excluded.every((rel) => isBuildOutput(rel)),
     "excluded 只能包含构建产物路径",
   );
+  assert.ok(
+    skippedLocal.every((rel) => isLocalOnly(rel)),
+    "skippedLocal 只能包含本机忽略路径",
+  );
+  assert.equal(
+    scanned.some((f) => isLocalOnly(f.rel)),
+    false,
+    "本机忽略文件混进了扫描面（config/secrets.local.json 一类会让 lint 恒红）",
+  );
   // 手写面的关键目录一个都不能少，否则「绿」来自漏扫
   const roots = new Set(scanned.map((f) => f.rel.split("/")[0]));
   for (const need of ["apps", "packages", "scripts", "config", "docs", "test"]) {
     assert.ok(roots.has(need), `扫描面缺少 ${need}/ —— 检查 scripts/lib/repo.mjs 的遍历`);
   }
+  assert.ok(
+    scanned.some((f) => f.rel === ".gitattributes"),
+    "无扩展名点文件被漏扫（.gitattributes 是 LF 锁的落地件）",
+  );
   const sharedSrc = scanned.filter((f) => f.rel.startsWith("packages/shared/src/"));
   assert.ok(sharedSrc.length >= 10, "packages/shared/src 没有被完整扫到");
 });
@@ -203,6 +216,109 @@ test("根 dist 落点判为产物：dist/overlay 与 dist/gateway 被 scanRepo �
     ["src/main.ts"],
     "同一段内容：根 dist 不报、源码报，才证明新落点没有把产物混进扫描面",
   );
+});
+
+test("本机忽略文件不进扫描面：本地密钥 / 名单 / 数据 / 日志不误报", () => {
+  const root = tempDir("llp-local-only-");
+  mkdirSync(join(root, "config"), { recursive: true });
+  mkdirSync(join(root, "data"), { recursive: true });
+  mkdirSync(join(root, "logs"), { recursive: true });
+  mkdirSync(join(root, "src"), { recursive: true });
+  const leak = `${SECRET_KEY} = "${FAKE_SECRET}"\n`;
+  const room = `const stageNumber = ${FAKE_ROOM_ID};\n`;
+  const localFiles = [
+    "config/secrets.local.json",
+    "config/overlay.config.local.json",
+    "config/danmaku-filter.local.txt",
+    "config/extra.local.jsonc",
+    "config/backup.local.bak",
+    "data/rundown.local.json",
+    "data/state.json",
+    "logs/gateway.log",
+    "logs/notes.json",
+    "src/debug.log",
+  ];
+  for (const rel of localFiles) writeFileSync(join(root, rel), room + leak, "utf8");
+  const control = "config/overlay.config.example.json";
+  writeFileSync(join(root, control), room, "utf8");
+  writeFileSync(join(root, "src/main.ts"), "export const ok = 1;\n", "utf8");
+
+  for (const rel of localFiles) {
+    assert.equal(isLocalOnly(rel), true, `${rel} 应判为本机忽略路径`);
+  }
+  assert.equal(isLocalOnly(control), false, "示例配置是入库文件，不得被当成本机忽略");
+  assert.equal(isLocalOnly("src/local.ts"), false, "后缀不是 .local.* 的源码不受影响");
+  assert.equal(isLocalOnly("data-format.ts"), false, "目录名按整段匹配，不是前缀匹配");
+
+  const { findings, scanned, excluded, skippedLocal } = scanRepo({ root });
+  const candidateLocal = localFiles.filter((rel) => /\.(?:json|jsonc|txt)$/.test(rel));
+  assert.deepEqual([...skippedLocal].sort(), [...candidateLocal].sort());
+  assert.deepEqual(
+    scanned.map((f) => f.rel).sort(),
+    [control, "src/main.ts"].sort(),
+    "本机文件混进了 scanned",
+  );
+  assert.deepEqual(excluded, []);
+  assert.deepEqual(
+    findings.map((h) => h.file),
+    [control],
+  );
+  assert.ok(
+    findings.some((h) => h.ruleId === "room-id-literal"),
+    "对照臂没命中：上面的「本机文件零命中」就没有意义",
+  );
+});
+
+test("无扩展名的点文件进扫描面：.gitattributes 与 .env 形态不再被漏扫", () => {
+  const root = tempDir("llp-dotfiles-");
+  writeFileSync(join(root, ".gitattributes"), "* text=auto eol=lf\n", "utf8");
+  writeFileSync(join(root, ".env"), `${SECRET_KEY} = "${FAKE_SECRET}"\n`, "utf8");
+  const { scanned, findings } = scanRepo({ root });
+  assert.deepEqual(
+    scanned.map((f) => f.rel).sort(),
+    [".env", ".gitattributes"],
+    "无扩展名的点文件应当进扫描面",
+  );
+  assert.ok(
+    findings.some((h) => h.file === ".env" && h.ruleId === "secret-shaped-literal"),
+    ".env 里的密钥形态没被抓到",
+  );
+});
+
+test("命中回显遮蔽疑似密钥原文：只给行号与遮蔽标记（REQ-34）", () => {
+  const secretHit = scanText(`${SECRET_KEY} = "${FAKE_SECRET}"\n`, {
+    scopes: ["config"],
+    file: "config/example.json",
+  }).find((h) => h.ruleId === "secret-shaped-literal");
+  assert.ok(secretHit, "密钥夹具没命中，遮蔽断言空转");
+  assert.equal(secretHit.excerpt.includes(FAKE_SECRET), false);
+  assert.equal(secretHit.excerpt.includes(FAKE_SECRET.slice(0, 4)), false);
+  assert.match(secretHit.excerpt, /已遮蔽/);
+
+  const entropyHit = scanText(`const blob = "${FAKE_HIGH_ENTROPY}";\n`, {
+    scopes: ["source"],
+    file: "x.ts",
+  }).find((h) => h.ruleId === "high-entropy-token");
+  assert.ok(entropyHit, "高熵夹具没命中");
+  assert.equal(entropyHit.excerpt.includes(FAKE_HIGH_ENTROPY.slice(0, 12)), false);
+  assert.match(entropyHit.excerpt, /已遮蔽/);
+
+  const roomHit = scanText(`const stageNumber = ${FAKE_ROOM_ID};\n`, {
+    scopes: ["source"],
+    file: "x.ts",
+  }).find((h) => h.ruleId === "room-id-literal");
+  assert.ok(roomHit, "房间号夹具没命中");
+  assert.equal(roomHit.excerpt.includes(FAKE_ROOM_ID), false);
+  assert.match(roomHit.excerpt, /已遮蔽/);
+
+  // 对照臂：非敏感规则仍回显截短后的命中文本（否则排障只剩一串同形遮蔽）
+  const loopHit = scanText(`.a { ${FAKE_LOOP}; }\n`, {
+    scopes: ["source"],
+    file: "x.css",
+  }).find((h) => h.ruleId === "resident-infinite-animation");
+  assert.ok(loopHit);
+  assert.equal(loopHit.excerpt.includes("已遮蔽"), false);
+  assert.ok(loopHit.excerpt.length > 0);
 });
 
 /* ------------------------------------------------------------------ *
@@ -613,14 +729,15 @@ test("仓库外的假凭据被同一个扫描器抓到（负例走真实文件�
     room: { idRef: FAKE_ROOM_ID, codeRef: FAKE_SECRET },
     _doc: { "room.idRef": "这里塞的是真值，应该被扫出来" },
   };
+  // 用示例配置名而不是 *.local.json：后者是本机忽略文件，scanRepo 按设计跳过它
   writeFileSync(
-    join(root, "config", "overlay.config.local.json"),
+    join(root, "config", "overlay.config.example.json"),
     JSON.stringify(planted, null, 2),
     "utf8",
   );
   writeFileSync(join(root, "leak.md"), `${SECRET_KEY} = "${FAKE_SECRET}"\n`, "utf8");
 
-  assert.deepEqual(scopesOf("config/overlay.config.local.json", "{}"), ["config"]);
+  assert.deepEqual(scopesOf("config/overlay.config.example.json", "{}"), ["config"]);
 
   const { findings, scanned } = scanRepo({ root });
   assert.equal(scanned.length, 2);
@@ -628,7 +745,7 @@ test("仓库外的假凭据被同一个扫描器抓到（负例走真实文件�
   assert.ok(byRule.has("room-id-literal"), `假房间号没被抓到：${JSON.stringify(findings)}`);
   assert.ok(byRule.has("secret-shaped-literal"), `假密钥没被抓到：${JSON.stringify(findings)}`);
   assert.ok(
-    findings.some((h) => h.file === "config/overlay.config.local.json" && h.line > 0),
+    findings.some((h) => h.file === "config/overlay.config.example.json" && h.line > 0),
     "命中要带可定位的文件与行号",
   );
   assert.ok(

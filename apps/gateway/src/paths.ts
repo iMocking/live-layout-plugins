@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { SECRETS_FILE_NAME } from "@live-layout/shared/server";
+import { SECRETS_FILE_NAME } from "@soforge/live-layout-shared/server";
 
 export interface GatewayPaths {
   repoRoot: string;

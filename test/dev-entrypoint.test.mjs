@@ -100,7 +100,7 @@ test("根脚本表：dev / stub / stop 就位，dev:overlay 不再是 npm→npm 
     `dev:overlay 又回到 npm→npm 转发：${pkg.scripts["dev:overlay"]}（参数转发是坏的，见 README 已知限制）`,
   );
   // 反证（谓词不恒真）：被替换掉的旧字面必须确实被上面那条判为坏
-  assert.equal(brokenForward.test("npm run dev --workspace @live-layout/overlay"), true);
+  assert.equal(brokenForward.test("npm run dev --workspace @soforge/live-layout-overlay"), true);
   // 网关入口的现语义（DEC-43）：start:gateway 必须带 --serve，否则「起起来了」是假成功
   assert.match(
     pkg.scripts["start:gateway"],
@@ -491,12 +491,13 @@ test("实跑：一条 dev 起两条进程，照抄区每串都可达，ws 与网
   let stopRun = null;
   try {
     const ready = await waitFor(
-      () => (out.includes("照抄区") ? true : child.exitCode !== null ? "dead" : null),
+      () =>
+        out.includes("两条进程的输出会接在这里") ? true : child.exitCode !== null ? "dead" : null,
       90000,
       300,
     );
     assert.notEqual(ready, "dead", `dev 提前退出 rc=${child.exitCode}\n${out.slice(-1500)}`);
-    assert.ok(ready, `90s 内没打出照抄区\n${out.slice(-1500)}`);
+    assert.ok(ready, `90s 内没打完照抄区\n${out.slice(-1500)}`);
     assert.ok(existsSync(statePath), "dev 起来了却没写账本 —— stop 就无从按账本收尾");
 
     // 照抄区里的每一条可抄串都当场量一次：横幅不许出现「打不开的地址」。

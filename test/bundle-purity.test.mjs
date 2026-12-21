@@ -7,7 +7,7 @@
  *   2. `scripts/lint.mjs` 扫到自己被序列化进产物的规则定义 —— 自污染，
  *      于是那条规则只能靠删掉自己的定义才过，等于不是规则（DEFECT 1）。
  *
- * 修法是把 `@live-layout/shared` 的主入口收窄成**浏览器入口**，Node 侧走 `/server`、
+ * 修法是把 `@soforge/live-layout-shared` 的主入口收窄成**浏览器入口**，Node 侧走 `/server`、
  * 扫描规则走 `/dev`（同一份源码，不做第二份）。这里把结果钉成断言：
  *   - 先确保产物是**新鲜的**（任何手写源比产物新就重跑 vite build），
  *   - 用 Node 逐字节读 `dist/overlay` 下每个文件（Git Bash 的文本管道会把 CRLF / BOM
@@ -24,7 +24,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { SCAN_RULES, lineMatches, looksLikeRealValue } from "@live-layout/shared/dev";
+import { SCAN_RULES, lineMatches, looksLikeRealValue } from "@soforge/live-layout-shared/dev";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OVERLAY_DIR = join(REPO_ROOT, "apps", "overlay");
@@ -258,7 +258,7 @@ test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥�
  *
  * 三条纪律：
  *  1. **谓词一个字符都不改**：规则对象与 `looksLikeRealValue` / `lineMatches` 全取自
- *     `@live-layout/shared/dev`（同一张 `SCAN_RULES`）。掩码扫描取到的值还要与 `lineMatches`
+ *     `@soforge/live-layout-shared/dev`（同一张 `SCAN_RULES`）。掩码扫描取到的值还要与 `lineMatches`
  *     逐条对表，分叉即红——防止这里偷偷换一套更宽的判据，把「闸门加严」写成「闸门搬家」。
  *  2. 三族按 **rule id** 现取，不按 `scopes.includes("dist")` 取：`high-entropy-token` 没声明
  *     dist 档（那处缺口正是本判据要堵的），按档取会静默少一族；改名 / 删条由 `valueShapeRules()`

@@ -23,7 +23,7 @@ import {
   type LeafField,
   type OverlayConfig,
   type SourceKind,
-} from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
 import { readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 

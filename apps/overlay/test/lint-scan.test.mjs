@@ -3,9 +3,9 @@
  *
  * 覆盖三件事，且每一件都配「植入反例」自证会红：
  *  1. 颜色字面量只允许出现在生成的 apps/overlay/src/tokens/tokens.css
- *     （仓库 lint 与这里共用 @live-layout/shared/dev 的 colorLiteralHits）；
+ *     （仓库 lint 与这里共用 @soforge/live-layout-shared/dev 的 colorLiteralHits）；
  *  2. 常驻循环 —— 动画侧六种形态（长写 / 驼峰 / 简写 / SMIL 两个标签 / 重复计数属性 / RAF）
- *     取自 @live-layout/shared/dev 的 resident-infinite-animation；定时器 + RAF 的**浏览器面**
+ *     取自 @soforge/live-layout-shared/dev 的 resident-infinite-animation；定时器 + RAF 的**浏览器面**
  *     禁令取自同表的 browser-resident-loop（2026-12-15 并表：仓库扫描新增 browser 档后，
  *     Node 侧的网关心跳不再需要靠本地清单绕开）。本文件不再维护任何第二份清单，
  *     只把这两个共享谓词跑在 implFiles() 上（比仓库档更宽：另含 vite input 声明的 HTML 入口）；
@@ -22,7 +22,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { SCAN_RULES, colorLiteralHits } from "@live-layout/shared/dev";
+import { SCAN_RULES, colorLiteralHits } from "@soforge/live-layout-shared/dev";
 
 const OVERLAY = fileURLToPath(new URL("../", import.meta.url));
 /** 仓库颜色豁免名单里 overlay 侧唯一的那份生成物 */

@@ -35,7 +35,7 @@ import {
   type MetricMap,
   type Normalized,
   type ViewKind,
-} from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
 import { GatewayLogger, silentLogger } from "./logging.js";
 import { configWriteAllowed } from "./loopback.js";
 import { type RundownDoc } from "./persist.js";

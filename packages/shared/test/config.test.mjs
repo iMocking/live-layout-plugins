@@ -12,7 +12,7 @@
  *      missing / unknown-key / out-of-safe-area / conflict），可直接给主播看；
  *   4. 合法配置返回 ok 且回填 value。
  *
- * 走 `@live-layout/shared/server` 入口：config.ts 是 Node 侧模块，不在浏览器入口上。
+ * 走 `@soforge/live-layout-shared/server` 入口：config.ts 是 Node 侧模块，不在浏览器入口上。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";

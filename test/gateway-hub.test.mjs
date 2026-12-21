@@ -12,7 +12,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ENVELOPE_VERSION, toEnvelope } from "@live-layout/shared/server";
+import { ENVELOPE_VERSION, toEnvelope } from "@soforge/live-layout-shared/server";
 import {
   CONFIG_WRITE_ORIGINS,
   Hub,

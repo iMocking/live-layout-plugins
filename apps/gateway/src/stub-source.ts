@@ -21,10 +21,10 @@ import {
   type RoomEventSource,
   type SourceContext,
   type Unsubscribe,
-} from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
 import { buildStubTimeline, type StubStep, type StubTimeline, timelineEvents } from "./timeline.js";
 import { createMetricsState, metricsView, reduceEvent, type MetricsState } from "./metrics-view.js";
-import { DEFAULT_GIFT_COIN } from "@live-layout/shared/server";
+import { DEFAULT_GIFT_COIN } from "@soforge/live-layout-shared/server";
 
 /** 定时器抽象：测试用 ManualScheduler，运行期用真实定时器（不引任何依赖） */
 export interface Scheduler {

@@ -31,7 +31,7 @@ import {
   type LinkState,
   type MetricMap,
   type Normalized,
-} from "@live-layout/shared";
+} from "@soforge/live-layout-shared";
 import { clipFeed, feedEntryFor, FEED_WINDOW, type FeedEntry } from "../feed/feed.ts";
 
 /** `session.snapshot` 允许被消费的核心字段（DEC-35 / AC-A-52 的收口点，扩展三项不在其中） */

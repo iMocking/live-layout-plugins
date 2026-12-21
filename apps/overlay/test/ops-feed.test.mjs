@@ -340,7 +340,10 @@ test("暂停冻结条数与视图：缓冲照滚、丢弃照涨、错过的条�
   assert.equal(h.feed.buffered(), 3);
   h.mount.fire("click", targetNode({ "data-lh-ops-act": "pause" }));
   assert.equal(h.feed.paused(), true);
-  assert.match(h.mount.querySelector(PANEL_ANCHORS.feedRead).innerHTML, /已暂停/);
+  const pausedRead = h.mount.querySelector(PANEL_ANCHORS.feedRead).innerHTML;
+  assert.match(pausedRead, /已暂停：滚动区冻结/);
+  assert.match(pausedRead, /新条目仍进缓冲/, "暂停读数没说清缓冲仍在接收");
+  assert.equal(pausedRead.includes("不再接收"), false, "暂停语义写反：缓冲仍收新条目");
   assert.equal(
     h.mount.querySelector(PANEL_ANCHORS.feedPause).textContent,
     "继续",
@@ -352,6 +355,7 @@ test("暂停冻结条数与视图：缓冲照滚、丢弃照涨、错过的条�
   assert.equal(h.feed.buffered(), 3, "暂停期间条数增长了");
   assert.equal(h.feed.dropped(), 2, "暂停不该停掉内存态的溢出计数");
   assert.equal(h.feed.missed(), 4, "错过条数没点名（暂停后到了四条，用户该看得见）");
+  assert.match(h.read(), /此后又进 4 条/, "暂停读数没跟着缓冲增量刷新");
   assert.equal(h.box.innerHTML, frozen, "暂停期间滚动区被重画了");
   assert.equal(h.droppedText(), "丢弃最旧 2", "顶格的丢弃读数没跟着内存态走");
 

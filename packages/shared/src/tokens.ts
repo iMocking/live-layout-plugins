@@ -154,9 +154,9 @@ export interface Rect {
   h: number;
 }
 
-export function safeRect(): Rect {
-  const { width, height } = canvasTokens;
-  const x = Math.round(width * SAFE_INSET);
-  const y = Math.round(height * SAFE_INSET);
+export function safeRect(tokens: Pick<Tokens, "canvas" | "safeInset"> = TOKENS): Rect {
+  const { width, height } = tokens.canvas;
+  const x = Math.round(width * tokens.safeInset);
+  const y = Math.round(height * tokens.safeInset);
   return { x, y, w: width - x * 2, h: height - y * 2 };
 }

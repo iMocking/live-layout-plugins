@@ -1,5 +1,5 @@
 /**
- * @live-layout/shared —— 契约与令牌的唯一来源（docs/02 §2）
+ * @soforge/live-layout-shared —— 契约与令牌的唯一来源（docs/02 §2）
  *
  * **本入口 = 浏览器入口**：这里的每一个模块都会进入 `apps/overlay` 的构建产物。
  * 约束有两条：
@@ -11,8 +11,8 @@
  *    并让 `scripts/lint.mjs` 扫到自己被序列化进产物的规则定义（自污染）。
  *
  * 因此这些模块从这里移出，改由两个专用入口导出（同一份源码，不做第二份）：
- *   `@live-layout/shared/server` → apps/gateway（Node：本入口 + config + secrets）
- *   `@live-layout/shared/dev`    → scripts/ 与 test/（仓库扫描规则表）
+ *   `@soforge/live-layout-shared/server` → apps/gateway（Node：本入口 + config + secrets）
+ *   `@soforge/live-layout-shared/dev`    → scripts/ 与 test/（仓库扫描规则表）
  */
 export * from "./common.js";
 export * from "./tokens.js";

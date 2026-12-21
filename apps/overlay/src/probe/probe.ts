@@ -12,7 +12,7 @@
  *   否则 B-1d 测到的会是自家缩放。视口读数暴露 innerWidth/innerHeight 供核对。
  * - 零网络、零数据、零动画（与主页同纪律）。
  */
-import { TOKENS } from "@live-layout/shared";
+import { TOKENS } from "@soforge/live-layout-shared";
 import { CANVAS, CENTER, INSET, SAFE, fmt } from "../geometry.ts";
 
 /** 边框厚度 = 线宽顶档 × 2；角缺口边长 = 安全区横向内缩的 5/3（160，肉眼可读且留足透明区） */

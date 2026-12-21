@@ -10,7 +10,7 @@ import {
   type ConfigIssue,
   type OverlayConfig,
   type RoomResolution,
-} from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
 import { gatewayPaths, readJsonFile, type GatewayPaths } from "./paths.js";
 
 export type BootstrapState =

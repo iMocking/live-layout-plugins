@@ -28,7 +28,7 @@ import {
   type MetricMap,
   type SourceContext,
   type SourceKind,
-} from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
 import { loadBootstrap, redactedStatus, type Bootstrap } from "./bootstrap.js";
 import { GatewayLogger, silentLogger, type LogLayer } from "./logging.js";
 import {
@@ -527,6 +527,7 @@ export async function startGateway(
       const timer = setInterval(
         () => {
           if (closed) {
+            clearInterval(timer);
             res.end();
             return;
           }

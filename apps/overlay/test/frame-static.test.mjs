@@ -23,7 +23,7 @@ import {
   metricByKey,
   overlayDefaultMetricKeys,
   overlayForbiddenMetricKeys,
-} from "@live-layout/shared";
+} from "@soforge/live-layout-shared";
 
 const SRC = new URL("../src/", import.meta.url);
 const compose = await import(new URL("compose.ts", SRC).href);

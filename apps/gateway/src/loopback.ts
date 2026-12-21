@@ -15,7 +15,7 @@
  * 这里的判定是纯函数，能被单测直接证伪；`server.ts` 在真正 `listen()` 之前调用它，
  * 并在每个入站连接上再检查一次 `socket.remoteAddress`（纵深防御）。
  */
-import { DEFAULT_PORTS, devServerUrl, LOOPBACK_HOST } from "@live-layout/shared/server";
+import { DEFAULT_PORTS, devServerUrl, LOOPBACK_HOST } from "@soforge/live-layout-shared/server";
 
 export interface BindTarget {
   host: string;

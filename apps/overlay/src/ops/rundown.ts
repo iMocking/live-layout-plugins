@@ -18,7 +18,7 @@
  * 调用方自觉，而是结构上做不到去改源行。`key` 是本机的 DOM 稳定键（重建行、算脏数用），
  * 出站前一律剥掉——`RundownItem` 的四个字段就是契约的全部。
  */
-import { isRundownTime, RUNDOWN_TIME_HINT, type RundownItem } from "@live-layout/shared";
+import { isRundownTime, RUNDOWN_TIME_HINT, type RundownItem } from "@soforge/live-layout-shared";
 import type { RundownView } from "./collect.ts";
 import { escapeOpsText, readBlock, timeToMinutes } from "./dom.ts";
 

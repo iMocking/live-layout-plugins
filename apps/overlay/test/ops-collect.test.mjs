@@ -19,7 +19,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ENVELOPE_VERSION, EMPTY_VALUE_PLACEHOLDER } from "@live-layout/shared";
+import { ENVELOPE_VERSION, EMPTY_VALUE_PLACEHOLDER } from "@soforge/live-layout-shared";
 
 const SRC = new URL("../src/", import.meta.url);
 const opsCollect = await import(new URL("ops/collect.ts", SRC).href);
@@ -27,7 +27,7 @@ const clientMod = await import(new URL("link/client.ts", SRC).href);
 
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, SRC)), "utf8");
 /**
- * 配置表的源文本。`opsBuffer` 的字段声明在 `@live-layout/shared/server` 入口里（浏览器入口取不到，
+ * 配置表的源文本。`opsBuffer` 的字段声明在 `@soforge/live-layout-shared/server` 入口里（浏览器入口取不到，
  * 硬 import 会把配置校验器带进产物、撞产物纯净性），所以这里按源文本对表——与 feed.test.mjs 锁
  * FEED_WINDOW↔maxItems 同一手法。
  */

@@ -36,7 +36,7 @@ import {
   type RundownItem,
   type RundownStatePayload,
   isRundownTime,
-} from "@live-layout/shared/server";
+} from "@soforge/live-layout-shared/server";
 import { FILTER_RULE_MAX_CHARS, confineFilterPath } from "./runtime-config.js";
 
 /** 下行 `rundown.state` 去掉原因码就是磁盘真相 */

@@ -1,12 +1,25 @@
 /**
  * 扫描执行器：把 packages/shared 里的规则表应用到仓库文件（或内存字符串）。
  *
- * 规则数据在 `@live-layout/shared/dev`（scan-rules.ts），这样 `npm run lint:repo`、
+ * 规则数据在 `@soforge/live-layout-shared/dev`（scan-rules.ts），这样 `npm run lint:repo`、
  * test/*.test.mjs 以及将来的 npm run audit:bundle（T-4.2）共用同一张表。
  * 走 `dev` 入口而不是主入口：规则表是开发工具数据，绝不能被观众可见层产物引用。
  */
-import { GENERATED_MARKER, SCAN_RULES, lineMatches, matchesScope } from "@live-layout/shared/dev";
-import { REPO_ROOT, isBuildOutput, listFiles, readBytes, isBinary, readText } from "./repo.mjs";
+import {
+  GENERATED_MARKER,
+  SCAN_RULES,
+  lineMatches,
+  matchesScope,
+} from "@soforge/live-layout-shared/dev";
+import {
+  REPO_ROOT,
+  isBuildOutput,
+  isLocalOnly,
+  listFiles,
+  readBytes,
+  isBinary,
+  readText,
+} from "./repo.mjs";
 
 const MANIFESTS = new Set([
   "package.json",
@@ -54,6 +67,24 @@ export function scopesOf(rel, text) {
 }
 
 /**
+ * 命中内容本身属于敏感形态的规则：回显只留遮蔽标记，不打印原文（REQ-34 / REQ-21）。
+ * `lineMatches` 交出的捕获值对这三条来说就是疑似真值（密钥 / 长随机串 / 房间号），
+ * 打印前 24 字符等于把本机刚犯的那次泄露再抄进终端与 CI 日志。
+ */
+const MASKED_EXCERPT_RULES = new Set([
+  "room-id-literal",
+  "secret-shaped-literal",
+  "high-entropy-token",
+]);
+const EXCERPT_LIMIT = 24;
+
+function excerptOf(ruleId, excerpt) {
+  const raw = String(excerpt);
+  if (MASKED_EXCERPT_RULES.has(ruleId)) return `[已遮蔽 ${raw.length} 字符]`;
+  return raw.slice(0, EXCERPT_LIMIT);
+}
+
+/**
  * 扫描一段文本。rules 可过滤；返回 [{ ruleId, line, excerpt, hint, file? }]
  */
 export function scanText(text, { scopes = ["source"], file = "<inline>" } = {}) {
@@ -70,8 +101,8 @@ export function scanText(text, { scopes = ["source"], file = "<inline>" } = {}) 
           ruleId: rule.id,
           file,
           line: i + 1,
-          // 只回显有限长度，避免把疑似密钥原文整行打印到日志里（REQ-34）
-          excerpt: String(excerpt).slice(0, 24),
+          // 只回显有限长度，疑似密钥族还要遮蔽（REQ-34）
+          excerpt: excerptOf(rule.id, excerpt),
           hint: rule.hint,
         });
       }
@@ -93,16 +124,22 @@ export function scanText(text, { scopes = ["source"], file = "<inline>" } = {}) 
  * 根级 `dist/`；`node_modules` 与 `package-lock.json` 已在 repo.mjs 的遍历阶段跳过。
  * 产物纯净性由 test/bundle-purity.test.mjs 直接读 dist 断言（DEFECT 2）。
  *
- * `excluded` 记录被排除的构建产物，`scanned` 是**真正被扫到的文件**，供调用方打印数量，
- * 让「一次静默的空扫描」无法蒙混过关。
+ * `excluded` 记录被排除的构建产物，`skippedLocal` 记录被跳过的本机忽略文件（`isLocalOnly`：
+ * `*.local.json|jsonc|txt|bak` / `*.log` 与 `data/`、`logs/` 等目录），`scanned` 是**真正被扫到的
+ * 文件**，供调用方打印数量，让「一次静默的空扫描」无法蒙混过关。
  */
 export function scanRepo({ root = REPO_ROOT, skip = () => false } = {}) {
   const findings = [];
   const scanned = [];
   const excluded = [];
+  const skippedLocal = [];
   for (const { rel, abs } of listFiles(root)) {
     if (isBuildOutput(rel)) {
       excluded.push(rel);
+      continue;
+    }
+    if (isLocalOnly(rel)) {
+      skippedLocal.push(rel);
       continue;
     }
     if (skip(rel)) continue;
@@ -113,7 +150,7 @@ export function scanRepo({ root = REPO_ROOT, skip = () => false } = {}) {
     scanned.push({ rel, scopes, bytes: buf.length });
     for (const hit of scanText(text, { scopes, file: rel })) findings.push(hit);
   }
-  return { findings, scanned, excluded };
+  return { findings, scanned, excluded, skippedLocal };
 }
 
 export function ruleById(id) {

@@ -94,11 +94,11 @@ function rel(abs) {
 
 async function loadShared() {
   try {
-    return await import("@live-layout/shared");
+    return await import("@soforge/live-layout-shared");
   } catch (e) {
     const why = e instanceof Error ? e.message.split(/\r?\n/)[0] : String(e);
     fail(
-      `@live-layout/shared 导不进来（端口表与入口清单的唯一来源）：${why}`,
+      `@soforge/live-layout-shared 导不进来（端口表与入口清单的唯一来源）：${why}`,
       "下一步：npm run build（或 npm run build:shared）",
     );
     return null;

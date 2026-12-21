@@ -14,7 +14,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { EMPTY_VALUE_PLACEHOLDER, EVENT_TYPES, isOverlayEventType } from "@live-layout/shared";
+import {
+  EMPTY_VALUE_PLACEHOLDER,
+  EVENT_TYPES,
+  isOverlayEventType,
+} from "@soforge/live-layout-shared";
 
 const SRC = new URL("../src/", import.meta.url);
 const feed = await import(new URL("feed/feed.ts", SRC).href);

@@ -18,7 +18,7 @@
  * 外部数据一律现校：链路只担保帧型，不担保载荷字段。缺文本 / 缺昵称的行照样列出（本机层要看见
  * 坏数据），但正文与昵称走空占位与转义，一条 `</span>` 改不掉面板结构。
  */
-import type { Normalized } from "@live-layout/shared";
+import type { Normalized } from "@soforge/live-layout-shared";
 import type { OpsCollector, OpsEventRecord, OpsWindowState } from "./collect.ts";
 import { clockSecondsText, escapeOpsText, opsText, readBlock } from "./dom.ts";
 
@@ -243,7 +243,7 @@ export function renderFeedRead(model: FeedListModel, copyNote: string, phase: st
     [
       "暂停",
       model.paused()
-        ? `已暂停：滚动区冻结，不再接收新条目（此后缓冲又进 ${String(model.missed())} 条）`
+        ? `已暂停：滚动区冻结，新条目仍进缓冲（此后又进 ${String(model.missed())} 条）`
         : "运行中：新条目追加到底",
     ],
     ...(model.clampNotice() === ""

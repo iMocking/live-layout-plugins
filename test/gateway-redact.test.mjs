@@ -11,7 +11,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ENVELOPE_VERSION } from "@live-layout/shared/server";
+import { ENVELOPE_VERSION } from "@soforge/live-layout-shared/server";
 import {
   GatewayLogger,
   Hub,

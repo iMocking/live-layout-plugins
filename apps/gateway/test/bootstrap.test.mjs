@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { exampleConfigObject, isPlaceholderValue } from "@live-layout/shared/server";
+import { exampleConfigObject, isPlaceholderValue } from "@soforge/live-layout-shared/server";
 import { gatewayPaths, loadBootstrap, redactedStatus } from "../../../dist/gateway/index.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
