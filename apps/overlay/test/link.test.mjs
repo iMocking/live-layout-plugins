@@ -463,8 +463,8 @@ test("端点未配置：不建连、不排程，画面保持零数据的完整�
   assert.equal(h.clock.scheduled.length, 0, "未配置态排了重试定时器");
   assert.equal(h.store.status().state, "unconfigured");
   assert.equal(h.store.status().text, "未配置网关");
-  // 画面完整：七格都在、值仍是空占位、事件流仍是空态行（不是空白）
-  assert.equal(h.root.cellEls.length, 7);
+  // 画面完整：六格都在、值仍是空占位、事件流仍是空态行（不是空白）
+  assert.equal(h.root.cellEls.length, 6);
   assert.deepEqual(
     h.root.cellEls.map((c) => c.value.textContent),
     h.root.cellEls.map(() => EMPTY_VALUE_PLACEHOLDER),
@@ -534,7 +534,7 @@ test("写法层只碰文本 / 类名 / data-empty：源码面与假件面同时�
 
 test("锚点按真实 markup 取，漂移会响而不是静默画空（接线接的是同一张画面）", () => {
   const page = overlay.renderOverlay(false);
-  assert.equal((page.match(/class="lh-cell" data-metric="/g) ?? []).length, 7);
+  assert.equal((page.match(/class="lh-cell" data-metric="/g) ?? []).length, 6);
   assert.equal(page.includes('data-lh-feed="window"'), true);
   assert.equal(page.includes('data-lh-status="link"'), true);
   assert.equal(page.includes('data-lh-status="text"'), true);
@@ -544,7 +544,7 @@ test("锚点按真实 markup 取，漂移会响而不是静默画空（接线接
     1,
     "指标锚点被数了多次（每次刷新重新查表 = 白活）",
   );
-  assert.equal(h.root.cellEls.length, 7, "假根没按真实 markup 取满七格");
+  assert.equal(h.root.cellEls.length, 6, "假根没按真实 markup 取满六格");
   // 反例（对照臂）：锚点名一漂移，真实 markup 里就找不到它
   const drifted = page.replace('data-lh-feed="window"', 'data-lh-feed="win"');
   assert.equal(drifted.includes('data-lh-feed="window"'), false, "漂移样本没造出来");

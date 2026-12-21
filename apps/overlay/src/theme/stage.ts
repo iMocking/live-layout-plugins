@@ -19,7 +19,9 @@ import { applyThemeToRoot } from "./runtime.ts";
 /** 会改变 markup 的字段集合 → 稳定字符串；颜色 / 圆角 / 线宽 / 字体 / 透明**不在其中** */
 export function structureKey(theme: ResolvedTheme | null): string {
   if (theme === null) return "default";
-  if (theme.template !== "classic") return "cyber";
+  if (theme.template !== "classic") {
+    return JSON.stringify(["cyber", theme.texts.welcome, theme.texts.welcomeSub]);
+  }
   return JSON.stringify([
     "classic",
     theme.background.kind,

@@ -6,8 +6,8 @@
  * - 网格 24 → 渲染 var(--lh-font-xl) = 48，缩放比 2 ⇒ 1 网格单位 = 2px，于是
  *   主描线 2u = 4px = --lh-line-frame、细部 1u = 2px = --lh-line-thin。
  *   **宽度写在 hud.css、色值一律 currentColor**，这里不出现任何颜色或像素字面量；
- * - `pinText` 特赦保留中文标签、不放图标（混合形态：六格图标 + 一格文本），
- *   所以这张表恰好六项 —— frame-static.test.mjs 按「表键集 = 默认白名单去掉 pinText」锁住它。
+ * - DEC-65 撤下「求讲解」（pinText）指标格后，默认白名单恰好六格且每格都有图形，
+ *   所以这张表恰好六项 —— frame-static.test.mjs 按「表键集 = 默认白名单」锁住它。
  */
 import type { MetricKey } from "@soforge/live-layout-shared";
 
@@ -76,7 +76,7 @@ export const METRIC_ICONS: Partial<Record<MetricKey, MetricIcon>> = {
   },
 };
 
-/** 内联 SVG 片段；表里没有该键（`pinText`）时返回空串，由渲染层退回中文标签 */
+/** 内联 SVG 片段；表里没有该键时返回空串，由渲染层退回纯文本标签 */
 export function renderMetricIcon(key: MetricKey): string {
   const icon = METRIC_ICONS[key];
   if (!icon) return "";

@@ -127,10 +127,10 @@ export const METRIC_WHITELIST: readonly MetricDefinition[] = Object.freeze([
     officialType: "LIVE_OPEN_PLATFORM_DM",
     enhancerType: null,
     enhancerOnly: false,
-    defaultOn: true,
+    defaultOn: false,
     layer: "overlay",
     emptyForm: EMPTY_VALUE_PLACEHOLDER,
-    note: "候选来源随模式而变，受限原因见 DEC-19",
+    note: "默认关闭（DEC-65：HUD 只留六格图标指标）；置顶事件仍走 feed 的 pin 行；候选来源随模式而变，受限原因见 DEC-19",
   }),
   def({
     key: "followCount",

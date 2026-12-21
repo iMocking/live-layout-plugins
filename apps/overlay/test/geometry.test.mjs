@@ -94,6 +94,16 @@ test("几何组合层不引入第二处数字来源：常量全部由令牌推�
   assert.equal(geo.slotBboxAttr("title"), "136,94,1160,60");
 });
 
+test("高亮边框四周外边距 = 纵向安全内缩的一半（DEC-65）：27px 环绕，宽高各减 54", () => {
+  assert.equal(geo.FRAME_MARGIN, geo.INSET.y / 2);
+  assert.deepEqual([geo.FRAME_MARGIN, geo.FRAME_RECT.x, geo.FRAME_RECT.y], [27, 27, 27]);
+  assert.deepEqual([geo.FRAME_RECT.w, geo.FRAME_RECT.h], [1866, 1026]);
+  assert.equal(geo.FRAME_RECT.w, geo.CANVAS.width - geo.FRAME_MARGIN * 2);
+  assert.equal(geo.FRAME_RECT.h, geo.CANVAS.height - geo.FRAME_MARGIN * 2);
+  // 反例：若仍按旧安全区口径（54）就不等于现有纵向外边距的一半
+  assert.notEqual(geo.FRAME_MARGIN, geo.INSET.y);
+});
+
 test("八边形/括号路径：整数坐标、无 6 位以上连续数字（room-id-literal 的自保）", () => {
   const d = geo.octagonPath(96, 54, 1728, 972, 56);
   assert.match(d, /^M 152 54 H 1768 L 1824 110 V 970 L 1768 1026 H 152 L 96 970 V 110 Z$/);

@@ -3,10 +3,9 @@
  *
  * 分层线宽来自线宽阶梯：
  *   --lh-line-frame  角括号（最重，构成取景框的四角）
- *   --lh-line-base   安全区主框
- *   --lh-line-thin   ——（M1 后续：脉冲峰值描边）
- *   --lh-line-hairline 内层发丝线 / 画布贴边线 / 裁切标记
- * 发光只挂在角括号组上：一层低幅 drop-shadow（glow-soft = 发光色 × 发光 alpha）。
+ *   --lh-line-base   高亮边框主框（DEC-65：四周外边距 = 纵向外边距一半）
+ *   --lh-line-hairline 内层虚线发丝线 / 画布贴边线 / 裁切标记
+ * 发光只挂在主框与角括号组上（低幅 drop-shadow）；渐隐线段与导轨用渐变描边。
  */
 .lh-frame {
   position: absolute;
@@ -21,42 +20,51 @@
   fill: none;
   stroke: var(--lh-hairline-stroke);
   stroke-width: var(--lh-line-hairline);
-  opacity: var(--lh-alpha-scrim);
+  opacity: 0.45;
+}
+
+.lh-frame-ticks {
+  stroke: var(--lh-hairline-stroke);
+  stroke-width: var(--lh-line-hairline);
+  opacity: 0.8;
 }
 
 .lh-frame-line {
   fill: none;
-  stroke: var(--lh-frame-stroke);
+  stroke: url(#lh-frame-grad);
   stroke-width: var(--lh-line-base);
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--lh-color-glow) 30%, transparent));
 }
 
 .lh-frame-hair {
   fill: none;
-  stroke: var(--lh-hairline-stroke);
+  stroke: var(--lh-color-secondary);
+  stroke-opacity: 0.5;
   stroke-width: var(--lh-line-hairline);
   stroke-dasharray: 14 6 3 6;
 }
 
 .lh-frame-bracket {
   fill: none;
-  stroke: var(--lh-frame-stroke);
-  stroke-width: var(--lh-line-frame);
+  stroke: url(#lh-frame-grad);
+  stroke-width: calc(var(--lh-line-frame) + 2px);
 }
 
 .lh-frame-glow {
-  filter: drop-shadow(0 0 var(--lh-radius-sm) var(--lh-glow-soft));
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--lh-color-glow) 55%, transparent));
 }
 
 .lh-frame-dot {
-  fill: var(--lh-glow-soft);
+  fill: var(--lh-color-glow);
 }
 
 .lh-frame-bead {
-  fill: var(--lh-surface-alt-fill);
-  stroke: var(--lh-frame-stroke);
+  fill: var(--lh-color-surface-alt);
+  stroke: var(--lh-color-primary);
   stroke-width: var(--lh-line-hairline);
 }
 
-.lh-frame-fade {
-  opacity: var(--lh-alpha-stroke);
+.lh-frame-fade,
+.lh-frame-rail {
+  opacity: 0.9;
 }

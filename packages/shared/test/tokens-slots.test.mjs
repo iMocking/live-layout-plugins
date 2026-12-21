@@ -114,6 +114,12 @@ test("frame 是最低层的内容边框，其余槽位不互相遮挡（REQ-13 /
   }
 });
 
+test("指标条贴内容区底边，与右侧状态栏底边对齐（DEC-65）", () => {
+  assert.equal(HUD_SLOTS.metrics.y, 866);
+  assert.equal(HUD_SLOTS.metrics.y + HUD_SLOTS.metrics.h, HUD_SLOTS.status.y + HUD_SLOTS.status.h);
+  assert.equal(HUD_SLOTS.metrics.y + HUD_SLOTS.metrics.h, 986);
+});
+
 test("槽位覆写只改被点名的槽位，且仍从令牌组合派生", () => {
   const merged = resolveSlots({ metrics: { x: 200 } });
   assert.equal(merged.metrics.x, 200);
@@ -163,7 +169,7 @@ test("自定义令牌驱动安全区、槽位与生成 CSS：不再引用默认�
   const slots = computeHudSlots(custom);
   assert.deepEqual(slots.frame, { x: 128, y: 72, w: 1024, h: 576, z: 0 });
   assert.deepEqual(slots.title, { x: 160, y: 104, w: 578, h: 48, z: 2 });
-  assert.deepEqual(slots.metrics, { x: 160, y: 168, w: 578, h: 96, z: 3 });
+  assert.deepEqual(slots.metrics, { x: 160, y: 520, w: 578, h: 96, z: 3 });
   assert.deepEqual(slots.feed, { x: 770, y: 168, w: 350, h: 396, z: 4 });
   assert.deepEqual(slots.status, { x: 770, y: 580, w: 350, h: 36, z: 5 });
   assert.deepEqual(safeAreaViolations(slots, safeRect(custom)), []);

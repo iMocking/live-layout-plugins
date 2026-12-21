@@ -60,15 +60,20 @@ function regionBody(name: ThemeRegionKey, theme: ResolvedTheme): string {
         '    <span class="lh-classic-rank-sub">' + escapeText(theme.texts.rankSub) + "</span>",
       ].join("\n");
     case "main": {
-      const n = defaultMetricCells().length;
+      const cells = defaultMetricCells();
+      const cols = Math.ceil(cells.length / 2);
       return [
-        `    <div class="lh-cells" style="grid-template-columns: repeat(${String(n)}, 1fr)">`,
-        renderCells(defaultMetricCells()),
+        `    <div class="lh-cells" style="grid-template-columns: repeat(${String(cols)}, 1fr); grid-template-rows: repeat(2, 1fr)">`,
+        renderCells(cells),
         "    </div>",
       ].join("\n");
     }
     case "side":
       return [
+        '    <div class="lh-classic-side-head" aria-hidden="true">',
+        '      <span class="lh-classic-side-title">直播动态</span>',
+        '      <span class="lh-classic-side-live">LIVE</span>',
+        "    </div>",
         '    <div class="lh-feed" data-lh-feed="window">',
         `      ${renderEmptyFeed()}`,
         "    </div>",

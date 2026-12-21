@@ -306,16 +306,21 @@ test("classicMarkup：绑定锚点与 cyber 同形（指标格 / 事件流 / 链
   const theme = resolveTheme({ template: "classic", style: "cute" });
   const markup = classic.classicMarkup(theme);
   const cells = hud.defaultMetricCells();
+  assert.equal(cells.length, 6, "默认白名单恰好六格（DEC-65 撤下求讲解）");
+  const cols = Math.ceil(cells.length / 2);
   assert.ok(
     markup.includes(
-      `    <div class="lh-cells" style="grid-template-columns: repeat(${String(cells.length)}, 1fr)">`,
+      `    <div class="lh-cells" style="grid-template-columns: repeat(${String(cols)}, 1fr); grid-template-rows: repeat(2, 1fr)">`,
     ),
+    "主窗指标格是 3×2 网格（cols 由白名单长度推出）",
   );
   assert.equal((markup.match(/class="lh-cell" data-metric="/g) ?? []).length, cells.length);
   assert.equal((markup.match(/class="lh-cell-value" /g) ?? []).length, cells.length);
   for (const cell of cells) {
     assert.ok(markup.includes(`data-metric="${cell.key}"`), `少了指标锚点 ${cell.key}`);
   }
+  assert.equal(markup.includes('data-metric="pinText"'), false, "求讲解格不在经典分区的指标网格里");
+  assert.ok(markup.includes('class="lh-classic-side-head"'), "侧栏头部（直播动态 + LIVE）");
   assert.equal(markup.split('data-lh-feed="window"').length - 1, 1);
   assert.ok(markup.includes("lh-feed-empty"));
   assert.ok(markup.includes('class="lh-status" data-lh-status="link"'));
@@ -338,7 +343,7 @@ test("分区可配透明：data-filled 跟着 region 开关走，节点与锚点
   assert.equal((markup.match(/data-filled="true"/g) ?? []).length, 3);
   assert.equal((markup.match(/class="lh-classic-region /g) ?? []).length, 5);
   assert.equal((markup.match(/<span class="lh-classic-pill">/g) ?? []).length, 4);
-  assert.equal((markup.match(/class="lh-cell" data-metric="/g) ?? []).length, 7);
+  assert.equal((markup.match(/class="lh-cell" data-metric="/g) ?? []).length, 6);
   assert.equal(markup.split('data-lh-feed="window"').length - 1, 1);
   assert.equal(markup.split('data-lh-status="link"').length - 1, 1);
 });
@@ -426,8 +431,20 @@ test("renderOverlayFor：classic 走经典分区（调试层可选），cyber / 
   const cyberPage = compose.renderOverlayFor(cyberTheme, false);
   assert.ok(cyberPage.includes('data-layer="frame"'));
   assert.equal(cyberPage.includes("lh-classic"), false);
+  assert.ok(cyberPage.includes(DEFAULT_THEME_TEXTS.welcome), "默认画面含主题欢迎标题");
   assert.ok(compose.renderOverlay(true).includes('data-layer="debug-safe"'));
   assert.equal(compose.renderOverlay(false).includes('data-layer="debug-safe"'), false);
+
+  // cyber 标题条也吃主题文案，且一律过 escapeText（DEC-65）
+  const cyberTexts = resolveTheme({
+    template: "cyber",
+    style: "tech",
+    overrides: { texts: { welcome: "<i>标题</i>", welcomeSub: '副题 & "引"' } },
+  });
+  const cyberWithTexts = compose.renderOverlayFor(cyberTexts, false);
+  assert.ok(cyberWithTexts.includes("&lt;i&gt;标题&lt;/i&gt;"));
+  assert.ok(cyberWithTexts.includes("副题 &amp; &quot;引&quot;"));
+  assert.equal(cyberWithTexts.includes("<i>标题</i>"), false);
 });
 
 /* ------------------------------------------------------------------ *
@@ -441,7 +458,38 @@ test("structureKey：只算会改 markup 的字段；颜色 / 圆角 / 线宽 / 
     style: "game",
     overrides: { texts: { welcome: "乙" }, regions: { main: false }, decor: { left: asset() } },
   });
-  assert.equal(stageMod.structureKey(cyber), "cyber", "cyber 模板的 key 与覆盖内容无关");
+  assert.equal(
+    stageMod.structureKey(cyber),
+    JSON.stringify(["cyber", "乙", DEFAULT_THEME_TEXTS.welcomeSub]),
+    "cyber 模板的 key 只认标题两句文案（槽位与边框是固定的，分区 / 立绘不进结构）",
+  );
+  const cyberRestyled = resolveTheme({
+    template: "cyber",
+    style: "cute",
+    overrides: {
+      colors: { primary: ALT_INK },
+      alpha: { surface: 0.3 },
+      radius: { xl: 10 },
+      lineWidth: { frame: 2 },
+      fonts: { display: "Custom Sans" },
+      texts: { welcome: "乙" },
+    },
+  });
+  assert.equal(
+    stageMod.structureKey(cyberRestyled),
+    stageMod.structureKey(cyber),
+    "cyber：纯样式改动不该让结构键变化",
+  );
+  const cyberSub = resolveTheme({
+    template: "cyber",
+    style: "game",
+    overrides: { texts: { welcome: "乙", welcomeSub: "丙" } },
+  });
+  assert.notEqual(
+    stageMod.structureKey(cyberSub),
+    stageMod.structureKey(cyber),
+    "cyber：副题改动要进结构键",
+  );
 
   const base = resolveTheme({
     template: "classic",
@@ -585,7 +633,7 @@ test("createStageRenderer：同键只刷变量（不重建 DOM）；键变先停
     const game = resolveTheme({ template: "cyber", style: "game" });
     renderer.apply(game);
     assert.equal(stageEl.writes, 4);
-    assert.equal(renderer.key(), "cyber");
+    assert.equal(renderer.key(), stageMod.structureKey(game));
     assert.ok(stageEl.innerHTML.includes('data-layer="frame"'));
     assert.equal(stageEl.innerHTML.includes("lh-classic"), false);
     assert.equal(doc.documentElement.attrs["data-template"], "cyber");

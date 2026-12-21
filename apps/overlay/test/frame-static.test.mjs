@@ -60,7 +60,7 @@ function feedCells(markup, loaded, fixture) {
   };
 }
 
-/** 七格喂入夹具：7 位数字运行时拼（源码里留裸 7 连数字会撞 room-id-literal） */
+/** 六格喂入夹具：7 位数字运行时拼（源码里留裸 7 连数字会撞 room-id-literal） */
 const BIG_LIKE = ["123", "456", "7"].join("");
 function loadedCellsMarkup() {
   return hud.renderCells(
@@ -70,7 +70,6 @@ function loadedCellsMarkup() {
       giftQualifiedCount: "9,999",
       superChatCount: "1",
       liveDuration: "10:59:59",
-      pinText: "这是一条明显超过单元格宽度的翻牌提问文本，用来证明文本长度不会推挤布局",
       followCount: "0",
     }),
   );
@@ -193,7 +192,7 @@ test("喂入数据后包围盒逐像素不变：几何与文本无关（同宽�
   assert.deepEqual(slotBboxes(fed.replaced), before, "喂入数据后 data-bbox 不得漂移");
   assert.notEqual(fed.replaced.indexOf(BIG_LIKE), -1, "夹具确实喂进去了");
   // 网格列数是固定 1fr，不随内容变化
-  assert.match(page, /grid-template-columns: repeat\(7, 1fr\)/);
+  assert.match(page, /grid-template-columns: repeat\(6, 1fr\)/);
 });
 
 test("反例：喂数据锚点漂移时自检会红，不会退化成恒真（评审 E 项）", () => {
@@ -215,7 +214,12 @@ test("反例：喂数据锚点漂移时自检会红，不会退化成恒真（�
 test("T-1.4 接缝：withMetricValues 未提供的键保持 em dash", () => {
   const cells = hud.withMetricValues({ likeTotal: "42" });
   assert.equal(cells.find((c) => c.key === "likeTotal").value, "42");
-  assert.equal(cells.find((c) => c.key === "pinText").value, EMPTY_VALUE_PLACEHOLDER);
+  assert.equal(cells.find((c) => c.key === "guardCount").value, EMPTY_VALUE_PLACEHOLDER);
+  assert.equal(
+    cells.find((c) => c.key === "pinText"),
+    undefined,
+    "求讲解格已撤下默认白名单",
+  );
 });
 
 /* ------------------------------------------------------------------ *
@@ -285,7 +289,8 @@ test("src 下（除 link/transport.ts）不存在 WS/fetch/RAF/setInterval —�
  * 4. 指标格的语义图标形态（2026-12-15 四条签核裁决）
  *
  * 裁决落到机判的四件事：
- *  (a) 混合标签形态 —— 六格只渲染图标、中文降级为不渲染的 data-label；pinText 照常渲染中文；
+ *  (a) 标签形态 —— 默认白名单六格只渲染图标、中文降级为不渲染的 data-label（DEC-65 撤下
+ *      「求讲解」格后不再有文本标签特赦）；
  *  (b) 图标 SVG 的节点卫生 —— 零 <text>、aria-hidden、viewBox 是 24 网格、没有内联取色；
  *  (c) 线宽与取色只换算自令牌 —— stroke: currentColor、stroke-width 走 --lh-line-*、盒尺走 --lh-font-xl；
  *  (d) 数值行落点 —— 上移补偿把换图标造成的位移抵消掉。
@@ -294,9 +299,7 @@ test("src 下（除 link/transport.ts）不存在 WS/fetch/RAF/setInterval —�
  * 现读出来，再和浏览器实测对账（数值见下面 MEASURED_* 的注释）。三个检查都配植入反例。
  * ------------------------------------------------------------------ */
 
-/** 特赦格：只有它把中文标签真的渲染出来 */
-const TEXT_LABEL_KEY = "pinText";
-const ICON_KEYS = overlayDefaultMetricKeys().filter((k) => k !== TEXT_LABEL_KEY);
+const ICON_KEYS = overlayDefaultMetricKeys();
 
 /** 注释会粘在紧邻的选择器上，解析前先剥掉（声明里的注释不影响取值） */
 function stripComments(text) {
@@ -370,11 +373,6 @@ function labelFormViolations(markup) {
       continue;
     }
     const visible = inner.replace(/<[^>]*>/g, "").trim();
-    if (key === TEXT_LABEL_KEY) {
-      if (visible !== def.label) bad.push(`${key} 特赦格的可见中文丢了：「${visible}」`);
-      if (inner.includes("<svg")) bad.push(`${key} 特赦格又被塞进了图标（裁决 2 只留文本）`);
-      continue;
-    }
     if (visible !== "") bad.push(`${key} 的图标格里还在渲染文字：「${visible}」`);
     if (!attrs.includes(`data-label="${def.label}"`)) bad.push(`${key} 缺不渲染的 data-label`);
     if (!inner.startsWith("<svg")) bad.push(`${key} 的标签带里没有内联 SVG`);
@@ -459,16 +457,15 @@ function predictedValueTop(css) {
   const valueLh = parseFloat(declared(css, ".lh-cell-value", "line-height") ?? "");
   const pad = evalLength(declared(css, ".lh-cell", "padding-bottom")) ?? 0;
   if ([band, box, valueFs, valueLh].some((x) => x === null || !Number.isFinite(x))) return null;
-  if (band !== box) return null; // 带高 ≠ 图标盒 ⇒ 图标被 overflow 裁掉、或七格数值行不同高
+  if (band !== box) return null; // 带高 ≠ 图标盒 ⇒ 图标被 overflow 裁掉、或六格数值行不同高
   return (HUD_SLOTS.metrics.h - pad - (band + valueFs * valueLh)) / 2 + band;
 }
 
-/** 图标表本身：键集 = 白名单去掉特赦格，每格至少一条主描线 */
-function iconTableViolations(table, keys, textKey) {
+/** 图标表本身：键集 = 默认白名单，每格至少一条主描线 */
+function iconTableViolations(table, keys) {
   const bad = [];
-  const want = keys.filter((k) => k !== textKey);
   const got = Object.keys(table);
-  if (got.join(",") !== want.join(",")) {
+  if (got.join(",") !== keys.join(",")) {
     bad.push(`图标表键集 / 顺序与白名单不同源：${JSON.stringify(got)}`);
   }
   for (const k of got) {
@@ -504,22 +501,19 @@ function paddingTokenViolations(css) {
 const PLANT_HEX = ["#", "FF", "00", "00"].join("");
 
 test("反例：图标表多出 / 缺项、空路径、带色值都要红", () => {
-  assert.deepEqual(
-    iconTableViolations(icons.METRIC_ICONS, overlayDefaultMetricKeys(), TEXT_LABEL_KEY),
-    [],
-  );
-  const extra = { ...icons.METRIC_ICONS, [TEXT_LABEL_KEY]: { line: ["M0 0 H1"] } };
-  assert.ok(iconTableViolations(extra, overlayDefaultMetricKeys(), TEXT_LABEL_KEY).length > 0);
+  assert.deepEqual(iconTableViolations(icons.METRIC_ICONS, overlayDefaultMetricKeys()), []);
+  const extra = { ...icons.METRIC_ICONS, pinText: { line: ["M0 0 H1"] } };
+  assert.ok(iconTableViolations(extra, overlayDefaultMetricKeys()).length > 0);
   const empty = { ...icons.METRIC_ICONS, likeTotal: { line: [] } };
-  assert.ok(iconTableViolations(empty, overlayDefaultMetricKeys(), TEXT_LABEL_KEY).length > 0);
+  assert.ok(iconTableViolations(empty, overlayDefaultMetricKeys()).length > 0);
   const colored = {
     ...icons.METRIC_ICONS,
     likeTotal: { line: [["M0 0 stroke ", PLANT_HEX].join("")] },
   };
-  assert.ok(iconTableViolations(colored, overlayDefaultMetricKeys(), TEXT_LABEL_KEY).length > 0);
+  assert.ok(iconTableViolations(colored, overlayDefaultMetricKeys()).length > 0);
 });
 
-test("反例：标签形态检查抓得住旧文本形态、图标里塞字、缺 data-label", () => {
+test("反例：标签形态检查抓得住旧文本形态、图标里塞字、缺 data-label、多出已撤下的格", () => {
   const oldText =
     '      <div class="lh-cell" data-metric="likeTotal"><span class="lh-cell-label">点赞累计</span><span class="lh-cell-value" data-empty="true">—</span></div>';
   assert.ok(labelFormViolations(oldText + "\n" + page).length > 0, "旧文本形态必须报");
@@ -529,9 +523,9 @@ test("反例：标签形态检查抓得住旧文本形态、图标里塞字、�
   const noAttr =
     '      <div class="lh-cell" data-metric="followCount"><span class="lh-cell-label"><svg class="lh-cell-icon" viewBox="0 0 24 24"></svg></span><span class="lh-cell-value">—</span></div>';
   assert.ok(labelFormViolations(noAttr).length > 0, "缺 data-label 必须报");
-  const iconOnPin =
-    '      <div class="lh-cell" data-metric="pinText"><span class="lh-cell-label"><svg class="lh-cell-icon" viewBox="0 0 24 24"></svg>翻牌提问文本</span><span class="lh-cell-value">—</span></div>';
-  assert.ok(labelFormViolations(iconOnPin).length > 0, "特赦格长出图标必须报");
+  const strayPin =
+    '      <div class="lh-cell" data-metric="pinText"><span class="lh-cell-label">翻牌提问文本</span><span class="lh-cell-value">—</span></div>';
+  assert.ok(labelFormViolations(strayPin).length > 0, "已撤下的求讲解格回到 HUD 必须报");
 });
 
 test("反例：SVG 卫生检查抓得住裸文本、缺 aria-hidden、内联取色", () => {
@@ -618,7 +612,7 @@ test("反例：落点算式对「没补偿」「带高 ≠ 图标盒」都判红
   assert.equal(
     predictedValueTop(noBand),
     null,
-    "label 带没钉成图标盒 ⇒ 七格数值行不同高，算式必须拒绝而不是给个数",
+    "label 带没钉成图标盒 ⇒ 六格数值行不同高，算式必须拒绝而不是给个数",
   );
   const tooTall = HUD_CSS.replace(
     "  width: var(--lh-font-xl);\n  height: var(--lh-font-xl);",
@@ -660,19 +654,12 @@ test("反例：补偿令牌检查对「借圆角」「裸像素」「删声明�
 
 /* ---------------------------- 对真实产物断言 ---------------------------- */
 
-test("图标表与默认白名单同源：六格有图形、pinText 特赦无图形（裁决 1 / 2）", () => {
-  assert.deepEqual(
-    iconTableViolations(icons.METRIC_ICONS, overlayDefaultMetricKeys(), TEXT_LABEL_KEY),
-    [],
-  );
-  assert.equal(
-    icons.METRIC_ICONS[TEXT_LABEL_KEY],
-    undefined,
-    "pinText 不许有图形（留的是中文标签）",
-  );
+test("图标表与默认白名单同源：六格键集顺序一致，已撤下的求讲解格没有图形（裁决 1 / 2）", () => {
+  assert.deepEqual(iconTableViolations(icons.METRIC_ICONS, overlayDefaultMetricKeys()), []);
+  assert.equal(icons.METRIC_ICONS.pinText, undefined, "pinText 已撤下默认白名单，不许留图形");
 });
 
-test("混合标签形态落地：六格图标 + data-label，pinText 仍渲染中文（裁决 2）", () => {
+test("标签形态落地：六格图标 + 不渲染的 data-label，求讲解格不在页面上（裁决 2 / DEC-65）", () => {
   assert.deepEqual(labelFormViolations(page), []);
   const labels = [...page.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(
@@ -680,10 +667,11 @@ test("混合标签形态落地：六格图标 + data-label，pinText 仍渲染�
     ICON_KEYS.map((k) => metricByKey(k).label),
     "六格的中文名都要在属性面上",
   );
+  assert.equal(page.includes('data-metric="pinText"'), false, "求讲解格不得再出现在 HUD 上");
   assert.equal(
-    page.includes(`<span class="lh-cell-label">${metricByKey(TEXT_LABEL_KEY).label}</span>`),
-    true,
-    "pinText 的可见中文标签必须还在（HUD 是混合形态，不是七格全无文字）",
+    page.includes(metricByKey("pinText").label),
+    false,
+    "求讲解格的可见中文标签不得残留（默认白名单已关闭它）",
   );
   // 共享契约没动：label 字段仍然非空（metrics.ts 的契约测试负责内容，这里负责它继续被消费）
   for (const key of overlayDefaultMetricKeys()) assert.ok(metricByKey(key).label.length > 0);
@@ -700,7 +688,7 @@ test("盒尺与线宽只换算自令牌：48 盒、主描线 4px、细部 2px、
 
 test("数值行落点：上移补偿把 top 拉回换图标前的实测基线（裁决 4）", () => {
   // 算式与读数（2026-12-15，in-app browser 开 dev server，#stage 强制 scale(1)，
-  // 取 .lh-cell-value 相对 .lh-slot--metrics 的 rect.top；七格读数完全一致）：
+  // 取 .lh-cell-value 相对 .lh-slot--metrics 的 rect.top；六格读数完全一致）：
   //   换图标前   = 51.30   label 带是自然行盒 24（font-size 18 × line-height:normal）
   //   未加补偿   = 63.30   = (120 − (48 + 41.39)) / 2 + 48  ⇒ 下压 (48 − 24) / 2 = 12
   //   加补偿后   = 51.30   = (120 − 24 − (48 + 36 × 1.15)) / 2 + 48，下内边距 24 让整组上移 12

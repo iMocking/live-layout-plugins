@@ -40,16 +40,18 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
   const mainWidth = railLeft - gutter - contentLeft;
   const railTop = contentTop + titleHeight + rowGap;
   const statusTop = contentBottom - statusHeight;
+  /** 指标条贴内容区底边（DEC-65：与右侧状态栏底边对齐） */
+  const metricsTop = contentBottom - metricsHeight;
 
   return Object.freeze({
     /** 装饰性边框层：正好等于安全区矩形；装饰描线可溢出，但不承载信息（REQ-6） */
     frame: Object.freeze({ x: safe.x, y: safe.y, w: safe.w, h: safe.h, z: 0 }),
     /** 标题条 */
     title: Object.freeze({ x: contentLeft, y: contentTop, w: mainWidth, h: titleHeight, z: 2 }),
-    /** 指标条（REQ-9 白名单渲染区） */
+    /** 指标条（REQ-9 白名单渲染区）：贴内容区底边，与右侧状态栏底边对齐 */
     metrics: Object.freeze({
       x: contentLeft,
-      y: railTop,
+      y: metricsTop,
       w: mainWidth,
       h: metricsHeight,
       z: 3,

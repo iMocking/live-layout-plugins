@@ -25,13 +25,20 @@ export const CHAMFER = TOKENS.radius.xl * 2;
 export const INNER_GAP = TOKENS.radius.md;
 /** 角括号臂长 = 安全区横向内缩（与 5% 内缩在视觉上对齐） */
 export const BRACKET_ARM = INSET.x;
-/** 槽位装饰的臂长/切角：由圆角阶梯组合 */
-export const CHROME_ARM = TOKENS.radius.xl + TOKENS.radius.md;
-export const CHROME_CUT = TOKENS.radius.lg;
 /** 装饰点/刻度尺寸 */
 export const DOT = TOKENS.radius.sm;
 export const BEAD = TOKENS.radius.sm + TOKENS.lineWidth.frame;
 export const TICK = TOKENS.lineWidth.frame * 3;
+
+/** 高亮边框四周外边距 = 纵向安全内缩的一半（DEC-65） */
+export const FRAME_MARGIN = INSET.y / 2;
+/** 高亮边框主体矩形：四周各留 `FRAME_MARGIN`（27px） */
+export const FRAME_RECT: Rect = Object.freeze({
+  x: FRAME_MARGIN,
+  y: FRAME_MARGIN,
+  w: CANVAS.width - FRAME_MARGIN * 2,
+  h: CANVAS.height - FRAME_MARGIN * 2,
+});
 
 /** 路径坐标一律整数或一位小数，避免浮点长尾进入产物（diff 可读性） */
 export function fmt(n: number): string {
