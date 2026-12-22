@@ -409,6 +409,38 @@ test("背景档与立绘素材：image 档换 data-bg-kind，左右立绘各自�
   assert.equal((rMarkup.match(/<img class="lh-classic-decor /g) ?? []).length, 1);
   assert.equal(rMarkup.includes("lh-classic-decor--left"), false);
   assert.ok(rMarkup.includes(`src="${right}"`));
+
+  // cyber 模板同口径（DEC-66）：默认 plain 整屏底景，image 档与左右立绘各自只在非空时出节点
+  const cyberBoth = resolveTheme({
+    template: "cyber",
+    style: "cyber",
+    overrides: {
+      background: { kind: "image", image: asset("jpeg") },
+      decor: { left, right },
+    },
+  });
+  const cyberMarkup = compose.renderOverlayFor(cyberBoth, false);
+  assert.ok(
+    cyberMarkup.includes('<div class="lh-hud-bg" data-bg-kind="image" aria-hidden="true"></div>'),
+  );
+  assert.ok(
+    cyberMarkup.includes(`  <img class="lh-hud-decor lh-hud-decor--left" src="${left}" alt="" />`),
+  );
+  assert.ok(
+    cyberMarkup.includes(
+      `  <img class="lh-hud-decor lh-hud-decor--right" src="${right}" alt="" />`,
+    ),
+  );
+  assert.equal((cyberMarkup.match(/<img class="lh-hud-decor /g) ?? []).length, 2);
+  const cyberRightOnly = resolveTheme({
+    template: "cyber",
+    style: "cyber",
+    overrides: { decor: { right } },
+  });
+  const crMarkup = compose.renderOverlayFor(cyberRightOnly, false);
+  assert.equal((crMarkup.match(/<img class="lh-hud-decor /g) ?? []).length, 1);
+  assert.equal(crMarkup.includes("lh-hud-decor--left"), false);
+  assert.ok(crMarkup.includes(`src="${right}"`));
 });
 
 test("renderOverlayFor：classic 走经典分区（调试层可选），cyber / null 与默认画面逐字节相同", () => {
@@ -431,6 +463,10 @@ test("renderOverlayFor：classic 走经典分区（调试层可选），cyber / 
   const cyberPage = compose.renderOverlayFor(cyberTheme, false);
   assert.ok(cyberPage.includes('data-layer="frame"'));
   assert.equal(cyberPage.includes("lh-classic"), false);
+  assert.ok(
+    cyberPage.includes('<div class="lh-hud-bg" data-bg-kind="plain" aria-hidden="true"></div>'),
+    "cyber 默认画面也有整屏底景（DEC-66）",
+  );
   assert.ok(cyberPage.includes(DEFAULT_THEME_TEXTS.welcome), "默认画面含主题欢迎标题");
   assert.ok(compose.renderOverlay(true).includes('data-layer="debug-safe"'));
   assert.equal(compose.renderOverlay(false).includes('data-layer="debug-safe"'), false);
@@ -460,8 +496,8 @@ test("structureKey：只算会改 markup 的字段；颜色 / 圆角 / 线宽 / 
   });
   assert.equal(
     stageMod.structureKey(cyber),
-    JSON.stringify(["cyber", "乙", DEFAULT_THEME_TEXTS.welcomeSub]),
-    "cyber 模板的 key 只认标题两句文案（槽位与边框是固定的，分区 / 立绘不进结构）",
+    JSON.stringify(["cyber", "plain", asset(), "", "乙", DEFAULT_THEME_TEXTS.welcomeSub]),
+    "cyber 模板的 key 认背景档 / 左右立绘 / 标题两句文案（槽位与边框固定，分区不进结构）",
   );
   const cyberRestyled = resolveTheme({
     template: "cyber",
@@ -473,6 +509,7 @@ test("structureKey：只算会改 markup 的字段；颜色 / 圆角 / 线宽 / 
       lineWidth: { frame: 2 },
       fonts: { display: "Custom Sans" },
       texts: { welcome: "乙" },
+      decor: { left: asset() },
     },
   });
   assert.equal(
@@ -483,12 +520,38 @@ test("structureKey：只算会改 markup 的字段；颜色 / 圆角 / 线宽 / 
   const cyberSub = resolveTheme({
     template: "cyber",
     style: "game",
-    overrides: { texts: { welcome: "乙", welcomeSub: "丙" } },
+    overrides: { texts: { welcome: "乙", welcomeSub: "丙" }, decor: { left: asset() } },
   });
   assert.notEqual(
     stageMod.structureKey(cyberSub),
     stageMod.structureKey(cyber),
     "cyber：副题改动要进结构键",
+  );
+  for (const [why, overrides] of [
+    ["背景档", { background: { kind: "gradient" } }],
+    ["左立绘", { decor: { left: asset("webp") } }],
+    ["右立绘", { decor: { right: asset("webp") } }],
+  ]) {
+    const changed = resolveTheme({
+      template: "cyber",
+      style: "game",
+      overrides: { texts: { welcome: "乙" }, decor: { left: asset() }, ...overrides },
+    });
+    assert.notEqual(
+      stageMod.structureKey(changed),
+      stageMod.structureKey(cyber),
+      `cyber：${why}改动没进结构键`,
+    );
+  }
+  const cyberRegions = resolveTheme({
+    template: "cyber",
+    style: "game",
+    overrides: { texts: { welcome: "乙" }, regions: { main: true }, decor: { left: asset() } },
+  });
+  assert.equal(
+    stageMod.structureKey(cyberRegions),
+    stageMod.structureKey(cyber),
+    "cyber：分区开关不进结构键（只有 classic 消费）",
   );
 
   const base = resolveTheme({

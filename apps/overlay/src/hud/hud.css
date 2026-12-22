@@ -8,6 +8,120 @@
  * DEC-65 视觉方案（玻璃面板）：标题条 / 指标瓦片 / 事件流 / 链路胶囊的外观全部由令牌
  * 与 color-mix 组合，不引入第二处色值来源；指标条贴内容区底边（槽位 y 由 slots.ts 派生）。
  */
+
+/*
+ * 整屏底景（DEC-66）：cyber 模板的背景层，与 classic 的 .lh-classic-bg 同口径。
+ *   plain    = 令牌派生的主题默认场景（主题底 + 两团主题光晕 + 斜向光带 + 底部栅格）；
+ *   gradient = 主题渐变底；
+ *   image    = 主题内嵌位图（--lh-theme-bg-image）铺满画布。
+ * 玻璃面板的 alpha 是按暗场底设计的，缺这一层时透明页面会把面板冲成灰白。
+ */
+.lh-hud-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: var(--lh-color-surface);
+}
+
+.lh-hud-bg[data-bg-kind="plain"] {
+  background:
+    radial-gradient(
+      900px 520px at 26% 22%,
+      color-mix(in srgb, color-mix(in srgb, var(--lh-color-primary) 42%, var(--lh-color-secondary)) 55%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      760px 520px at 78% 70%,
+      color-mix(in srgb, color-mix(in srgb, var(--lh-color-secondary) 55%, var(--lh-color-alert)) 30%, transparent),
+      transparent 60%
+    ),
+    linear-gradient(
+      158deg,
+      color-mix(in srgb, var(--lh-color-surface) 74%, var(--lh-color-secondary)) 0%,
+      var(--lh-color-surface) 46%,
+      color-mix(in srgb, var(--lh-color-surface) 82%, var(--lh-color-primary)) 100%
+    );
+}
+
+.lh-hud-bg[data-bg-kind="plain"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      105deg,
+      transparent 0 42%,
+      color-mix(in srgb, var(--lh-color-glow) 10%, transparent) 42% 44%,
+      transparent 44% 100%
+    ),
+    linear-gradient(
+      105deg,
+      transparent 0 68%,
+      color-mix(in srgb, var(--lh-color-glow) 7%, transparent) 68% 69.4%,
+      transparent 69.4% 100%
+    ),
+    radial-gradient(
+      520px 260px at 50% 108%,
+      color-mix(in srgb, var(--lh-color-surface) 55%, transparent),
+      transparent 70%
+    );
+  pointer-events: none;
+}
+
+.lh-hud-bg[data-bg-kind="plain"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 240px;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--lh-color-primary) 8%, transparent) 0 2px,
+      transparent 2px 120px
+    ),
+    linear-gradient(180deg, transparent, color-mix(in srgb, var(--lh-color-surface) 55%, transparent));
+  pointer-events: none;
+}
+
+.lh-hud-bg[data-bg-kind="gradient"] {
+  background: linear-gradient(
+    157deg,
+    color-mix(in srgb, var(--lh-color-primary) 94%, var(--lh-color-surface)) 0%,
+    color-mix(in srgb, var(--lh-color-glow) 78%, var(--lh-color-primary)) 46%,
+    color-mix(in srgb, var(--lh-color-primary) 78%, var(--lh-color-secondary)) 100%
+  );
+}
+
+.lh-hud-bg[data-bg-kind="image"] {
+  background: var(--lh-theme-bg-image, none) center / cover no-repeat;
+  background-color: var(--lh-color-surface);
+}
+
+/* 左右立绘 / 贴纸：与 classic 同一尺度与落点；只在主题资源非空时由 compose 出节点 */
+.lh-hud-decor {
+  position: absolute;
+  bottom: 0;
+  z-index: 1;
+  height: auto;
+  width: auto;
+  max-height: var(--lh-slot-frame-h);
+  max-width: 28%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.lh-hud-decor--left {
+  left: 0;
+}
+
+.lh-hud-decor--right {
+  right: 0;
+}
+
 .lh-slot {
   position: absolute;
   pointer-events: none;

@@ -114,7 +114,7 @@ const TEXT_LABELS: Record<string, string> = {
 };
 const FONT_LABELS: Record<string, string> = { display: "标题字体", body: "正文字体" };
 const BG_KIND_LABELS: Record<string, string> = {
-  plain: "透明底",
+  plain: "主题默认底",
   gradient: "主题渐变底",
   image: "位图背景",
 };

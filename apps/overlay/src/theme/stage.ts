@@ -6,7 +6,8 @@
  *     后换成主题解析值；首个主题帧之前 CSS 变量是 tokens.css 的出厂值。
  *  2. **颜色类改动不重建 DOM**：`structureKey()` 只把会改 markup 的字段（模板 / 背景档 /
  *     装饰图 / 分区开关 / 文案）算进键，键相同就只重写 CSS 变量（`applyThemeToRoot`）——
- *     指标值与事件流由绑定器原地改文本，重画会打断它已挂上的节点。
+ *     指标值与事件流由绑定器原地改文本，重画会打断它已挂上的节点。两模板都吃背景档与立绘
+ *     （DEC-66）；分区开关只有 classic 消费，仍只在 classic 分支入键。
  *  3. **重画 = 先停旧绑定器再挂新绑定器**：`createBinder().start()` 会立刻按当前 store
  *     刷新一遍，所以模板切换后已收到的数据不丢、不靠「接下来恰好来一帧」。
  */
@@ -20,7 +21,14 @@ import { applyThemeToRoot } from "./runtime.ts";
 export function structureKey(theme: ResolvedTheme | null): string {
   if (theme === null) return "default";
   if (theme.template !== "classic") {
-    return JSON.stringify(["cyber", theme.texts.welcome, theme.texts.welcomeSub]);
+    return JSON.stringify([
+      "cyber",
+      theme.background.kind,
+      theme.decor.left,
+      theme.decor.right,
+      theme.texts.welcome,
+      theme.texts.welcomeSub,
+    ]);
   }
   return JSON.stringify([
     "classic",

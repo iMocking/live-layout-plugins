@@ -126,6 +126,10 @@ const page = compose.renderOverlay(false);
 
 test("画面完整：边框层 + 四个信息槽位都在，且默认无调试节点（REQ-6/REQ-14）", () => {
   assert.equal((page.match(/data-layer="frame"/g) ?? []).length, 1);
+  assert.ok(
+    page.includes('<div class="lh-hud-bg" data-bg-kind="plain" aria-hidden="true"></div>'),
+    "默认画面必须有整屏底景（DEC-66）：缺了它透明页会把玻璃面板冲成灰白",
+  );
   const boxes = slotBboxes(page);
   assert.deepEqual(Object.keys(boxes).sort(), ["feed", "metrics", "status", "title"]);
   assert.ok(!page.includes('data-layer="debug-safe"'), "默认必须没有调试层");
