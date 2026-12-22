@@ -9,7 +9,14 @@
  */
 import { SOURCE_KINDS, type SourceKind, type ViewKind } from "./common.js";
 import { DEFAULT_GIFT_COIN } from "./events.js";
-import { HUD_SLOTS, SLOT_NAMES, isInsideSafe, resolveSlots, type SlotName } from "./slots.js";
+import {
+  HUD_SLOTS,
+  SLOT_NAMES,
+  hudContentRect,
+  isInsideSafe,
+  resolveSlots,
+  type SlotName,
+} from "./slots.js";
 import { DEFAULT_PORTS, devServerUrl, gatewayWsUrl } from "./ports.js";
 import {
   STYLE_PRESET_KEYS,
@@ -231,7 +238,7 @@ export const OVERLAY_CONFIG_FIELDS: Record<string, ConfigField> = Object.freeze(
       }),
       slots: Object.freeze({
         kind: "slots",
-        doc: `槽位覆写表，键取自 ${SLOT_NAMES.join(" / ")}；值是 {x,y,w,h,z} 的任意子集，缺省沿用令牌组合值。覆写后仍必须落在安全区内`,
+        doc: `槽位覆写表，键取自 ${SLOT_NAMES.join(" / ")}；值是 {x,y,w,h,z} 的任意子集，缺省沿用令牌组合值。信息槽覆写后仍必须落在 HUD 内容包络内（DEC-69：外框内侧 40px），frame 不越画布`,
         example: {},
       }),
     }),
@@ -446,12 +453,19 @@ function checkSlots(path: string, value: unknown, issues: ConfigIssue[]): void {
       override[slotCoord] = v;
     }
     const merged = resolveSlots({ [key]: override })[key as SlotName];
-    if (!isInsideSafe(merged)) {
+    const limit =
+      key === "frame"
+        ? { x: 0, y: 0, w: canvasTokens.width, h: canvasTokens.height }
+        : hudContentRect();
+    if (!isInsideSafe(merged, limit)) {
       issues.push({
         path: `${path}.${key}`,
         code: "out-of-safe-area",
-        message: `槽位 ${key} 的包围盒越出内容安全区（内缩 ${SAFE_INSET * 100}%）`,
-        expected: "落在安全区内",
+        message:
+          key === "frame"
+            ? "槽位 frame 的包围盒越出画布"
+            : `槽位 ${key} 的包围盒越出 HUD 内容包络（DEC-69：外框内距 40px）`,
+        expected: key === "frame" ? "落在画布内" : "落在内容包络内",
         received: `x=${merged.x} y=${merged.y} w=${merged.w} h=${merged.h}`,
       });
     }
@@ -605,7 +619,7 @@ function slotOverrideSchema(): JsonSchema {
       h: { type: "integer", minimum: 1, description: "槽位高度（画布像素）" },
       z: { type: "integer", description: "叠放次序" },
     },
-    description: "单个槽位的覆写；覆写后包围盒必须落在安全区内",
+    description: "单个槽位的覆写；信息槽包围盒落在 HUD 内容包络内（DEC-69），frame 不越画布",
   };
 }
 

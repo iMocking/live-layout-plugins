@@ -34,8 +34,8 @@ export const TICK = TOKENS.lineWidth.frame * 3;
 /** 行/列间距：圆角中档 × 2（24px），标题条 / 指标条 / 事件栏同源（DEC-65 / DEC-67） */
 export const ROW_GAP = TOKENS.radius.md * 2;
 
-/** 高亮边框四周外边距 = 纵向安全内缩的一半（DEC-65） */
-export const FRAME_MARGIN = INSET.y / 2;
+/** 高亮边框四周外边距 = 纵向安全内缩的一半（DEC-65）；取 HUD_SLOTS.frame 保持与槽位表同源 */
+export const FRAME_MARGIN = HUD_SLOTS.frame.x;
 /** 高亮边框主体矩形：四周各留 `FRAME_MARGIN`（27px） */
 export const FRAME_RECT: Rect = Object.freeze({
   x: FRAME_MARGIN,

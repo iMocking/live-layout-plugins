@@ -18,7 +18,7 @@
     "layout": "画布与安全区（REQ-5 / REQ-6 / DEC-4）",
     "layout.canvas": "画布规格；v1 只有横屏 16:9，不做竖屏（REQ-7）",
     "layout.safeInset": "内容安全区内缩比例；固定 0.05（1920×1080 下左右各 96px、上下各 54px）",
-    "layout.slots": "槽位覆写表，键取自 frame / title / metrics / feed / status；值是 {x,y,w,h,z} 的任意子集，缺省沿用令牌组合值。覆写后仍必须落在安全区内",
+    "layout.slots": "槽位覆写表，键取自 frame / title / metrics / feed / status；值是 {x,y,w,h,z} 的任意子集，缺省沿用令牌组合值。信息槽覆写后仍必须落在 HUD 内容包络内（DEC-69：外框内侧 40px），frame 不越画布",
     "feed": "事件流容量（REQ-10 / REQ-16）",
     "feed.maxItems": "观众可见层事件流的滚动窗口条数",
     "feed.opsBuffer": "本机层弹幕缓冲上限，超出丢弃最旧",

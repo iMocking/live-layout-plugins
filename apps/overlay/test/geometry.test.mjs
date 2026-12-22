@@ -12,6 +12,7 @@ import {
   HUD_SLOTS,
   SAFE_INSET,
   TOKENS,
+  hudContentRect,
   safeAreaViolations,
   safeRect,
 } from "@soforge/live-layout-shared";
@@ -27,11 +28,15 @@ function cssVar(name) {
   return m ? m[1].trim() : null;
 }
 
-/** 反例用：把某槽位挪出安全区后，shared 的越界检查必须报出来 */
-test("反例：越出安全区的槽位会被 safeAreaViolations 抓到", () => {
+/** 反例用：把某槽位挪出 HUD 内容包络后，shared 的越界检查必须报出来 */
+test("反例：越出内容包络的槽位会被 safeAreaViolations 抓到", () => {
   const tampered = { ...HUD_SLOTS, feed: { ...HUD_SLOTS.feed, w: HUD_SLOTS.feed.w + 100 } };
-  assert.ok(safeAreaViolations(tampered).some((v) => v.startsWith("feed:")));
-  assert.deepEqual(safeAreaViolations(HUD_SLOTS), []);
+  assert.ok(
+    safeAreaViolations({ feed: tampered.feed }, hudContentRect()).some((v) =>
+      v.startsWith("feed:"),
+    ),
+  );
+  assert.deepEqual(safeAreaViolations({ feed: HUD_SLOTS.feed }, hudContentRect()), []);
 });
 
 test("反例：内缩比例被改成别的值时，本文件的推导会失败", () => {
@@ -63,15 +68,28 @@ test("生成的令牌把 --safe-inset 与派生坐标一起交给 CSS（docs/02 
   assert.equal(cssVar("lh-safe-h"), "972px");
 });
 
-test("frame 槽位 = 安全区矩形；其余槽位全部落在其中（REQ-5 / REQ-6）", () => {
+test("HUD 槽位按高亮外框内距 40 排布（DEC-69）：外框 27、内容 67、水平较 5% 安全区外扩 29", () => {
   const f = HUD_SLOTS.frame;
-  assert.deepEqual([f.x, f.y, f.w, f.h], [96, 54, 1728, 972]);
-  assert.deepEqual(safeAreaViolations(HUD_SLOTS), []);
+  assert.deepEqual([f.x, f.y, f.w, f.h], [27, 27, 1866, 1026]);
+  const content = hudContentRect();
+  assert.deepEqual(content, { x: 67, y: 67, w: 1786, h: 946 });
   for (const name of ["title", "metrics", "feed", "status"]) {
     const b = HUD_SLOTS[name];
-    assert.ok(b.x >= f.x && b.y >= f.y, `${name} 左上越界`);
-    assert.ok(b.x + b.w <= f.x + f.w && b.y + b.h <= f.y + f.h, `${name} 右下越界`);
+    assert.ok(b.x >= content.x && b.y >= content.y, `${name} 左上越界`);
+    assert.ok(
+      b.x + b.w <= content.x + content.w && b.y + b.h <= content.y + content.h,
+      `${name} 右下越界`,
+    );
   }
+  // 5% 安全区检查如实反映 DEC-69 的水平外扩：五个槽位都报越界（是预期现态）
+  assert.deepEqual(safeAreaViolations(HUD_SLOTS), [
+    "frame: 包围盒越出安全区",
+    "title: 包围盒越出安全区",
+    "metrics: 包围盒越出安全区",
+    "feed: 包围盒越出安全区",
+    "status: 包围盒越出安全区",
+  ]);
+  assert.equal(safeRect().x - content.x, 29, "内容包络水平较 5% 安全区外扩 29px");
 });
 
 test("tokens.css 的槽位变量与 HUD_SLOTS 表逐项一致（生成物漂移即失败）", () => {
@@ -91,7 +109,18 @@ test("几何组合层不引入第二处数字来源：常量全部由令牌推�
   assert.equal(geo.BOTTOM, safeRect().y + safeRect().h);
   assert.equal(geo.CHAMFER, TOKENS.radius.sm);
   assert.equal(geo.BRACKET_ARM, geo.INSET.x);
-  assert.equal(geo.slotBboxAttr("title"), "136,94,1160,60");
+  assert.equal(geo.slotBboxAttr("title"), "67,67,1298,60");
+});
+
+test("高亮外框到内容包络四边间隙均 40，与主视窗—事件栏栏距同源（DEC-69）", () => {
+  const gap = TOKENS.radius.lg * 2;
+  const f = HUD_SLOTS.frame;
+  assert.equal(gap, 40);
+  assert.equal(HUD_SLOTS.title.x - f.x, gap);
+  assert.equal(f.x + f.w - (HUD_SLOTS.feed.x + HUD_SLOTS.feed.w), gap);
+  assert.equal(HUD_SLOTS.title.y - f.y, gap);
+  assert.equal(f.y + f.h - (HUD_SLOTS.metrics.y + HUD_SLOTS.metrics.h), gap);
+  assert.equal(HUD_SLOTS.feed.x - (geo.MAIN_RECT.x + geo.MAIN_RECT.w), gap);
 });
 
 test("高亮边框四周外边距 = 纵向安全内缩的一半（DEC-65）：27px 环绕，宽高各减 54", () => {
@@ -106,7 +135,7 @@ test("高亮边框四周外边距 = 纵向安全内缩的一半（DEC-65）：27
 
 test("cyber 主视窗镂空矩形（DEC-67）：标题/指标之间与同宽对齐，右留栏距不压事件栏", () => {
   const r = geo.MAIN_RECT;
-  assert.deepEqual(r, { x: 136, y: 178, w: 1160, h: 664 });
+  assert.deepEqual(r, { x: 67, y: 151, w: 1298, h: 718 });
   assert.equal(geo.ROW_GAP, TOKENS.radius.md * 2);
   assert.equal(r.x, HUD_SLOTS.title.x);
   assert.equal(r.w, HUD_SLOTS.title.w);

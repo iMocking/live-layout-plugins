@@ -1,13 +1,18 @@
 /**
- * HUD 槽位表（REQ-5 / REQ-6 / DEC-4）
+ * HUD 槽位表（REQ-5 / REQ-6 / DEC-4 / DEC-69）
  *
  * 槽位是数据，不是散落的 style（docs/02 §5）。坐标全部由 `tokens.ts` 的令牌组合而成，
  * 因此真机对位时改令牌即可（docs/03 T-5.2 要求「调整槽位只需修改令牌文件」）。
  *
- * 约定：1920×1080 原生画布，绝对定位；内容安全区 = 画布内缩 `SAFE_INSET`（5%）。
+ * 约定：1920×1080 原生画布，绝对定位。高亮外框内缩取纵向安全内缩的一半（DEC-65，
+ * 默认 27px）；信息槽位贴外框内侧留白 `gutter = radius.lg × 2`（40px，与主视窗—事件栏
+ * 间距同源，DEC-69）——外框到内容的四边间隙一致为 40px；水平方向内容包络（67..1853）
+ * 较 5% 安全区（96..1824）外扩 29px（DEC-69 视觉裁决）。
  * v1 不做竖屏（REQ-7），因此这里只有横屏一套表。
  */
 import { TOKENS, safeRect, type Rect, type Tokens } from "./tokens.js";
+
+const freeze = Object.freeze;
 
 export interface SlotBox extends Rect {
   /** 叠放次序；frame 在最底，status 在最上 */
@@ -17,47 +22,63 @@ export interface SlotBox extends Rect {
 export const SLOT_NAMES = ["frame", "title", "metrics", "feed", "status"] as const;
 export type SlotName = (typeof SLOT_NAMES)[number];
 
+/** HUD 内容包络：高亮外框内侧各留 gutter（默认 40px；DEC-69），信息槽位与槽位覆写都落在这里 */
+export function hudContentRect(tokens: Tokens = TOKENS): Rect {
+  const inset = Math.round((tokens.canvas.height * tokens.safeInset) / 2) + tokens.radius.lg * 2;
+  return freeze({
+    x: inset,
+    y: inset,
+    w: tokens.canvas.width - inset * 2,
+    h: tokens.canvas.height - inset * 2,
+  });
+}
+
 /** 按给定令牌表计算槽位：改令牌（画布 / 安全区 / 圆角 / 字号）槽位跟着走 */
 export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotName, SlotBox>> {
-  /** 画布内缩安全区后的可用矩形 */
-  const safe = safeRect(tokens);
-  /** 槽位内边距：由圆角令牌组合（40px） */
+  /** 槽位内边距：由圆角令牌组合（40px，与主视窗—事件栏栏距同源；DEC-69） */
   const gutter = tokens.radius.lg * 2;
   /** 右侧信息栏宽度：由字号阶梯组合（448px） */
   const railWidth = tokens.fontStep.xxl * 7;
-  /** 内容区左边界 / 右边界 / 上边界 / 下边界 */
-  const contentLeft = safe.x + gutter;
-  const contentRight = safe.x + safe.w - gutter;
-  const contentTop = safe.y + gutter;
-  const contentBottom = safe.y + safe.h - gutter;
+  /** 内容包络（外框内侧各留 gutter；DEC-69） */
+  const content = hudContentRect(tokens);
+  /** 内容区下边界 */
+  const contentBottom = content.y + content.h;
   /** 纵向间距：由圆角令牌组合（24px） */
   const rowGap = tokens.radius.md * 2;
 
   const titleHeight = tokens.fontStep.xl + tokens.radius.sm * 2;
   const metricsHeight = tokens.fontStep.xl * 2 + tokens.radius.md * 2;
   const statusHeight = tokens.fontStep.md + tokens.radius.md * 2;
-  const railLeft = contentRight - railWidth;
-  const mainWidth = railLeft - gutter - contentLeft;
-  const railTop = contentTop + titleHeight + rowGap;
+  const railLeft = content.x + content.w - railWidth;
+  const mainWidth = content.w - railWidth - gutter;
+  const railTop = content.y + titleHeight + rowGap;
   const statusTop = contentBottom - statusHeight;
   /** 指标条贴内容区底边（DEC-65：与右侧状态栏底边对齐） */
   const metricsTop = contentBottom - metricsHeight;
+  /** 高亮外框内缩（DEC-65：纵向安全内缩的一半，默认 27px；DEC-69 由内容包络反推） */
+  const frameInset = content.x - gutter;
 
-  return Object.freeze({
-    /** 装饰性边框层：正好等于安全区矩形；装饰描线可溢出，但不承载信息（REQ-6） */
-    frame: Object.freeze({ x: safe.x, y: safe.y, w: safe.w, h: safe.h, z: 0 }),
+  return freeze({
+    /** 装饰性高亮边框层：四周各内缩 frameInset（默认 27px；DEC-65），与 overlay 的 FRAME_RECT 同源 */
+    frame: freeze({
+      x: frameInset,
+      y: frameInset,
+      w: content.w + gutter * 2,
+      h: content.h + gutter * 2,
+      z: 0,
+    }),
     /** 标题条 */
-    title: Object.freeze({ x: contentLeft, y: contentTop, w: mainWidth, h: titleHeight, z: 2 }),
+    title: freeze({ x: content.x, y: content.y, w: mainWidth, h: titleHeight, z: 2 }),
     /** 指标条（REQ-9 白名单渲染区）：贴内容区底边，与右侧状态栏底边对齐 */
-    metrics: Object.freeze({
-      x: contentLeft,
+    metrics: freeze({
+      x: content.x,
       y: metricsTop,
       w: mainWidth,
       h: metricsHeight,
       z: 3,
     }),
     /** 事件流区（REQ-10 四类事件） */
-    feed: Object.freeze({
+    feed: freeze({
       x: railLeft,
       y: railTop,
       w: railWidth,
@@ -65,7 +86,7 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
       z: 4,
     }),
     /** 降级状态标记：角落、小尺寸、低对比（REQ-13） */
-    status: Object.freeze({
+    status: freeze({
       x: railLeft,
       y: statusTop,
       w: railWidth,
@@ -75,7 +96,7 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
   });
 }
 
-/** 默认槽位表：每个槽位的包围盒都落在安全区内（由 `safeAreaViolations()` 断言） */
+/** 默认槽位表：信息槽落在高亮外框内侧 40px 的内容包络（DEC-69；水平较 5% 安全区外扩 29px，由 hudContentRect 断言） */
 export const HUD_SLOTS: Readonly<Record<SlotName, SlotBox>> = computeHudSlots(TOKENS);
 
 export interface SafeArea {
@@ -109,8 +130,9 @@ export function nonNegativeInt(value: number): boolean {
 }
 
 /**
- * 返回越界/非法槽位名列表（T-0.2 验收方法的断言入口）。
- * 空数组 = 全部槽位包围盒都在安全区内。
+ * 返回越出给定矩形（默认 5% 安全区）的槽位名列表（T-0.2 验收方法的断言入口）。
+ * 空数组 = 全部槽位包围盒都在该矩形内。HUD 默认信息槽按 DEC-69 落在 `hudContentRect()`，
+ * 水平方向较 5% 安全区外扩 29px，直接按默认安全区调用会报出五条越界（是预期现态）。
  */
 export function safeAreaViolations(
   slots: Readonly<Record<string, Partial<SlotBox>>> = HUD_SLOTS,
@@ -159,7 +181,7 @@ export function resolveSlots(
   return result;
 }
 
-export const DEFAULT_SLOT_Z = Object.freeze(
+export const DEFAULT_SLOT_Z = freeze(
   SLOT_NAMES.reduce(
     (acc, name) => {
       acc[name] = HUD_SLOTS[name].z;

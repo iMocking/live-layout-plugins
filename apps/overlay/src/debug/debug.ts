@@ -63,7 +63,7 @@ export function safeAreaLayer(): string {
     `    <line class="lh-debug-axis" x1="${fmt(CENTER.x)}" y1="0" x2="${fmt(CENTER.x)}" y2="${fmt(SAFE.y - INSET.y / 2)}" />`,
     `    <line class="lh-debug-axis" x1="${fmt(CENTER.x)}" y1="${fmt(BOTTOM + INSET.y / 2)}" x2="${fmt(CENTER.x)}" y2="${fmt(CANVAS.height)}" />`,
     `    <text class="lh-debug-label" x="${fmt(CENTER.x)}" y="${fmt(SAFE.y - gap)}">安全区 ${insetLabel}</text>`,
-    `    <text class="lh-debug-label" x="${fmt(CENTER.x)}" y="${fmt(BOTTOM + gap * 2)}">画布 ${CANVAS.width}×${CANVAS.height} · 边框槽=安全区</text>`,
+    `    <text class="lh-debug-label" x="${fmt(CENTER.x)}" y="${fmt(BOTTOM + gap * 2)}">画布 ${CANVAS.width}×${CANVAS.height} · 槽位距外框 ${fmt(HUD_SLOTS.title.x - HUD_SLOTS.frame.x)}</text>`,
     debugSlotTags(),
     "  </svg>",
   ].join("\n");

@@ -611,6 +611,16 @@ test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖�
   //   `var(--lh-…-rgb)` 包装的 rgba **120 处**），不影响本条上限判定（只计 JS）。
   //   **canary 仍咬住**：基线 40781 高于 38280（= 40960 − 2680），+2680 ⇒ 43461 > 40960。
   //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
+  // ── 2026-12-22 DEC-69 HUD 外框内距统一 40px 后的现读（同一口径，未抬上限）──
+  //   播出面 **40887** 字节 = `index-*.js` 878（gzip 526）+ `metrics-*.js` 8869（gzip 3536）+
+  //   `client-*.js` 8152（gzip 3146）+ `geometry-*.js` 1168（gzip 601）+ `letterbox-*.js` 21820
+  //   （gzip 7945）；gzip 合计 15754。较 DEC-68 读数多 106 字节（metrics +80、geometry +4、
+  //   letterbox +22，index / client 不变）；余量 40960 − 40887 = **73 字节**（0.18%，严格小于上限）。
+  //   CSS 5 件共 43785（editor 7226 / letterbox 25048 / metrics 2925 / ops 7418 / probe 1168；
+  //   产物 `color-mix(` **0 处**，令牌通道 `var(--lh-…-rgb)` 包装的 rgba **120 处**），
+  //   不影响本条上限判定（只计 JS）。
+  //   **canary 仍咬住**：基线 40887 高于 38280（= 40960 − 2680），+2680 ⇒ 43567 > 40960。
+  //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
   assert.ok(
     onAirBytes < ON_AIR_LIMIT,
     `播出面 JS（index + 共享 chunk）合计 ${onAirBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(
