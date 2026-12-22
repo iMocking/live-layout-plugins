@@ -72,9 +72,10 @@ export function frameDefs(): string {
 /**
  * 画布外围装饰：1px 贴边发丝框 + 高亮边框四角外侧的裁切标记。
  * 只在画布边界上，供 B-1d 对位肉眼比对；不承载任何信息（REQ-6）。
+ * DEC-72 外间距 2px 小于内层偏移 12px，刻度钳到画布边缘（off = 0），不画负坐标。
  */
 export function canvasEdge(): string {
-  const off = FRAME_MARGIN - INNER_GAP;
+  const off = Math.max(0, FRAME_MARGIN - INNER_GAP);
   const len = TICK * 2;
   const corners = [
     [off, off, 1, 1],

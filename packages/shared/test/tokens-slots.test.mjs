@@ -93,12 +93,12 @@ test("槽位表可枚举且恰为 frame/metrics/feed/title/status", () => {
   }
 });
 
-test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70）：外框 27、内容 67、事件栏与标题同顶、水平较 5% 安全区外扩 29px", () => {
+test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70 / DEC-72）：外框 2、内容 42、事件栏与标题同顶、水平较 5% 安全区外扩 54px", () => {
   const content = hudContentRect();
-  assert.deepEqual(content, { x: 67, y: 67, w: 1786, h: 946 });
+  assert.deepEqual(content, { x: 42, y: 42, w: 1836, h: 996 });
   assert.deepEqual(
     [HUD_SLOTS.frame.x, HUD_SLOTS.frame.y, HUD_SLOTS.frame.w, HUD_SLOTS.frame.h],
-    [27, 27, 1866, 1026],
+    [2, 2, 1916, 1076],
   );
   const gap = TOKENS.radius.lg * 2;
   assert.equal(HUD_SLOTS.title.x - HUD_SLOTS.frame.x, gap);
@@ -110,12 +110,12 @@ test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70）：外框 27
   );
   // DEC-70：弹幕（事件）板块顶部与最顶部标题条同顶，底边仍距状态栏 rowGap
   assert.equal(HUD_SLOTS.feed.y, HUD_SLOTS.title.y);
-  assert.deepEqual(HUD_SLOTS.feed, { x: 1405, y: 67, w: 448, h: 870, z: 4 });
+  assert.deepEqual(HUD_SLOTS.feed, { x: 1430, y: 42, w: 448, h: 920, z: 4 });
   assert.equal(HUD_SLOTS.feed.y + HUD_SLOTS.feed.h, HUD_SLOTS.status.y - TOKENS.radius.md * 2);
   for (const name of ["title", "metrics", "feed", "status"]) {
     assert.ok(isInsideSafe(HUD_SLOTS[name], content), `${name} 越出 HUD 内容包络`);
   }
-  // 5% 安全区检查如实反映 DEC-69 的水平外扩：五个槽位都报越界（不是静默放过）
+  // 5% 安全区检查如实反映 DEC-69 / DEC-72 的外扩：五个槽位都报越界（不是静默放过）
   assert.deepEqual(safeAreaViolations(HUD_SLOTS), [
     "frame: 包围盒越出安全区",
     "title: 包围盒越出安全区",
@@ -140,10 +140,10 @@ test("frame 是最低层的内容边框，其余槽位不互相遮挡（REQ-13 /
   }
 });
 
-test("指标条贴内容区底边，与右侧状态栏底边对齐（DEC-65 / DEC-69）", () => {
-  assert.equal(HUD_SLOTS.metrics.y, 893);
+test("指标条贴内容区底边，与右侧状态栏底边对齐（DEC-65 / DEC-69 / DEC-72）", () => {
+  assert.equal(HUD_SLOTS.metrics.y, 918);
   assert.equal(HUD_SLOTS.metrics.y + HUD_SLOTS.metrics.h, HUD_SLOTS.status.y + HUD_SLOTS.status.h);
-  assert.equal(HUD_SLOTS.metrics.y + HUD_SLOTS.metrics.h, 1013);
+  assert.equal(HUD_SLOTS.metrics.y + HUD_SLOTS.metrics.h, 1038);
 });
 
 test("槽位覆写只改被点名的槽位，且仍从令牌组合派生", () => {
@@ -184,6 +184,7 @@ test("自定义令牌驱动安全区、槽位与生成 CSS：不再引用默认�
     ...TOKENS,
     canvas: { ...TOKENS.canvas, width: 1280, height: 720 },
     safeInset: 0.1,
+    lineWidth: { ...TOKENS.lineWidth, thin: 3 },
     radius: { ...TOKENS.radius, sm: 4, md: 8, lg: 16, xl: 20 },
     fontStep: { ...TOKENS.fontStep, xs: 14, sm: 18, md: 20, lg: 30, xl: 40, xxl: 50 },
   };
@@ -194,12 +195,12 @@ test("自定义令牌驱动安全区、槽位与生成 CSS：不再引用默认�
   assert.equal(area.insetY, 72);
   assert.deepEqual(area.rect, safeRect(custom));
   const slots = computeHudSlots(custom);
-  assert.deepEqual(hudContentRect(custom), { x: 68, y: 68, w: 1144, h: 584 });
-  assert.deepEqual(slots.frame, { x: 36, y: 36, w: 1208, h: 648, z: 0 });
-  assert.deepEqual(slots.title, { x: 68, y: 68, w: 762, h: 48, z: 2 });
-  assert.deepEqual(slots.metrics, { x: 68, y: 556, w: 762, h: 96, z: 3 });
-  assert.deepEqual(slots.feed, { x: 862, y: 68, w: 350, h: 532, z: 4 });
-  assert.deepEqual(slots.status, { x: 862, y: 616, w: 350, h: 36, z: 5 });
+  assert.deepEqual(hudContentRect(custom), { x: 35, y: 35, w: 1210, h: 650 });
+  assert.deepEqual(slots.frame, { x: 3, y: 3, w: 1274, h: 714, z: 0 });
+  assert.deepEqual(slots.title, { x: 35, y: 35, w: 828, h: 48, z: 2 });
+  assert.deepEqual(slots.metrics, { x: 35, y: 589, w: 828, h: 96, z: 3 });
+  assert.deepEqual(slots.feed, { x: 895, y: 35, w: 350, h: 598, z: 4 });
+  assert.deepEqual(slots.status, { x: 895, y: 649, w: 350, h: 36, z: 5 });
   for (const name of ["title", "metrics", "feed", "status"]) {
     assert.ok(isInsideSafe(slots[name], hudContentRect(custom)), `${name} 越出自定义内容包络`);
   }
@@ -212,13 +213,13 @@ test("自定义令牌驱动安全区、槽位与生成 CSS：不再引用默认�
     `--${CSS_PREFIX}-safe-y: 72px;`,
     `--${CSS_PREFIX}-safe-w: 1024px;`,
     `--${CSS_PREFIX}-safe-h: 576px;`,
-    `--${CSS_PREFIX}-slot-title-x: 68px;`,
+    `--${CSS_PREFIX}-slot-title-x: 35px;`,
     `--${CSS_PREFIX}-slot-title-h: 48px;`,
-    `--${CSS_PREFIX}-slot-feed-x: 862px;`,
-    `--${CSS_PREFIX}-slot-feed-y: 68px;`,
+    `--${CSS_PREFIX}-slot-feed-x: 895px;`,
+    `--${CSS_PREFIX}-slot-feed-y: 35px;`,
     `--${CSS_PREFIX}-slot-feed-w: 350px;`,
-    `--${CSS_PREFIX}-slot-feed-h: 532px;`,
-    `--${CSS_PREFIX}-slot-status-y: 616px;`,
+    `--${CSS_PREFIX}-slot-feed-h: 598px;`,
+    `--${CSS_PREFIX}-slot-status-y: 649px;`,
     `--${CSS_PREFIX}-slot-status-h: 36px;`,
     `--${CSS_PREFIX}-radius-lg: 16px;`,
     `--${CSS_PREFIX}-font-xxl: 50px;`,
@@ -228,7 +229,7 @@ test("自定义令牌驱动安全区、槽位与生成 CSS：不再引用默认�
   assert.equal(css.includes(`--${CSS_PREFIX}-safe-inset: 5%;`), false);
   // 自定义调用不得反向污染模块默认表（默认仍是 1920×1080 / 5%）
   assert.deepEqual(safeRect(), { x: 96, y: 54, w: 1728, h: 972 });
-  assert.equal(HUD_SLOTS.frame.x, 27);
+  assert.equal(HUD_SLOTS.frame.x, 2);
   assert.equal(renderTokensCss().includes(`--${CSS_PREFIX}-safe-inset: 5%;`), true);
 });
 

@@ -126,9 +126,11 @@ test("产物 CSS 携带完整令牌面：安全区比例与槽位坐标随构建
   const css = bySuffix(".css").map(textOf).join("\n");
   assert.ok(css.length > 0, "dist/overlay 中没有 CSS？");
   assert.match(css, /--lh-safe-inset:\s*5%/);
-  assert.match(css, /--lh-slot-frame-w:\s*1866px/);
-  assert.match(css, /--lh-slot-feed-y:\s*67px/);
-  assert.match(css, /--lh-slot-feed-h:\s*870px/);
+  assert.match(css, /--lh-slot-frame-x:\s*2px/);
+  assert.match(css, /--lh-slot-frame-w:\s*1916px/);
+  assert.match(css, /--lh-slot-title-x:\s*42px/);
+  assert.match(css, /--lh-slot-feed-y:\s*42px/);
+  assert.match(css, /--lh-slot-feed-h:\s*920px/);
   assert.match(css, /--lh-slot-feed-z/);
 });
 

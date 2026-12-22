@@ -1,15 +1,16 @@
 /**
- * HUD 槽位表（REQ-5 / REQ-6 / DEC-4 / DEC-69 / DEC-71）
+ * HUD 槽位表（REQ-5 / REQ-6 / DEC-4 / DEC-69 / DEC-71 / DEC-72）
  *
  * 槽位是数据，不是散落的 style（docs/02 §5）。坐标全部由 `tokens.ts` 的令牌组合而成，
  * 因此真机对位时改令牌即可（docs/03 T-5.2 要求「调整槽位只需修改令牌文件」）。
  *
- * 约定：1920×1080 原生画布，绝对定位。高亮外框内缩取纵向安全内缩的一半（DEC-65，
- * 默认 27px）；信息槽位贴外框内侧留白 `gutter = radius.lg × 2`（40px，与主视窗—事件栏
- * 间距同源，DEC-69）——外框到内容的四边间隙一致为 40px；水平方向内容包络（67..1853）
- * 较 5% 安全区（96..1824）外扩 29px（DEC-69 视觉裁决）。事件栏与标题条同顶（DEC-70），
- * 底边仍距状态栏 `rowGap = radius.md × 2`（24px）。DEC-71 起 cyber 的 `metrics` 槽承载
- * 底部消息滚动条（`.lh-ticker`；槽键与几何保留，classic 3×2 指标网格沿用）。
+ * 约定：1920×1080 原生画布，绝对定位。高亮外框外边距取既有线宽 thin 令牌（DEC-72，
+ * 默认 2px）；信息槽位贴外框内侧留白 `gutter = radius.lg × 2`（40px，与主视窗—事件栏
+ * 间距同源，DEC-69）——外框到内容的四边间隙一致为 40px；DEC-72 将内容包络随外间距
+ * 等比向四周外扩（67 → 42，四边各外扩 25px）：水平方向较 5% 安全区外扩 54px、纵向
+ * 外扩 12px（显式视觉裁决）。事件栏与标题条同顶（DEC-70），底边仍距状态栏
+ * `rowGap = radius.md × 2`（24px）。DEC-71 起 cyber 的 `metrics` 槽承载底部消息滚动条
+ * （`.lh-ticker`；槽键与几何保留，classic 3×2 指标网格沿用）。
  * v1 不做竖屏（REQ-7），因此这里只有横屏一套表。
  */
 import { TOKENS, safeRect, type Rect, type Tokens } from "./tokens.js";
@@ -24,9 +25,9 @@ export interface SlotBox extends Rect {
 export const SLOT_NAMES = ["frame", "title", "metrics", "feed", "status"] as const;
 export type SlotName = (typeof SLOT_NAMES)[number];
 
-/** HUD 内容包络：高亮外框内侧各留 gutter（默认 40px；DEC-69），信息槽位与槽位覆写都落在这里 */
+/** HUD 内容包络：外框外边距取既有线宽 thin 令牌（DEC-72，2px）+ 内侧 gutter（默认 40px；DEC-69），信息槽位与槽位覆写都落在这里 */
 export function hudContentRect(tokens: Tokens = TOKENS): Rect {
-  const inset = Math.round((tokens.canvas.height * tokens.safeInset) / 2) + tokens.radius.lg * 2;
+  const inset = tokens.lineWidth.thin + tokens.radius.lg * 2;
   return freeze({
     x: inset,
     y: inset,
@@ -56,11 +57,11 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
   const statusTop = contentBottom - statusHeight;
   /** 指标槽贴内容区底边（DEC-65：与右侧状态栏底边对齐；DEC-71 保留槽键与几何，cyber 改消息滚动条） */
   const metricsTop = contentBottom - metricsHeight;
-  /** 高亮外框内缩（DEC-65：纵向安全内缩的一半，默认 27px；DEC-69 由内容包络反推） */
+  /** 高亮外框内缩（DEC-72：既有线宽 thin 令牌 2px；由内容包络反推） */
   const frameInset = content.x - gutter;
 
   return freeze({
-    /** 装饰性高亮边框层：四周各内缩 frameInset（默认 27px；DEC-65），与 overlay 的 FRAME_RECT 同源 */
+    /** 装饰性高亮边框层：四周各内缩 frameInset（默认 2px；DEC-72），与 overlay 的 FRAME_RECT 同源 */
     frame: freeze({
       x: frameInset,
       y: frameInset,
@@ -97,7 +98,7 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
   });
 }
 
-/** 默认槽位表：信息槽落在高亮外框内侧 40px 的内容包络（DEC-69；水平较 5% 安全区外扩 29px，由 hudContentRect 断言） */
+/** 默认槽位表：信息槽落在高亮外框内侧 40px 的内容包络（DEC-69；DEC-72 起外框 2px、内容 42 / 42 / 1836 / 996，水平较 5% 安全区外扩 54px、上下外扩 12px，由 hudContentRect 断言） */
 export const HUD_SLOTS: Readonly<Record<SlotName, SlotBox>> = computeHudSlots(TOKENS);
 
 export interface SafeArea {
@@ -132,8 +133,8 @@ export function nonNegativeInt(value: number): boolean {
 
 /**
  * 返回越出给定矩形（默认 5% 安全区）的槽位名列表（T-0.2 验收方法的断言入口）。
- * 空数组 = 全部槽位包围盒都在该矩形内。HUD 默认信息槽按 DEC-69 落在 `hudContentRect()`，
- * 水平方向较 5% 安全区外扩 29px，直接按默认安全区调用会报出五条越界（是预期现态）。
+ * 空数组 = 全部槽位包围盒都在该矩形内。HUD 默认信息槽按 DEC-69 / DEC-72 落在 `hudContentRect()`，
+ * 较 5% 安全区四边外扩（水平 54px、纵向 12px），直接按默认安全区调用会报出五条越界（是预期现态）。
  */
 export function safeAreaViolations(
   slots: Readonly<Record<string, Partial<SlotBox>>> = HUD_SLOTS,

@@ -62,7 +62,7 @@ function fakeElement(seed = {}) {
       remove: (name) => el.classes.push(`-${name}`),
     },
     classes: [],
-    bbox: seed.bbox ?? "67,67,1298,60",
+    bbox: seed.bbox ?? "42,42,1348,60",
     querySelector: (sel) => seed.querySelector?.(sel) ?? null,
   };
   return new Proxy(el, {

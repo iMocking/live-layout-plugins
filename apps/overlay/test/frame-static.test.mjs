@@ -155,6 +155,17 @@ test("边框层不承载信息：SVG 部件零文本（REQ-6）", async () => {
   assert.deepEqual(frameTextViolations(frame.frameSvg()), []);
 });
 
+test("DEC-72 外框收至 2px 后裁切标记贴画布边缘：四角刻度不出现负坐标", async () => {
+  const frame = await import(new URL("frame/frame.ts", SRC).href);
+  const edge = frame.canvasEdge();
+  assert.ok(
+    edge.includes('<line x1="0" y1="0" x2="24" y2="0" />'),
+    "左上角裁切标记应被钳到画布边缘 (0,0)→(24,0)",
+  );
+  assert.ok(edge.includes('<line x1="0" y1="0" x2="0" y2="24" />'), "左上角纵向裁切标记同理");
+  assert.ok(!/<line[^>]*(?:x1|x2|y1|y2)="[^"]*-/.test(edge), "裁切标记不得越出画布（负坐标）");
+});
+
 test("cyber 底部 metrics 槽改为消息滚动条（DEC-71）：无指标格、空态行与双 feed 锚点齐备", () => {
   assert.equal((page.match(/class="lh-cells"/g) ?? []).length, 0, "cyber 画面不该再有指标网格");
   assert.equal((page.match(/class="lh-cell"/g) ?? []).length, 0, "cyber 画面不该再有指标格");
