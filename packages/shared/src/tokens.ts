@@ -365,6 +365,24 @@ export function colorTokenValues(): string[] {
   return Object.values(colorTokens);
 }
 
+/**
+ * `#RRGGBB` → `r, g, b` 通道串（DEC-68）。
+ *
+ * 旧内核不执行 `color-mix()`，半透明派生色改走
+ * `rgba(var(--lh-color-<name>-rgb), alpha)`：通道变量随令牌 / 主题热改，色值仍只有
+ * `tokens.ts` 这一处来源。这里只做进制换算，不产生新的颜色语义。
+ */
+export function hexToRgbChannels(hex: string): string {
+  const value = hex.startsWith("#") ? hex.slice(1) : hex;
+  if (!/^[0-9a-fA-F]{6}$/.test(value)) {
+    throw new Error(`期望 6 位十六进制色值，收到 ${JSON.stringify(hex)}`);
+  }
+  const r = Number.parseInt(value.slice(0, 2), 16);
+  const g = Number.parseInt(value.slice(2, 4), 16);
+  const b = Number.parseInt(value.slice(4, 6), 16);
+  return `${r}, ${g}, ${b}`;
+}
+
 /** 安全区矩形（px） */
 export interface Rect {
   x: number;

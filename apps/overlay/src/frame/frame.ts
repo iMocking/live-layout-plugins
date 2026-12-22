@@ -16,11 +16,13 @@ import {
   CANVAS,
   CENTER,
   CHAMFER,
+  FRAME_INNER_CHAMFER,
   FRAME_MARGIN,
   FRAME_RECT,
   INNER_GAP,
   MAIN_BRACKET_ARM,
   MAIN_CHAMFER,
+  MAIN_INNER_CHAMFER,
   MAIN_RECT,
   ROW_GAP,
   TICK,
@@ -96,14 +98,14 @@ export function canvasEdge(): string {
   ].join("\n");
 }
 
-/** 高亮边框主框：八边形（切角）+ 内层虚线发丝副框，双层线宽来自线宽阶梯 */
+/** 高亮边框主框：极小切角八边形（`CHAMFER = radius.sm`，DEC-68）+ 内层虚线发丝副框，双层线宽来自线宽阶梯 */
 export function safeFrame(): string {
   const inner = INNER_GAP;
   const r = FRAME_RECT;
   return [
     '  <g data-part="safe-frame">',
     `    <path class="lh-frame-line" d="${octagonPath(r.x, r.y, r.w, r.h, CHAMFER)}" />`,
-    `    <path class="lh-frame-hair" d="${octagonPath(r.x + inner, r.y + inner, r.w - inner * 2, r.h - inner * 2, CHAMFER - inner)}" />`,
+    `    <path class="lh-frame-hair" d="${octagonPath(r.x + inner, r.y + inner, r.w - inner * 2, r.h - inner * 2, FRAME_INNER_CHAMFER)}" />`,
     "  </g>",
   ].join("\n");
 }
@@ -184,8 +186,8 @@ export function accents(): string {
 }
 
 /**
- * 主视窗边框（DEC-67）：与高亮边框同族的「垫底描边 + 渐变主框 + 虚线副框 + 角括号/菱点」，
- * 围住被 clip-path 挖空的主视窗；不填色、不承载文本，镂空内部保持完全透明。
+ * 主视窗边框（DEC-67 / DEC-68）：与高亮边框同族的「垫底描边 + 渐变主框 + 虚线副框 + 角括号/菱点」，
+ * 围住被 clip-path 挖空的主视窗；切角取极小档（radius.sm），内层发丝线保持直角；不填色、不承载文本。
  */
 export function mainViewport(): string {
   const r = MAIN_RECT;
@@ -195,7 +197,7 @@ export function mainViewport(): string {
     r.y + INNER_GAP,
     r.w - INNER_GAP * 2,
     r.h - INNER_GAP * 2,
-    MAIN_CHAMFER - INNER_GAP,
+    MAIN_INNER_CHAMFER,
   );
   const corners = [
     [r.x, r.y, 1, 1],

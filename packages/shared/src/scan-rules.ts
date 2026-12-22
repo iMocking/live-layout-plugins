@@ -288,7 +288,7 @@ export const SCAN_RULES: readonly ScanRule[] = Object.freeze([
     trace: "REQ-4 / DEC-5（颜色单一来源的静默失效面）",
     scopes: ["source", "generated"],
     pattern: VAR_COLOR_FALLBACK,
-    hint: "去掉那个回落：只写 var(--lh-…)，要半透明就走 color-mix(in srgb, var(--lh-color-…) N%, transparent)",
+    hint: "去掉那个回落：只写 var(--lh-…)，要半透明就走令牌 RGB 通道（--lh-*-rgb）合成的 rgba 形态（DEC-68）",
   }),
   rule({
     id: "browser-resident-loop",
@@ -320,10 +320,13 @@ export const GENERATED_MARKER = "GENERATED";
 
 /**
  * 真正的**颜色值**字面量（十六进制或函数式）。
- * 刻意要求 `rgba(` 后面有内容，这样规则定义自身写的 `rgba?\s*\(` 不会被当成色值。
+ *
+ * 豁免的唯一函数式形态是令牌通道派生（DEC-68）：例如 `rgba(var(--lh-color-surface-rgb), 0.6)`。
+ * 通道来自令牌生成的 `--lh-*-rgb` 变量，alpha 是透明度而非色值，因此不构成第二处色值来源；
+ * 裸数值 / 任意非令牌 `var()` 参数的 rgba() 仍照常检出。
  */
 export const COLOR_VALUE_LITERAL =
-  /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\([^)\n]+\)|\bhsla?\s*\([^)\n]+\)/g;
+  /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\((?!\s*var\(\s*--lh-[a-z0-9-]+-rgb\s*\))[^)\n]+\)|\bhsla?\s*\([^)\n]+\)/g;
 
 /** CSS 具名色（只在声明式上下文里判，避免 `red|blue` 这类正则源码误报） */
 export const CSS_NAMED_COLOR =

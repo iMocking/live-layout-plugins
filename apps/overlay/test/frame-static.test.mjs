@@ -203,7 +203,7 @@ test("cyber 主视窗镂空（DEC-67）：场景层裁掉底景/立绘，边框�
         geo.MAIN_RECT.y + geo.INNER_GAP,
         geo.MAIN_RECT.w - geo.INNER_GAP * 2,
         geo.MAIN_RECT.h - geo.INNER_GAP * 2,
-        geo.MAIN_CHAMFER - geo.INNER_GAP,
+        geo.MAIN_INNER_CHAMFER,
       )}" />`,
     ),
   );

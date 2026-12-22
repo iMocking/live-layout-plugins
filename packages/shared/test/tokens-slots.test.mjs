@@ -218,12 +218,22 @@ test("主色只有一个来源：改令牌后色值字面量数量不变（扫�
   assert.equal(hexLiterals(swapped).length, TOKEN_HEXES.length);
 });
 
-test("派生色只用 var()/color-mix 引用令牌，不引入新色值", () => {
+test("派生色走令牌 RGB 通道 rgba，不生成 color-mix 也不引入新色值（DEC-68）", () => {
   const css = renderTokensCss();
-  const mixes = [...css.matchAll(/color-mix\([^)]*\)/g)].map((m) => m[0]);
-  assert.ok(mixes.length >= 4, "应有派生色（surface-fill / frame-stroke / glow-* 等）");
-  for (const m of mixes) {
-    assert.ok(m.includes(`var(--${CSS_PREFIX}-color-`), `${m} 必须引用令牌变量`);
-    assert.equal(hexLiterals(m).length, 0, `${m} 不得内联色值`);
-  }
+  assert.equal(css.includes("color-mix("), false, "旧内核不执行 color-mix，派生值不得再生成它");
+  const derived = [
+    ...css.matchAll(
+      /--lh-[a-z0-9-]+:\s*rgba\(var\(--lh-color-[a-z0-9-]+-rgb\),\s*var\(--lh-alpha-[a-z0-9-]+\)\);/g,
+    ),
+  ].map((m) => m[0]);
+  assert.ok(derived.length >= 4, "应有派生色（surface-fill / frame-stroke / glow-* 等）");
+  for (const d of derived) assert.equal(hexLiterals(d).length, 0, `${d} 不得内联色值`);
+  const channels = [
+    ...css.matchAll(/--lh-color-[a-z0-9-]+-rgb:\s*\d{1,3},\s*\d{1,3},\s*\d{1,3};/g),
+  ];
+  assert.equal(
+    channels.length,
+    TOKEN_HEXES.length,
+    "每枚颜色令牌都应生成对应的 RGB 通道变量（主题热改才能跟着走）",
+  );
 });

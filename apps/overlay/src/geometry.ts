@@ -19,10 +19,12 @@ export const RIGHT = SAFE.x + SAFE.w;
 export const BOTTOM = SAFE.y + SAFE.h;
 export const CENTER = { x: SAFE.x + SAFE.w / 2, y: SAFE.y + SAFE.h / 2 };
 
-/** 外框 45° 切角：圆角阶梯顶档 × 2（几何由令牌组合，REQ-4） */
-export const CHAMFER = TOKENS.radius.xl * 2;
+/** 外框 45° 切角：圆角阶梯最小档 = 极小切角（DEC-68，几何由令牌组合，REQ-4） */
+export const CHAMFER = TOKENS.radius.sm;
 /** 内层发丝线相对外框的偏移：圆角中档 */
 export const INNER_GAP = TOKENS.radius.md;
+/** 内层发丝线切角：极小外切角减去内缩后归零（保持直角内框，不出现负切角） */
+export const FRAME_INNER_CHAMFER = Math.max(0, CHAMFER - INNER_GAP);
 /** 角括号臂长 = 安全区横向内缩（与 5% 内缩在视觉上对齐） */
 export const BRACKET_ARM = INSET.x;
 /** 装饰点/刻度尺寸 */
@@ -54,8 +56,10 @@ export const MAIN_RECT: Rect = Object.freeze({
   w: titleSlot.w,
   h: metricsSlot.y - ROW_GAP - (titleSlot.y + titleSlot.h + ROW_GAP),
 });
-/** 主视窗切角：圆角顶档（与高亮边框的 2× 切角同族，轻一档） */
-export const MAIN_CHAMFER = TOKENS.radius.xl;
+/** 主视窗切角：圆角阶梯最小档 = 极小切角（DEC-68，与高亮边框同形） */
+export const MAIN_CHAMFER = TOKENS.radius.sm;
+/** 主视窗内层发丝线切角：与外框同一归零规则 */
+export const MAIN_INNER_CHAMFER = Math.max(0, MAIN_CHAMFER - INNER_GAP);
 /** 主视窗角括号臂长：字号顶档（与外框角括号同形，按内容窗尺度收短） */
 export const MAIN_BRACKET_ARM = TOKENS.fontStep.xl;
 

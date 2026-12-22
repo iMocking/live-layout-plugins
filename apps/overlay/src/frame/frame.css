@@ -33,7 +33,7 @@
   fill: none;
   stroke: url(#lh-frame-grad);
   stroke-width: var(--lh-line-base);
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--lh-color-glow) 30%, transparent));
+  filter: drop-shadow(0 0 8px rgba(var(--lh-color-glow-rgb), 0.3));
 }
 
 .lh-frame-hair {
@@ -51,7 +51,7 @@
 }
 
 .lh-frame-glow {
-  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--lh-color-glow) 55%, transparent));
+  filter: drop-shadow(0 0 10px rgba(var(--lh-color-glow-rgb), 0.55));
 }
 
 .lh-frame-dot {

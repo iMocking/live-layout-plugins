@@ -89,7 +89,7 @@ test("几何组合层不引入第二处数字来源：常量全部由令牌推�
   assert.equal(geo.INSET.x, safeRect().x);
   assert.equal(geo.RIGHT, safeRect().x + safeRect().w);
   assert.equal(geo.BOTTOM, safeRect().y + safeRect().h);
-  assert.equal(geo.CHAMFER, TOKENS.radius.xl * 2);
+  assert.equal(geo.CHAMFER, TOKENS.radius.sm);
   assert.equal(geo.BRACKET_ARM, geo.INSET.x);
   assert.equal(geo.slotBboxAttr("title"), "136,94,1160,60");
 });
@@ -113,7 +113,7 @@ test("cyber 主视窗镂空矩形（DEC-67）：标题/指标之间与同宽对�
   assert.equal(r.y, HUD_SLOTS.title.y + HUD_SLOTS.title.h + geo.ROW_GAP);
   assert.equal(r.y + r.h, HUD_SLOTS.metrics.y - geo.ROW_GAP);
   assert.equal(HUD_SLOTS.feed.x - (r.x + r.w), TOKENS.radius.lg * 2);
-  assert.equal(geo.MAIN_CHAMFER, TOKENS.radius.xl);
+  assert.equal(geo.MAIN_CHAMFER, TOKENS.radius.sm);
   assert.equal(geo.MAIN_BRACKET_ARM, TOKENS.fontStep.xl);
   for (const name of ["title", "metrics", "feed", "status"]) {
     const s = HUD_SLOTS[name];
@@ -122,6 +122,17 @@ test("cyber 主视窗镂空矩形（DEC-67）：标题/指标之间与同宽对�
   }
   // 反例：主视窗若拉满到事件栏左缘就吃掉栏距
   assert.notEqual(r.x + r.w, HUD_SLOTS.feed.x);
+});
+
+test("两处框线切角收至极小档（DEC-68）：外框/主视窗同取 radius.sm，内层发丝线归零保持直角", () => {
+  assert.equal(geo.CHAMFER, TOKENS.radius.sm);
+  assert.equal(geo.MAIN_CHAMFER, TOKENS.radius.sm);
+  assert.ok(geo.CHAMFER < geo.INNER_GAP, "极小切角应小于内缩，内层发丝线才归零");
+  assert.equal(geo.FRAME_INNER_CHAMFER, 0);
+  assert.equal(geo.MAIN_INNER_CHAMFER, 0);
+  // 反例：不能再回到旧的大切角（radius.xl / radius.xl*2）
+  assert.notEqual(geo.CHAMFER, TOKENS.radius.xl * 2);
+  assert.notEqual(geo.MAIN_CHAMFER, TOKENS.radius.xl);
 });
 
 test("八边形/括号路径：整数坐标、无 6 位以上连续数字（room-id-literal 的自保）", () => {

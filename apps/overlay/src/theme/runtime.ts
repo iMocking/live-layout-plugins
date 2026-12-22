@@ -7,8 +7,11 @@
  * 这类会改 markup 的字段才由 `stage.ts` 重画。
  *
  * 本模块只做键名映射，不做校验：主题合法性已在网关侧 `validateThemeConfig` 收口。
+ * 颜色同时写 `--lh-color-*` 与 `--lh-color-*-rgb` 通道（DEC-68）：样式表用
+ * `rgba(var(--lh-color-surface-rgb), var(--lh-alpha-surface))` 这类令牌通道形态派生半透明色，
+ * 旧内核（无 color-mix）也能热改主题。
  */
-import { cssName } from "@soforge/live-layout-shared";
+import { cssName, hexToRgbChannels } from "@soforge/live-layout-shared";
 import type { ResolvedTheme } from "@soforge/live-layout-shared/theme";
 
 export interface ThemeRoot {
@@ -21,6 +24,7 @@ export function themeCssVars(theme: ResolvedTheme): Record<string, string> {
   const vars: Record<string, string> = {};
   for (const [key, value] of Object.entries(theme.colors)) {
     vars[`--lh-color-${cssName(key)}`] = value;
+    vars[`--lh-color-${cssName(key)}-rgb`] = hexToRgbChannels(value);
   }
   for (const [key, value] of Object.entries(theme.alpha)) {
     vars[`--lh-alpha-${cssName(key)}`] = String(value);

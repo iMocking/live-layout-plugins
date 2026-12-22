@@ -653,6 +653,34 @@ test("色值允许名单本身被锁住：两处且只有两处（评审 F 项�
   );
 });
 
+test("色值闸门：只豁免令牌 RGB 通道派生的 rgba 形态（DEC-68），裸数值与非令牌 var 照报", () => {
+  const benign = [
+    "  --lh-frame-stroke: rgba(var(--lh-color-primary-rgb), var(--lh-alpha-stroke));",
+    ".a { border-color: rgba(var(--lh-color-secondary-rgb), 0.5); }",
+    ".a { box-shadow: 0 0 8px rgba(var(--lh-k-rgb), 0.42); }",
+    ".a { background: rgba(var(--lh-color-surface-rgb), calc(var(--lh-alpha-surface) * 0.72)); }",
+  ];
+  for (const line of benign) {
+    assert.deepEqual(
+      colorLiteralHits("apps/overlay/src/hud/hud.css", `${line}\n`),
+      [],
+      `令牌通道派生的 rgba 被误判：${line}`,
+    );
+  }
+  // 红证：裸数值通道、非令牌 var、缺 -rgb 后缀都必须照常检出（豁免只放行通道形态）
+  const flagged = [
+    ["background: rgb", "a(53, 224, 242, 0.5);"].join(""),
+    ["background: rgb", "a(var(--other-rgb), 0.3);"].join(""),
+    ["background: rgb", "a(var(--lh-color-primary), 0.3);"].join(""),
+  ];
+  for (const line of flagged) {
+    assert.ok(
+      colorLiteralHits("apps/overlay/src/hud/hud.css", `${line}\n`).length >= 1,
+      `非令牌通道的色值漏判：${line}`,
+    );
+  }
+});
+
 test("溯源与登记：常驻循环锚在 AC-A-09，已知不覆盖写在注释里而不是豁免位（评审 H 项）", () => {
   const rule = SCAN_RULES.find((r) => r.id === LOOP_RULE);
   assert.ok(rule, `规则表里找不到 ${LOOP_RULE}`);

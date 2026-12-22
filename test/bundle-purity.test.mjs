@@ -601,6 +601,16 @@ test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖�
   //   `.lh-hud-scene` 裁切与 `.lh-main-*` 样式，未新增 color-mix，仍 143 处），不影响本条上限判定（只计 JS）。
   //   **canary 仍咬住**：基线 40365 高于 38280（= 40960 − 2680），+2680 ⇒ 43045 > 40960。
   //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
+  // ── 2026-12-22 DEC-68 切角收小 + 令牌 RGB 通道底景兼容后的现读（同一口径，未抬上限）──
+  //   播出面 **40781** 字节 = `index-*.js` 878（gzip 524）+ `metrics-*.js` 8789（gzip 3492）+
+  //   `client-*.js` 8152（gzip 3145）+ `geometry-*.js` 1164（gzip 602）+ `letterbox-*.js` 21798
+  //   （gzip 7926）；gzip 合计 15689。较 DEC-67 读数多 416 字节（geometry +48、metrics +307、
+  //   letterbox +61，client 不变）；余量 40960 − 40781 =
+  //   **179 字节**（0.44%，严格小于上限）。CSS 5 件共 43786（editor 7226 / letterbox 25048 /
+  //   metrics 2926 / ops 7418 / probe 1168；产物 `color-mix(` **0 处**，令牌通道
+  //   `var(--lh-…-rgb)` 包装的 rgba **120 处**），不影响本条上限判定（只计 JS）。
+  //   **canary 仍咬住**：基线 40781 高于 38280（= 40960 − 2680），+2680 ⇒ 43461 > 40960。
+  //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
   assert.ok(
     onAirBytes < ON_AIR_LIMIT,
     `播出面 JS（index + 共享 chunk）合计 ${onAirBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(
@@ -629,6 +639,26 @@ test("尺寸闸门（探针页）：B-1 探针 JS 单独预算 —— 它是调�
       probe.map((a) => [a.rel, a.bytes]),
     )}`,
   );
+});
+
+test("产物 CSS 不依赖 color-mix，半透明色统一走令牌 RGB 通道（DEC-68）", () => {
+  const css = artifacts().filter((a) => a.rel.endsWith(".css"));
+  assert.ok(css.length >= 3, `产物 CSS 只有 ${css.length} 块`);
+  const all = css.map((a) => a.text).join("\n");
+  const mixes = [...all.matchAll(/color-mix\(/g)];
+  assert.equal(
+    mixes.length,
+    0,
+    `直播姬旧内核不执行 color-mix（DEC-68）：产物 CSS 仍有 ${mixes.length} 处`,
+  );
+  const tokenRgba = [...all.matchAll(/rgba\(var\(--lh-[a-z0-9-]+-rgb\)/g)];
+  assert.ok(
+    tokenRgba.length >= 20,
+    `令牌通道 rgba 只量到 ${tokenRgba.length} 处 —— 判据可能被绕过或产物不全`,
+  );
+  // 反例：同一谓词对拼出来的样本必须咬得住（防判据写空）
+  const sample = `a{background:${["color", "-mix(in srgb, var(--lh-color-surface) 50%, transparent)"].join("")}}`;
+  assert.equal([...sample.matchAll(/color-mix\(/g)].length, 1, "color-mix 谓词失效");
 });
 
 /**

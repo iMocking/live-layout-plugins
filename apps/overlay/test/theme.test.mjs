@@ -13,6 +13,7 @@ import {
   ENVELOPE_VERSION,
   EMPTY_VALUE_PLACEHOLDER,
   STYLE_PRESET_TOKENS,
+  hexToRgbChannels,
 } from "@soforge/live-layout-shared";
 import {
   DEFAULT_THEME_TEXTS,
@@ -139,11 +140,15 @@ function fakeDocument() {
  * A. 令牌 → CSS 变量
  * ------------------------------------------------------------------ */
 
-test("themeCssVars：26 枚变量键名与 tokens.css 同源，六套预设的令牌逐一落地", () => {
+test("themeCssVars：35 枚变量键名与 tokens.css 同源，六套预设的令牌逐一落地", () => {
   const cute = resolveTheme({ template: "classic", style: "cute" });
   const vars = runtime.themeCssVars(cute);
-  assert.equal(Object.keys(vars).length, 26);
+  assert.equal(Object.keys(vars).length, 35);
   assert.equal(vars["--lh-color-ink-dim"], STYLE_PRESET_TOKENS.cute.color.inkDim);
+  assert.equal(
+    vars["--lh-color-ink-dim-rgb"],
+    hexToRgbChannels(STYLE_PRESET_TOKENS.cute.color.inkDim),
+  );
   assert.equal(vars["--lh-color-surface-alt"], STYLE_PRESET_TOKENS.cute.color.surfaceAlt);
   assert.equal(vars["--lh-alpha-surface"], "0.92");
   assert.equal(vars["--lh-alpha-scrim"], String(STYLE_PRESET_TOKENS.cute.alpha.scrim));
@@ -158,10 +163,15 @@ test("themeCssVars：26 枚变量键名与 tokens.css 同源，六套预设的�
   for (const style of STYLE_PRESET_KEYS) {
     const t = resolveTheme({ template: "cyber", style });
     const v = runtime.themeCssVars(t);
-    assert.equal(Object.keys(v).length, 26, `${style} 的变量键数不对`);
+    assert.equal(Object.keys(v).length, 35, `${style} 的变量键数不对`);
     for (const [key, value] of Object.entries(t.colors)) {
       const cssKey = "--lh-color-" + key.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
       assert.equal(v[cssKey], value, `${style}.${key} 没落到 ${cssKey}`);
+      assert.equal(
+        v[`${cssKey}-rgb`],
+        hexToRgbChannels(value),
+        `${style}.${key} 的 RGB 通道没落到 ${cssKey}-rgb（DEC-68）`,
+      );
     }
     for (const [key, value] of Object.entries(t.radius)) {
       assert.equal(v[`--lh-radius-${key}`], `${String(value)}px`);
@@ -204,7 +214,7 @@ test("--lh-theme-bg-image：只有 image 档且资源非空才出 url()，其余
   assert.equal(runtime.themeCssVars(imageNoAsset)["--lh-theme-bg-image"], "none");
 });
 
-test("applyThemeToRoot：data-template / data-style + 26 枚变量整表写到根元素", () => {
+test("applyThemeToRoot：data-template / data-style + 35 枚变量整表写到根元素", () => {
   const theme = resolveTheme({
     template: "classic",
     style: "game",
@@ -227,7 +237,7 @@ test("applyThemeToRoot：data-template / data-style + 26 枚变量整表写到�
   runtime.applyThemeToRoot(theme, root);
   assert.deepEqual(attrs, { "data-template": "classic", "data-style": "game" });
   assert.deepEqual(props, runtime.themeCssVars(theme));
-  assert.equal(writes, 26);
+  assert.equal(writes, 35);
   assert.equal(props["--lh-color-primary"], ALT_PRIMARY);
   assert.equal(props["--lh-radius-xl"], "48px");
 
@@ -637,7 +647,7 @@ test("createStageRenderer：同键只刷变量（不重建 DOM）；键变先停
     assert.equal(doc.documentElement.props["--lh-alpha-surface"], "0.92");
     assert.equal(doc.documentElement.props["--lh-font-display"], base.fonts.display);
     assert.equal(doc.documentElement.props["--lh-theme-bg-image"], "none");
-    assert.equal(doc.documentElement.propWrites, 26);
+    assert.equal(doc.documentElement.propWrites, 35);
     assert.match(doc.feedNode.innerHTML, /lh-feed-empty/);
 
     // 订阅已挂：链路状态变化立刻写进（假的）DOM

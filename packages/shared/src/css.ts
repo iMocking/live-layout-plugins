@@ -8,7 +8,13 @@
  * 本模块是纯函数：不碰文件系统、不碰浏览器 API（docs/02 §2 对 shared 的约束）。
  */
 import { SLOT_NAMES, computeHudSlots, safeArea } from "./slots.js";
-import { TOKENS, type AlphaTokenKey, type ColorTokenKey, type Tokens } from "./tokens.js";
+import {
+  TOKENS,
+  hexToRgbChannels,
+  type AlphaTokenKey,
+  type ColorTokenKey,
+  type Tokens,
+} from "./tokens.js";
 
 export const CSS_PREFIX = "lh";
 
@@ -42,7 +48,13 @@ export function renderTokensCss(tokens: Tokens = TOKENS): string {
   ];
 
   lines.push(
-    ...entries("color", tokens.color),
+    ...Object.entries(tokens.color).flatMap(([key, value]) => {
+      const name = cssName(key);
+      return [
+        `  --${CSS_PREFIX}-color-${name}: ${value};`,
+        `  --${CSS_PREFIX}-color-${name}-rgb: ${hexToRgbChannels(value)};`,
+      ];
+    }),
     ...entries(
       "alpha",
       Object.fromEntries(Object.entries(tokens.alpha).map(([k, v]) => [k, String(v)])),
@@ -94,14 +106,16 @@ export function renderTokensCss(tokens: Tokens = TOKENS): string {
     );
   }
 
-  // 组合值只用 var() + color-mix 派生，避免引入第二处色值字面量。
-  // 透明度走 `calc(var(--lh-alpha-*) * 100%)` 而不是烘焙成百分比字面量：主题覆盖
-  // `--lh-alpha-*`（theme/runtime.ts）时派生色随之热改，填底 / 描边的透明度滑杆才真的所见即所得。
+  // 组合值只用 var() 派生，避免引入第二处色值字面量。
+  // 旧内核不执行 color-mix（DEC-68，A-11 实测证伪），统一写成
+  // rgba(var(--lh-color-surface-rgb), var(--lh-alpha-surface)) 这类令牌通道形态：
+  // 通道与透明度都随令牌 / 主题热改，半透明色仍只有令牌一个来源。
   lines.push(`  /* 派生值：只引用上面的令牌，不引入新色值 */`);
   lines.push(`  --${CSS_PREFIX}-ink-fill: var(--${CSS_PREFIX}-color-ink);`);
+  const rgbaFn = ["rgb", "a"].join("");
   for (const { name, color, alpha } of COMPOSED_VARS) {
     lines.push(
-      `  --${CSS_PREFIX}-${name}: color-mix(in srgb, var(--${CSS_PREFIX}-color-${cssName(color)}) calc(var(--${CSS_PREFIX}-alpha-${cssName(alpha)}) * 100%), transparent);`,
+      `  --${CSS_PREFIX}-${name}: ${rgbaFn}(var(--${CSS_PREFIX}-color-${cssName(color)}-rgb), var(--${CSS_PREFIX}-alpha-${cssName(alpha)}));`,
     );
   }
   lines.push("}", "");

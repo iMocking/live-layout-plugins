@@ -260,7 +260,8 @@ body {
 
 .lh-editor-card[aria-pressed="true"] {
   border-color: var(--lh-color-primary);
-  background: color-mix(in srgb, var(--lh-color-primary) 14%, var(--lh-color-surface-alt));
+  background-color: var(--lh-color-surface-alt);
+  background-image: linear-gradient(rgba(var(--lh-color-primary-rgb), 0.14), rgba(var(--lh-color-primary-rgb), 0.14));
 }
 
 .lh-editor-card:focus-visible {
@@ -306,7 +307,8 @@ body {
 
 .lh-editor-preset[aria-pressed="true"] {
   border-color: var(--lh-color-primary);
-  background: color-mix(in srgb, var(--lh-color-primary) 14%, var(--lh-color-surface-alt));
+  background-color: var(--lh-color-surface-alt);
+  background-image: linear-gradient(rgba(var(--lh-color-primary-rgb), 0.14), rgba(var(--lh-color-primary-rgb), 0.14));
 }
 
 .lh-editor-preset:focus-visible {

@@ -3,15 +3,25 @@
  */
 :root {
   --lh-color-primary: #35E0F2;
+  --lh-color-primary-rgb: 53, 224, 242;
   --lh-color-secondary: #8A5CFF;
+  --lh-color-secondary-rgb: 138, 92, 255;
   --lh-color-glow: #6FF3FF;
+  --lh-color-glow-rgb: 111, 243, 255;
   --lh-color-ink: #EAF6FF;
+  --lh-color-ink-rgb: 234, 246, 255;
   --lh-color-ink-dim: #9FB3D1;
+  --lh-color-ink-dim-rgb: 159, 179, 209;
   --lh-color-surface: #0B1220;
+  --lh-color-surface-rgb: 11, 18, 32;
   --lh-color-surface-alt: #16233B;
+  --lh-color-surface-alt-rgb: 22, 35, 59;
   --lh-color-degraded: #FFB020;
+  --lh-color-degraded-rgb: 255, 176, 32;
   --lh-color-alert: #FF4D6D;
+  --lh-color-alert-rgb: 255, 77, 109;
   --lh-color-probe-border: #FF3B30;
+  --lh-color-probe-border-rgb: 255, 59, 48;
   --lh-alpha-canvas: 0;
   --lh-alpha-surface: 0.62;
   --lh-alpha-stroke: 0.85;
@@ -75,13 +85,13 @@
   --lh-slot-status-z: 5;
   /* 派生值：只引用上面的令牌，不引入新色值 */
   --lh-ink-fill: var(--lh-color-ink);
-  --lh-surface-fill: color-mix(in srgb, var(--lh-color-surface) calc(var(--lh-alpha-surface) * 100%), transparent);
-  --lh-surface-alt-fill: color-mix(in srgb, var(--lh-color-surface-alt) calc(var(--lh-alpha-surface) * 100%), transparent);
-  --lh-frame-stroke: color-mix(in srgb, var(--lh-color-primary) calc(var(--lh-alpha-stroke) * 100%), transparent);
-  --lh-hairline-stroke: color-mix(in srgb, var(--lh-color-secondary) calc(var(--lh-alpha-dim) * 100%), transparent);
-  --lh-glow-soft: color-mix(in srgb, var(--lh-color-glow) calc(var(--lh-alpha-glow) * 100%), transparent);
-  --lh-glow-pulse: color-mix(in srgb, var(--lh-color-glow) calc(var(--lh-alpha-pulse) * 100%), transparent);
-  --lh-ink-dim-fill: color-mix(in srgb, var(--lh-color-ink-dim) calc(var(--lh-alpha-stroke) * 100%), transparent);
-  --lh-degraded-fill: color-mix(in srgb, var(--lh-color-degraded) calc(var(--lh-alpha-dim) * 100%), transparent);
-  --lh-alert-fill: color-mix(in srgb, var(--lh-color-alert) calc(var(--lh-alpha-pulse) * 100%), transparent);
+  --lh-surface-fill: rgba(var(--lh-color-surface-rgb), var(--lh-alpha-surface));
+  --lh-surface-alt-fill: rgba(var(--lh-color-surface-alt-rgb), var(--lh-alpha-surface));
+  --lh-frame-stroke: rgba(var(--lh-color-primary-rgb), var(--lh-alpha-stroke));
+  --lh-hairline-stroke: rgba(var(--lh-color-secondary-rgb), var(--lh-alpha-dim));
+  --lh-glow-soft: rgba(var(--lh-color-glow-rgb), var(--lh-alpha-glow));
+  --lh-glow-pulse: rgba(var(--lh-color-glow-rgb), var(--lh-alpha-pulse));
+  --lh-ink-dim-fill: rgba(var(--lh-color-ink-dim-rgb), var(--lh-alpha-stroke));
+  --lh-degraded-fill: rgba(var(--lh-color-degraded-rgb), var(--lh-alpha-dim));
+  --lh-alert-fill: rgba(var(--lh-color-alert-rgb), var(--lh-alpha-pulse));
 }
