@@ -69,13 +69,14 @@ test("生成的令牌把 --safe-inset 与派生坐标一起交给 CSS（docs/02 
   assert.equal(cssVar("lh-safe-h"), "972px");
 });
 
-test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70 / DEC-72）：外框 2、内容 42、事件栏与标题同顶、水平较 5% 安全区外扩 54", () => {
+test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70 / DEC-72 / DEC-74）：外框 2、内容 42、事件栏与标题同顶、水平较 5% 安全区外扩 54", () => {
   const f = HUD_SLOTS.frame;
   assert.deepEqual([f.x, f.y, f.w, f.h], [2, 2, 1916, 1076]);
   const content = hudContentRect();
   assert.deepEqual(content, { x: 42, y: 42, w: 1836, h: 996 });
   assert.equal(HUD_SLOTS.feed.y, HUD_SLOTS.title.y);
-  assert.deepEqual(HUD_SLOTS.feed, { x: 1430, y: 42, w: 448, h: 920, z: 4 });
+  assert.deepEqual(HUD_SLOTS.feed, { x: 1494, y: 42, w: 384, h: 920, z: 4 });
+  assert.deepEqual(HUD_SLOTS.metrics, { x: 42, y: 964, w: 1412, h: 74, z: 3 });
   assert.equal(HUD_SLOTS.feed.y + HUD_SLOTS.feed.h, HUD_SLOTS.status.y - geo.ROW_GAP);
   for (const name of ["title", "metrics", "feed", "status"]) {
     const b = HUD_SLOTS[name];
@@ -124,7 +125,7 @@ test("几何组合层不引入第二处数字来源：常量全部由令牌推�
   assert.equal(geo.BOTTOM, safeRect().y + safeRect().h);
   assert.equal(geo.CHAMFER, TOKENS.radius.sm);
   assert.equal(geo.BRACKET_ARM, geo.INSET.x);
-  assert.equal(geo.slotBboxAttr("title"), "42,42,1348,60");
+  assert.equal(geo.slotBboxAttr("title"), "42,42,1412,60");
 });
 
 test("高亮外框到内容包络四边间隙均 40，与主视窗—事件栏栏距同源（DEC-69 / DEC-72，内部间隙不随外移变大）", () => {
@@ -157,9 +158,9 @@ test("高亮边框四周外边距 = 既有线宽 thin 令牌（DEC-72）：2px �
   assert.equal(hudContentRect().x, geo.FRAME_MARGIN + TOKENS.radius.lg * 2);
 });
 
-test("cyber 主视窗镂空矩形（DEC-67）：标题/指标之间与同宽对齐，右留栏距不压事件栏", () => {
+test("cyber 主视窗镂空矩形（DEC-67 / DEC-74）：标题/指标之间与同宽对齐，右留栏距不压事件栏，随滚动条变矮等比外扩", () => {
   const r = geo.MAIN_RECT;
-  assert.deepEqual(r, { x: 42, y: 126, w: 1348, h: 768 });
+  assert.deepEqual(r, { x: 42, y: 126, w: 1412, h: 814 });
   assert.equal(geo.ROW_GAP, TOKENS.radius.md * 2);
   assert.equal(r.x, HUD_SLOTS.title.x);
   assert.equal(r.w, HUD_SLOTS.title.w);

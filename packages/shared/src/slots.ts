@@ -1,5 +1,5 @@
 /**
- * HUD 槽位表（REQ-5 / REQ-6 / DEC-4 / DEC-69 / DEC-71 / DEC-72）
+ * HUD 槽位表（REQ-5 / REQ-6 / DEC-4 / DEC-69 / DEC-71 / DEC-72 / DEC-74）
  *
  * 槽位是数据，不是散落的 style（docs/02 §5）。坐标全部由 `tokens.ts` 的令牌组合而成，
  * 因此真机对位时改令牌即可（docs/03 T-5.2 要求「调整槽位只需修改令牌文件」）。
@@ -11,6 +11,8 @@
  * 外扩 12px（显式视觉裁决）。事件栏与标题条同顶（DEC-70），底边仍距状态栏
  * `rowGap = radius.md × 2`（24px）。DEC-71 起 cyber 的 `metrics` 槽承载底部消息滚动条
  * （`.lh-ticker`；槽键与几何保留，classic 3×2 指标网格沿用）。
+ * DEC-74：滚动条高度收到 `fontStep.xl + radius.lg + radius.sm`（74px，对齐参考图红框），
+ * 右侧事件栏收窄到 `fontStep.xxl × 6`（384px），主视窗随之等比外扩到 1412×814。
  * v1 不做竖屏（REQ-7），因此这里只有横屏一套表。
  */
 import { TOKENS, safeRect, type Rect, type Tokens } from "./tokens.js";
@@ -40,8 +42,8 @@ export function hudContentRect(tokens: Tokens = TOKENS): Rect {
 export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotName, SlotBox>> {
   /** 槽位内边距：由圆角令牌组合（40px，与主视窗—事件栏栏距同源；DEC-69） */
   const gutter = tokens.radius.lg * 2;
-  /** 右侧信息栏宽度：由字号阶梯组合（448px） */
-  const railWidth = tokens.fontStep.xxl * 7;
+  /** 右侧信息栏宽度：由字号阶梯组合（384px = xxl × 6；DEC-74 由 448 收窄 64px，主视窗等比外扩） */
+  const railWidth = tokens.fontStep.xxl * 6;
   /** 内容包络（外框内侧各留 gutter；DEC-69） */
   const content = hudContentRect(tokens);
   /** 内容区下边界 */
@@ -50,12 +52,13 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
   const rowGap = tokens.radius.md * 2;
 
   const titleHeight = tokens.fontStep.xl + tokens.radius.sm * 2;
-  const metricsHeight = tokens.fontStep.xl * 2 + tokens.radius.md * 2;
+  /** 底部滚动条高（DEC-74）：一行 xl 字号 + radius.lg + radius.sm = 74px（原 120 的两行指标高） */
+  const metricsHeight = tokens.fontStep.xl + tokens.radius.lg + tokens.radius.sm;
   const statusHeight = tokens.fontStep.md + tokens.radius.md * 2;
   const railLeft = content.x + content.w - railWidth;
   const mainWidth = content.w - railWidth - gutter;
   const statusTop = contentBottom - statusHeight;
-  /** 指标槽贴内容区底边（DEC-65：与右侧状态栏底边对齐；DEC-71 保留槽键与几何，cyber 改消息滚动条） */
+  /** 指标槽贴内容区底边（DEC-65：与右侧状态栏底边对齐；DEC-71 保留槽键与几何，cyber 改消息滚动条；DEC-74 高 74） */
   const metricsTop = contentBottom - metricsHeight;
   /** 高亮外框内缩（DEC-72：既有线宽 thin 令牌 2px；由内容包络反推） */
   const frameInset = content.x - gutter;
@@ -98,7 +101,7 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
   });
 }
 
-/** 默认槽位表：信息槽落在高亮外框内侧 40px 的内容包络（DEC-69；DEC-72 起外框 2px、内容 42 / 42 / 1836 / 996，水平较 5% 安全区外扩 54px、上下外扩 12px，由 hudContentRect 断言） */
+/** 默认槽位表：信息槽落在高亮外框内侧 40px 的内容包络（DEC-69；DEC-72 起外框 2px、内容 42 / 42 / 1836 / 996，水平较 5% 安全区外扩 54px、上下外扩 12px，由 hudContentRect 断言；DEC-74 起 title/metrics 宽 1412、metrics 高 74 贴底 y=964，feed/status 宽 384 贴右 x=1494） */
 export const HUD_SLOTS: Readonly<Record<SlotName, SlotBox>> = computeHudSlots(TOKENS);
 
 export interface SafeArea {

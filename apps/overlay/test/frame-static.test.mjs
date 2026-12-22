@@ -9,8 +9,9 @@
  * 先证明检查函数会对被篡改的输入报错，再对真实输出断言通过。
  *
  * 第 4 节是 2026-12-15 签核的「指标格中文标签 → 语义图标」四裁决（图形 / 中文降级为
- * 不渲染的 data-label / 暗场 dim 档取色 / 48 盒尺 + 上移补偿）。落点那条是**算式断言**：
- * 数从 hud.css 的令牌表达式与生成的 tokens.css 现读，对账基准是浏览器实测（见该节注释）。
+ * 不渲染的 data-label / 暗场 dim 档取色 / 48 盒尺 + 上移补偿）。落点那条曾用「算式断言」
+ * 对账 120 高 cyber 指标槽的浏览器实测；DEC-71 起 cyber metrics 槽改消息滚动条、
+ * DEC-74 起槽高收至 74，该算式基线随 120 高指标带一并退役，改由 DEC-74 槽位公式断言接管。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -581,23 +582,6 @@ function iconStyleViolations(css) {
   return bad;
 }
 
-/**
- * (d) 数值行 top 的算式（槽内坐标，单位 px）：
- *   可用带高 = 槽高 − 下内边距补偿
- *   top = (可用带高 − (label 带 + 值行盒)) / 2 + label 带
- * 解析不了（长度不是令牌形制、带高 ≠ 图标盒）返回 null，由调用方判红。
- */
-function predictedValueTop(css) {
-  const band = evalLength(declared(css, ".lh-cell-label", "line-height"));
-  const box = evalLength(declared(css, ".lh-cell-icon", "height"));
-  const valueFs = evalLength(declared(css, ".lh-cell-value", "font-size"));
-  const valueLh = parseFloat(declared(css, ".lh-cell-value", "line-height") ?? "");
-  const pad = evalLength(declared(css, ".lh-cell", "padding-bottom")) ?? 0;
-  if ([band, box, valueFs, valueLh].some((x) => x === null || !Number.isFinite(x))) return null;
-  if (band !== box) return null; // 带高 ≠ 图标盒 ⇒ 图标被 overflow 裁掉、或六格数值行不同高
-  return (HUD_SLOTS.metrics.h - pad - (band + valueFs * valueLh)) / 2 + band;
-}
-
 /** 图标表本身：键集 = 默认白名单，每格至少一条主描线 */
 function iconTableViolations(table, keys) {
   const bad = [];
@@ -733,34 +717,31 @@ test("反例：线宽/取色检查对裸像素线宽与色值描边都会红", (
   assert.ok(iconStyleViolations(lightTone).length > 0, "取色从 dim 档抬到 ink 必须报（裁决 3）");
 });
 
-test("反例：落点算式对「没补偿」「带高 ≠ 图标盒」都判红", () => {
-  const real = predictedValueTop(HUD_CSS);
-  assert.ok(real !== null, "真实 hud.css 要能解析（否则下面的落点断言是空的）");
-  assert.ok(Math.abs(real - 51.3) <= 0.5, `解析出的落点 ${real} 与实测基线 51.3 不符`);
-  const noPad = HUD_CSS.replace("  padding-bottom: var(--lh-offset-band-delta);\n", "");
-  assert.notEqual(noPad, HUD_CSS, "反例锚点没命中（补偿声明变了）");
-  const uncompensated = predictedValueTop(noPad);
-  assert.ok(
-    uncompensated !== null && Math.abs(uncompensated - 63.3) <= 0.5,
-    `撤掉补偿必须回到未补偿读数 63.3，实际 ${String(uncompensated)}`,
-  );
-  const noBand = HUD_CSS.replace("  line-height: var(--lh-font-xl);\n", "");
-  assert.notEqual(noBand, HUD_CSS, "反例锚点没命中（label 带声明变了）");
+test("DEC-74 槽位公式刷新：滚动条槽高 74 = fontStep.xl + radius.lg + radius.sm、事件栏宽 384 = fontStep.xxl × 6，旧 120 / 448 口径退役", () => {
   assert.equal(
-    predictedValueTop(noBand),
-    null,
-    "label 带没钉成图标盒 ⇒ 六格数值行不同高，算式必须拒绝而不是给个数",
+    HUD_SLOTS.metrics.h,
+    TOKENS.fontStep.xl + TOKENS.radius.lg + TOKENS.radius.sm,
+    "滚动条高度必须从令牌组合推导（48 + 20 + 6 = 74）",
   );
-  const tooTall = HUD_CSS.replace(
-    "  width: var(--lh-font-xl);\n  height: var(--lh-font-xl);",
-    "  width: var(--lh-font-xxl);\n  height: var(--lh-font-xxl);",
-  );
-  assert.notEqual(tooTall, HUD_CSS, "反例锚点没命中（图标盒声明变了）");
+  assert.equal(HUD_SLOTS.metrics.h, 74);
   assert.equal(
-    predictedValueTop(tooTall),
-    null,
-    "图标盒 64 ≠ label 带 48 ⇒ 图标被 overflow 裁掉，算式必须拒绝",
+    HUD_SLOTS.feed.w,
+    TOKENS.fontStep.xxl * 6,
+    "事件栏宽度必须从字号阶梯推导（64 × 6 = 384）",
   );
+  assert.equal(HUD_SLOTS.feed.w, 384);
+  // 反例：旧两行指标带高（xl×2 + md×2 = 120）与旧栏宽（xxl×7 = 448）不得回潮
+  assert.notEqual(HUD_SLOTS.metrics.h, TOKENS.fontStep.xl * 2 + TOKENS.radius.md * 2);
+  assert.notEqual(HUD_SLOTS.feed.w, TOKENS.fontStep.xxl * 7);
+  // 变矮 46px + 收窄 64px ⇒ 主视窗宽高同向放大：1348×768 → 1412×814
+  assert.equal(HUD_SLOTS.title.w, 1412);
+  assert.equal(HUD_SLOTS.metrics.y, 964);
+  assert.equal(HUD_SLOTS.feed.x, 1494);
+  // 生成物 tokens.css 与 HUD_SLOTS 同源：新值在、旧值不在
+  assert.equal(GENERATED_TOKENS.includes("--lh-slot-metrics-h: 74px;"), true);
+  assert.equal(GENERATED_TOKENS.includes("--lh-slot-metrics-h: 120px;"), false);
+  assert.equal(GENERATED_TOKENS.includes("--lh-slot-feed-w: 384px;"), true);
+  assert.equal(GENERATED_TOKENS.includes("--lh-slot-feed-w: 448px;"), false);
 });
 
 test("反例：补偿令牌检查对「借圆角」「裸像素」「删声明」都会红", () => {
@@ -832,23 +813,41 @@ test("盒尺与线宽只换算自令牌：48 盒、主描线 4px、细部 2px、
   assert.deepEqual(iconStyleViolations(HUD_CSS), []);
 });
 
-test("数值行落点：上移补偿把 top 拉回换图标前的实测基线（裁决 4）", () => {
-  // 算式与读数（2026-12-15，in-app browser 开 dev server，#stage 强制 scale(1)，
-  // 取 .lh-cell-value 相对 .lh-slot--metrics 的 rect.top；六格读数完全一致）：
-  //   换图标前   = 51.30   label 带是自然行盒 24（font-size 18 × line-height:normal）
-  //   未加补偿   = 63.30   = (120 − (48 + 41.39)) / 2 + 48  ⇒ 下压 (48 − 24) / 2 = 12
-  //   加补偿后   = 51.30   = (120 − 24 − (48 + 36 × 1.15)) / 2 + 48，下内边距 24 让整组上移 12
-  // 浏览器实测的补偿后落点同样是 51.30（spread 0.00），即**净位移 0**；
-  // 图标实绘下沿最深 45.70，数字字形上沿 53.99，留 8.29px 空隙，没有相撞。
-  const predicted = predictedValueTop(HUD_CSS);
-  assert.ok(predicted !== null, "落点算式解析不了 hud.css，闸门失效");
-  assert.ok(Math.abs(predicted - 51.3) <= 0.5, `补偿后预测落点 ${predicted}，应回到实测基线 51.3`);
+test("DEC-74 滚动条槽高 74：栏标与跑马灯条目在槽内垂直居中，槽高只由 --lh-slot-metrics-h 驱动", () => {
+  assert.equal(
+    declared(HUD_CSS, ".lh-slot--metrics", "height"),
+    "var(--lh-slot-metrics-h)",
+    "槽高必须只引用生成的槽位变量",
+  );
+  assert.equal(
+    HUD_SLOTS.metrics.h,
+    tokenPx("--lh-font-xl") + tokenPx("--lh-radius-lg") + tokenPx("--lh-radius-sm"),
+  );
+  const plate = rulesFor(HUD_CSS, ".lh-slot--metrics::after")[0] ?? "";
+  assert.equal(declIn(plate, "top"), "0");
+  assert.equal(declIn(plate, "bottom"), "0");
+  assert.equal(declIn(plate, "align-items"), "center");
+  const ticker = rulesFor(HUD_CSS, ".lh-ticker")[0] ?? "";
+  assert.equal(declIn(ticker, "top"), "0");
+  assert.equal(declIn(ticker, "bottom"), "0");
+  assert.equal(declIn(ticker, "align-items"), "center");
+  const item = rulesFor(HUD_CSS, ".lh-ticker-item")[0] ?? "";
+  assert.equal(declIn(item, "font-size"), "var(--lh-font-md)");
+  assert.equal(declIn(item, "white-space"), "nowrap");
+  // 条目行盒（font md 28 × line-height 1.2 = 33.6）在 74 高的槽里上下各余 ≈20px（radius.lg 档）
+  const line = tokenPx("--lh-font-md") * 1.2;
+  assert.ok(
+    line < HUD_SLOTS.metrics.h - 2 * tokenPx("--lh-radius-sm"),
+    "条目行盒在槽内应留出上下内边距",
+  );
+  // 反例：旧 120 高指标带与 DEC-74 的 74 不等价，说明上面的余量断言确实绑在新槽高上
+  assert.notEqual(HUD_SLOTS.metrics.h, 120);
 });
 
 test("补偿走专用纵向偏移令牌：数值仍是带差 24，且不再借圆角（语义债已清）", () => {
   assert.deepEqual(paddingTokenViolations(HUD_CSS), []);
   // 换令牌不许改变落点：补偿量必须仍等于「图标盒 48 − 中文标签自然行盒 24」的带差
-  //（24 是浏览器实测的 font-size 18 × line-height:normal 行盒，见上面那条落点测试的读数）
+  //（24 是浏览器实测的 font-size 18 × line-height:normal 行盒）
   assert.equal(
     evalLength(declared(HUD_CSS, ".lh-cell", "padding-bottom")),
     tokenPx("--lh-font-xl") - 24,

@@ -666,6 +666,19 @@ test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖�
   //   probe 3258 与 DEC-72 口径相同。
   //   **canary 仍咬住**：基线 40890 高于 38280（= 40960 − 2680），+2680 ⇒ 43570 > 40960。
   //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
+  // ── 2026-12-22 DEC-74 底部滚动条高度收到 74px、事件栏收窄到 384px 后的现读（同一口径，未抬上限）──
+  //   播出面 **40898** 字节 = `index-*.js` 878（gzip 523）+ `metrics-*.js` 8846（gzip 3523）+
+  //   `client-*.js` 8152（gzip 3145）+ `geometry-*.js` 1168（gzip 599）+ `letterbox-*.js` 21854
+  //   （gzip 8026）；gzip 合计 15816（Node `zlib.gzipSync` 默认档）。较 DEC-73 多 8 字节：全在
+  //   metrics chunk（共享 `computeHudSlots` 的新高度公式 `fontStep.xl+radius.lg+radius.sm` 比旧式
+  //   `fontStep.xl*2+radius.md*2` 的压缩前表达式恰长 8 字节；其余 4 件字节不变），
+  //   余量 40960 − 40898 = **62 字节**（0.15%，严格小于上限）。
+  //   CSS 5 件共 45885（editor 7226 / letterbox 27152 / metrics 2921 / ops 7418 / probe 1168；
+  //   产物 `color-mix(` **0 处**，令牌通道 `var(--lh-…-rgb)` 包装的 rgba **129 处**），
+  //   不影响本条上限判定（只计 JS）。不上屏：editor JS 27062（gzip 9770）、ops 24190（gzip 9934）、
+  //   preview 1140（gzip 638）、probe 3258（gzip 1237）与 DEC-73 字节数相同（gzip 随共享内容微动）。
+  //   **canary 仍咬住**：基线 40898 高于 38280（= 40960 − 2680），+2680 ⇒ 43578 > 40960。
+  //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
   assert.ok(
     onAirBytes < ON_AIR_LIMIT,
     `播出面 JS（index + 共享 chunk）合计 ${onAirBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(
