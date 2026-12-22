@@ -15,7 +15,20 @@
  *   gradient = 主题渐变底；
  *   image    = 主题内嵌位图（--lh-theme-bg-image）铺满画布。
  * 玻璃面板的 alpha 是按暗场底设计的，缺这一层时透明页面会把面板冲成灰白。
+ *
+ * 主视窗镂空（DEC-67）：.lh-hud-scene 把底景与立绘整组按 #lh-main-cutout 裁掉
+ * 标题条 / 指标条 / 事件栏围出的主视窗矩形，让下层游戏画面真正透出来；
+ * 边框由 frameSvg 的 main-viewport 组沿同一矩形绘制。
  */
+.lh-hud-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  clip-path: url(#lh-main-cutout);
+}
+
 .lh-hud-bg {
   position: absolute;
   inset: 0;

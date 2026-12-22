@@ -32,6 +32,7 @@ const icons = await import(new URL("hud/icons.ts", SRC).href);
 /** 裁决 4 的尺寸都换算自令牌，所以算式的数只能从生成的令牌表里现读 */
 const GENERATED_TOKENS = readFileSync(fileURLToPath(new URL("tokens/tokens.css", SRC)), "utf8");
 const HUD_CSS = readFileSync(fileURLToPath(new URL("hud/hud.css", SRC)), "utf8");
+const FRAME_CSS = readFileSync(fileURLToPath(new URL("frame/frame.css", SRC)), "utf8");
 
 /* ------------------------------------------------------------------ *
  * 检查器（纯函数，先被反例验证，再对真实输出运行）
@@ -168,6 +169,60 @@ test("data-bbox 逐项等于 HUD_SLOTS 表（槽位是数据，不是散落的 s
     const b = HUD_SLOTS[name];
     assert.equal(attr, `${b.x},${b.y},${b.w},${b.h}`, `${name} 的包围盒漂移`);
   }
+});
+
+test("cyber 主视窗镂空（DEC-67）：场景层裁掉底景/立绘，边框与几何同源且只取令牌", async () => {
+  const geo = await import(new URL("geometry.ts", SRC).href);
+  assert.ok(
+    page.includes('<div class="lh-hud-scene" aria-hidden="true">'),
+    "底景与立绘必须在同一场景层里被裁切（DEC-67）",
+  );
+  assert.equal(
+    (page.match(/<clipPath id="lh-main-cutout" clipPathUnits="userSpaceOnUse">/g) ?? []).length,
+    1,
+    "主视窗镂空 clipPath 恰好一枚，坐标与画布同系",
+  );
+  const cut = geo.octagonPath(
+    geo.MAIN_RECT.x,
+    geo.MAIN_RECT.y,
+    geo.MAIN_RECT.w,
+    geo.MAIN_RECT.h,
+    geo.MAIN_CHAMFER,
+  );
+  assert.ok(
+    page.includes(`<path clip-rule="evenodd" d="M 0 0 H 1920 V 1080 H 0 Z ${cut}" />`),
+    "clipPath 必须用 evenodd 挖掉与 MAIN_RECT 同源的八边形",
+  );
+  assert.equal((page.match(/data-part="main-viewport"/g) ?? []).length, 1);
+  assert.ok(page.includes(`<path class="lh-main-under" d="${cut}" />`));
+  assert.ok(page.includes(`<path class="lh-main-line" d="${cut}" />`));
+  assert.ok(
+    page.includes(
+      `<path class="lh-main-hair" d="${geo.octagonPath(
+        geo.MAIN_RECT.x + geo.INNER_GAP,
+        geo.MAIN_RECT.y + geo.INNER_GAP,
+        geo.MAIN_RECT.w - geo.INNER_GAP * 2,
+        geo.MAIN_RECT.h - geo.INNER_GAP * 2,
+        geo.MAIN_CHAMFER - geo.INNER_GAP,
+      )}" />`,
+    ),
+  );
+  assert.equal((page.match(/class="lh-main-bracket"/g) ?? []).length, 4);
+  assert.equal((page.match(/class="lh-main-dot"/g) ?? []).length, 4);
+
+  assert.equal(declared(HUD_CSS, ".lh-hud-scene", "clip-path"), "url(#lh-main-cutout)");
+  assert.equal(declared(HUD_CSS, ".lh-hud-scene", "z-index"), "0");
+  assert.equal(declared(FRAME_CSS, ".lh-main-under", "stroke"), "var(--lh-surface-fill)");
+  assert.equal(declared(FRAME_CSS, ".lh-main-line", "stroke"), "url(#lh-frame-grad)");
+  assert.equal(declared(FRAME_CSS, ".lh-main-line", "stroke-width"), "var(--lh-line-base)");
+  assert.equal(declared(FRAME_CSS, ".lh-main-hair", "stroke-width"), "var(--lh-line-hairline)");
+  assert.equal(declared(FRAME_CSS, ".lh-main-bracket", "stroke-width"), "var(--lh-line-frame)");
+  assert.equal(declared(FRAME_CSS, ".lh-main-dot", "fill"), "var(--lh-color-glow)");
+
+  // 反例：撤掉场景层 clip-path，镂空就退化成整屏不透明底景，检查必须报
+  const noClip = HUD_CSS.replace("  clip-path: url(#lh-main-cutout);\n", "");
+  assert.notEqual(noClip, HUD_CSS, "反例锚点没命中（场景层 clip-path 写法变了）");
+  assert.notEqual(declared(noClip, ".lh-hud-scene", "clip-path"), "url(#lh-main-cutout)");
 });
 
 test("槽位几何只引用 --lh-slot-* 令牌变量（改令牌即可对位，T-5.2）", () => {

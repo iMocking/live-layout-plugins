@@ -423,12 +423,21 @@ test("背景档与立绘素材：image 档换 data-bg-kind，左右立绘各自�
   assert.ok(
     cyberMarkup.includes('<div class="lh-hud-bg" data-bg-kind="image" aria-hidden="true"></div>'),
   );
+  const scene = /  <div class="lh-hud-scene" aria-hidden="true">\n([\s\S]*?)\n  <\/div>/.exec(
+    cyberMarkup,
+  );
+  assert.ok(scene, "cyber 底景与立绘必须包在场景层里（DEC-67）");
+  assert.ok(scene[1].includes('class="lh-hud-bg"'));
+  assert.ok(scene[1].includes("lh-hud-decor--left"));
+  assert.ok(scene[1].includes("lh-hud-decor--right"));
   assert.ok(
-    cyberMarkup.includes(`  <img class="lh-hud-decor lh-hud-decor--left" src="${left}" alt="" />`),
+    cyberMarkup.includes(
+      `    <img class="lh-hud-decor lh-hud-decor--left" src="${left}" alt="" />`,
+    ),
   );
   assert.ok(
     cyberMarkup.includes(
-      `  <img class="lh-hud-decor lh-hud-decor--right" src="${right}" alt="" />`,
+      `    <img class="lh-hud-decor lh-hud-decor--right" src="${right}" alt="" />`,
     ),
   );
   assert.equal((cyberMarkup.match(/<img class="lh-hud-decor /g) ?? []).length, 2);
@@ -467,6 +476,10 @@ test("renderOverlayFor：classic 走经典分区（调试层可选），cyber / 
     cyberPage.includes('<div class="lh-hud-bg" data-bg-kind="plain" aria-hidden="true"></div>'),
     "cyber 默认画面也有整屏底景（DEC-66）",
   );
+  assert.equal((cyberPage.match(/id="lh-main-cutout"/g) ?? []).length, 1, "主视窗镂空（DEC-67）");
+  assert.equal((cyberPage.match(/data-part="main-viewport"/g) ?? []).length, 1);
+  assert.equal(baseMarkup.includes("lh-main-cutout"), false, "经典分区不套用 cyber 主视窗镂空");
+  assert.equal(baseMarkup.includes("lh-hud-scene"), false, "经典分区用 .lh-classic-bg，不是场景层");
   assert.ok(cyberPage.includes(DEFAULT_THEME_TEXTS.welcome), "默认画面含主题欢迎标题");
   assert.ok(compose.renderOverlay(true).includes('data-layer="debug-safe"'));
   assert.equal(compose.renderOverlay(false).includes('data-layer="debug-safe"'), false);

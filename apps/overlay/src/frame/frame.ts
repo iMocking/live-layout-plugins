@@ -19,11 +19,24 @@ import {
   FRAME_MARGIN,
   FRAME_RECT,
   INNER_GAP,
+  MAIN_BRACKET_ARM,
+  MAIN_CHAMFER,
+  MAIN_RECT,
+  ROW_GAP,
   TICK,
   cornerBracketPath,
   fmt,
   octagonPath,
 } from "../geometry.ts";
+
+/** 主视窗镂空路径（DEC-67）：整画布矩形挖掉主视窗八边形，供底景/立绘场景层 clip-path */
+export function mainCutoutPath(): string {
+  const r = MAIN_RECT;
+  return [
+    `M 0 0 H ${fmt(CANVAS.width)} V ${fmt(CANVAS.height)} H 0 Z`,
+    octagonPath(r.x, r.y, r.w, r.h, MAIN_CHAMFER),
+  ].join(" ");
+}
 
 /** 渐变/滤镜定义：stop-color 只引用令牌；objectBoundingBox 用细 rect 承担，避开零面积包围盒 */
 export function frameDefs(): string {
@@ -47,6 +60,9 @@ export function frameDefs(): string {
     '      <stop offset="0.5" style="stop-color: var(--lh-color-primary); stop-opacity: var(--lh-alpha-scrim)" />',
     '      <stop offset="1" style="stop-color: var(--lh-color-primary); stop-opacity: 0" />',
     "    </linearGradient>",
+    '    <clipPath id="lh-main-cutout" clipPathUnits="userSpaceOnUse">',
+    `      <path clip-rule="evenodd" d="${mainCutoutPath()}" />`,
+    "    </clipPath>",
     "  </defs>",
   ].join("\n");
 }
@@ -135,7 +151,7 @@ export function accents(): string {
   const bottom = fmt(r.y + r.h);
   const half = fmt(BEAD / 2);
   const railW = fmt(TICK / 6);
-  const rowGap = TOKENS.radius.md * 2;
+  const rowGap = ROW_GAP;
   const title = HUD_SLOTS.title;
   const feed = HUD_SLOTS.feed;
   const status = HUD_SLOTS.status;
@@ -167,6 +183,48 @@ export function accents(): string {
   ].join("\n");
 }
 
+/**
+ * 主视窗边框（DEC-67）：与高亮边框同族的「垫底描边 + 渐变主框 + 虚线副框 + 角括号/菱点」，
+ * 围住被 clip-path 挖空的主视窗；不填色、不承载文本，镂空内部保持完全透明。
+ */
+export function mainViewport(): string {
+  const r = MAIN_RECT;
+  const outer = octagonPath(r.x, r.y, r.w, r.h, MAIN_CHAMFER);
+  const inner = octagonPath(
+    r.x + INNER_GAP,
+    r.y + INNER_GAP,
+    r.w - INNER_GAP * 2,
+    r.h - INNER_GAP * 2,
+    MAIN_CHAMFER - INNER_GAP,
+  );
+  const corners = [
+    [r.x, r.y, 1, 1],
+    [r.x + r.w, r.y, -1, 1],
+    [r.x, r.y + r.h, 1, -1],
+    [r.x + r.w, r.y + r.h, -1, -1],
+  ] as const;
+  const arms = corners.map(([ox, oy, dx, dy]) =>
+    cornerBracketPath(ox, oy, dx, dy, MAIN_BRACKET_ARM, MAIN_CHAMFER),
+  );
+  const half = fmt(BEAD / 2);
+  const dots = corners.map(([ox, oy, dx, dy]) => {
+    const tx = fmt(ox + dx * (MAIN_CHAMFER / 2));
+    const ty = fmt(oy + dy * (MAIN_CHAMFER / 2));
+    return `      <rect class="lh-main-dot" x="-${half}" y="-${half}" width="${fmt(BEAD)}" height="${fmt(BEAD)}" transform="translate(${tx} ${ty}) rotate(45)" />`;
+  });
+  return [
+    '  <g data-part="main-viewport">',
+    `    <path class="lh-main-under" d="${outer}" />`,
+    `    <path class="lh-main-line" d="${outer}" />`,
+    `    <path class="lh-main-hair" d="${inner}" />`,
+    '    <g class="lh-main-glow">',
+    ...arms.map((d) => `      <path class="lh-main-bracket" d="${d}" />`),
+    ...dots,
+    "    </g>",
+    "  </g>",
+  ].join("\n");
+}
+
 /** 边框层整棵 SVG（绝对定位铺满 1920×1080，`viewBox` 即画布本身） */
 export function frameSvg(): string {
   return [
@@ -177,6 +235,7 @@ export function frameSvg(): string {
     safeFrame(),
     cornerBrackets(),
     accents(),
+    mainViewport(),
     "  </svg>",
   ].join("\n");
 }

@@ -104,6 +104,26 @@ test("高亮边框四周外边距 = 纵向安全内缩的一半（DEC-65）：27
   assert.notEqual(geo.FRAME_MARGIN, geo.INSET.y);
 });
 
+test("cyber 主视窗镂空矩形（DEC-67）：标题/指标之间与同宽对齐，右留栏距不压事件栏", () => {
+  const r = geo.MAIN_RECT;
+  assert.deepEqual(r, { x: 136, y: 178, w: 1160, h: 664 });
+  assert.equal(geo.ROW_GAP, TOKENS.radius.md * 2);
+  assert.equal(r.x, HUD_SLOTS.title.x);
+  assert.equal(r.w, HUD_SLOTS.title.w);
+  assert.equal(r.y, HUD_SLOTS.title.y + HUD_SLOTS.title.h + geo.ROW_GAP);
+  assert.equal(r.y + r.h, HUD_SLOTS.metrics.y - geo.ROW_GAP);
+  assert.equal(HUD_SLOTS.feed.x - (r.x + r.w), TOKENS.radius.lg * 2);
+  assert.equal(geo.MAIN_CHAMFER, TOKENS.radius.xl);
+  assert.equal(geo.MAIN_BRACKET_ARM, TOKENS.fontStep.xl);
+  for (const name of ["title", "metrics", "feed", "status"]) {
+    const s = HUD_SLOTS[name];
+    const apart = r.x + r.w <= s.x || s.x + s.w <= r.x || r.y + r.h <= s.y || s.y + s.h <= r.y;
+    assert.ok(apart, `主视窗与 ${name} 槽相交`);
+  }
+  // 反例：主视窗若拉满到事件栏左缘就吃掉栏距
+  assert.notEqual(r.x + r.w, HUD_SLOTS.feed.x);
+});
+
 test("八边形/括号路径：整数坐标、无 6 位以上连续数字（room-id-literal 的自保）", () => {
   const d = geo.octagonPath(96, 54, 1728, 972, 56);
   assert.match(d, /^M 152 54 H 1768 L 1824 110 V 970 L 1768 1026 H 152 L 96 970 V 110 Z$/);

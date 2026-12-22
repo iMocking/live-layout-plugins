@@ -68,3 +68,41 @@
 .lh-frame-rail {
   opacity: 0.9;
 }
+
+/*
+ * 主视窗镂空边框（DEC-67）：与高亮边框同族但轻一档。
+ * 垫底暗描边给亮画面留对比，渐变主框 + 虚线副框围住镂空，角括号与菱点只在四角发光。
+ */
+.lh-main-under {
+  fill: none;
+  stroke: var(--lh-surface-fill);
+  stroke-width: calc(var(--lh-line-frame) + 4px);
+}
+
+.lh-main-line {
+  fill: none;
+  stroke: url(#lh-frame-grad);
+  stroke-width: var(--lh-line-base);
+}
+
+.lh-main-hair {
+  fill: none;
+  stroke: var(--lh-color-secondary);
+  stroke-opacity: 0.55;
+  stroke-width: var(--lh-line-hairline);
+  stroke-dasharray: 14 6 3 6;
+}
+
+.lh-main-glow {
+  filter: drop-shadow(0 0 8px var(--lh-glow-soft));
+}
+
+.lh-main-bracket {
+  fill: none;
+  stroke: url(#lh-frame-grad);
+  stroke-width: var(--lh-line-frame);
+}
+
+.lh-main-dot {
+  fill: var(--lh-color-glow);
+}

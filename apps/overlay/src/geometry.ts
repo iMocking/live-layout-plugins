@@ -29,6 +29,8 @@ export const BRACKET_ARM = INSET.x;
 export const DOT = TOKENS.radius.sm;
 export const BEAD = TOKENS.radius.sm + TOKENS.lineWidth.frame;
 export const TICK = TOKENS.lineWidth.frame * 3;
+/** 行/列间距：圆角中档 × 2（24px），标题条 / 指标条 / 事件栏同源（DEC-65 / DEC-67） */
+export const ROW_GAP = TOKENS.radius.md * 2;
 
 /** 高亮边框四周外边距 = 纵向安全内缩的一半（DEC-65） */
 export const FRAME_MARGIN = INSET.y / 2;
@@ -39,6 +41,23 @@ export const FRAME_RECT: Rect = Object.freeze({
   w: CANVAS.width - FRAME_MARGIN * 2,
   h: CANVAS.height - FRAME_MARGIN * 2,
 });
+
+/**
+ * cyber 主视窗镂空矩形（DEC-67）：标题条与指标条之间、事件栏左侧，
+ * 左右与标题/指标同宽对齐，上下各留一个 ROW_GAP；主视窗内不画底景与立绘。
+ */
+const titleSlot = HUD_SLOTS.title;
+const metricsSlot = HUD_SLOTS.metrics;
+export const MAIN_RECT: Rect = Object.freeze({
+  x: titleSlot.x,
+  y: titleSlot.y + titleSlot.h + ROW_GAP,
+  w: titleSlot.w,
+  h: metricsSlot.y - ROW_GAP - (titleSlot.y + titleSlot.h + ROW_GAP),
+});
+/** 主视窗切角：圆角顶档（与高亮边框的 2× 切角同族，轻一档） */
+export const MAIN_CHAMFER = TOKENS.radius.xl;
+/** 主视窗角括号臂长：字号顶档（与外框角括号同形，按内容窗尺度收短） */
+export const MAIN_BRACKET_ARM = TOKENS.fontStep.xl;
 
 /** 路径坐标一律整数或一位小数，避免浮点长尾进入产物（diff 可读性） */
 export function fmt(n: number): string {
