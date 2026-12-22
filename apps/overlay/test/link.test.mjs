@@ -29,6 +29,7 @@ import {
   EMPTY_VALUE_PLACEHOLDER,
   overlayForbiddenMetricKeys,
 } from "@soforge/live-layout-shared";
+import { resolveTheme } from "@soforge/live-layout-shared/theme";
 
 const SRC = new URL("../src/", import.meta.url);
 const overlay = await import(new URL("compose.ts", SRC).href);
@@ -81,12 +82,15 @@ function fakeElement(seed = {}) {
   });
 }
 
+const CLASSIC_THEME = resolveTheme({ template: "classic", style: "cute" });
+
 /**
  * 从 hud / compose 的**真实 markup** 造出假根：锚点位、data-metric 键集、data-bbox 都来自
  * 页面实际产出的字符串，不是测试自造的形状（锚点漂移会在这里露出来）。
+ * 默认从 classic 页取样（DEC-71 后指标格只在该模板出现）；cyber 页传 `renderOverlay()` 现读，
+ * 用来验证底部消息条与右侧事件流的两枚 feed 锚点。
  */
-function rootFromPage() {
-  const page = overlay.renderOverlay(false);
+function rootFromPage(page = overlay.renderOverlayFor(CLASSIC_THEME, false)) {
   const cellEls = [];
   const re =
     /class="lh-cell" data-metric="([A-Za-z]+)"[^>]*>.*?class="lh-cell-value" data-empty="(\w+)">([^<]*)</g;
@@ -105,8 +109,13 @@ function rootFromPage() {
       value,
     });
   }
-  const feedMatch = /data-lh-feed="window">\n([\s\S]*?)\n\s*<\/div>/.exec(page);
-  const feedNode = feedMatch ? fakeElement({ innerHTML: feedMatch[1].trim() }) : null;
+  const feedNodes = [];
+  const feedRe = /data-lh-feed="window">\n([\s\S]*?)\n\s*<\/div>/g;
+  let fm;
+  while ((fm = feedRe.exec(page)) !== null) {
+    feedNodes.push(fakeElement({ innerHTML: fm[1].trim() }));
+  }
+  const feedNode = feedNodes[0] ?? null;
   const statusNode = page.includes('data-lh-status="link"') ? fakeElement({ classes: [] }) : null;
   const statusText = page.includes('data-lh-status="text"')
     ? fakeElement({ textContent: EMPTY_VALUE_PLACEHOLDER })
@@ -115,6 +124,7 @@ function rootFromPage() {
   const root = {
     queried,
     cellEls,
+    feedNodes,
     feedNode,
     statusNode,
     statusText,
@@ -122,7 +132,7 @@ function rootFromPage() {
     querySelectorAll(sel) {
       queried.push(sel);
       if (sel === bindMod.BIND_ANCHORS.cell) return cellEls.map((c) => c.el);
-      if (sel === bindMod.BIND_ANCHORS.feed) return feedNode ? [feedNode] : [];
+      if (sel === bindMod.BIND_ANCHORS.feed) return feedNodes;
       if (sel === bindMod.BIND_ANCHORS.status) return statusNode ? [statusNode] : [];
       if (sel === bindMod.BIND_ANCHORS.statusText) return statusText ? [statusText] : [];
       return [];
@@ -532,24 +542,66 @@ test("写法层只碰文本 / 类名 / data-empty：源码面与假件面同时�
   });
 });
 
-test("锚点按真实 markup 取，漂移会响而不是静默画空（接线接的是同一张画面）", () => {
-  const page = overlay.renderOverlay(false);
-  assert.equal((page.match(/class="lh-cell" data-metric="/g) ?? []).length, 6);
-  assert.equal(page.includes('data-lh-feed="window"'), true);
-  assert.equal(page.includes('data-lh-status="link"'), true);
-  assert.equal(page.includes('data-lh-status="text"'), true);
+test("锚点按真实 markup 取，漂移会响而不是静默画空（classic 六格 / cyber 双 feed）", () => {
+  const classicPage = overlay.renderOverlayFor(CLASSIC_THEME, false);
+  assert.equal((classicPage.match(/class="lh-cell" data-metric="/g) ?? []).length, 6);
+  assert.equal(classicPage.includes('data-lh-feed="window"'), true);
+  assert.equal(classicPage.includes('data-lh-status="link"'), true);
+  assert.equal(classicPage.includes('data-lh-status="text"'), true);
+  const cyberPage = overlay.renderOverlay(false);
+  assert.equal((cyberPage.match(/class="lh-cell" data-metric="/g) ?? []).length, 0);
+  assert.equal(
+    (cyberPage.match(/data-lh-feed="window"/g) ?? []).length,
+    2,
+    "cyber 应有底部消息条与右侧事件流两枚 feed 锚点",
+  );
   const h = wired({ url: null });
   assert.deepEqual(
     h.root.queried.filter((s) => s === bindMod.BIND_ANCHORS.cell).length,
     1,
     "指标锚点被数了多次（每次刷新重新查表 = 白活）",
   );
-  assert.equal(h.root.cellEls.length, 6, "假根没按真实 markup 取满六格");
+  assert.equal(h.root.cellEls.length, 6, "假根没按真实 classic markup 取满六格");
+  assert.equal(h.root.feedNodes.length, 1, "classic 只有右侧一枚 feed 锚点");
   // 反例（对照臂）：锚点名一漂移，真实 markup 里就找不到它
-  const drifted = page.replace('data-lh-feed="window"', 'data-lh-feed="win"');
+  const drifted = classicPage.replace('data-lh-feed="window"', 'data-lh-feed="win"');
   assert.equal(drifted.includes('data-lh-feed="window"'), false, "漂移样本没造出来");
   assert.equal(/data-lh-feed="window">\n([\s\S]*?)\n\s*<\/div>/.exec(drifted), null);
   h.dispose();
+});
+
+test("DEC-71 cyber 双 feed 锚点：底部消息滚动条与右侧事件流同步重写，且画面零指标格", () => {
+  const cyberPage = overlay.renderOverlay(false);
+  const root = rootFromPage(cyberPage);
+  assert.equal(root.cellEls.length, 0, "cyber 页不该再有指标格锚点");
+  assert.equal(root.feedNodes.length, 2, "cyber 应有底部消息条与右侧事件流两枚锚点");
+  const store = storeMod.createStore({ now: () => 1700000000000, giftCoin: 5000 });
+  const binder = bindMod.createBinder(root, store);
+  const stop = binder.start();
+  assert.equal(binder.counts().feedRewrites, 1, "首帧应把空态写入两枚锚点");
+  for (const node of root.feedNodes) assert.match(node.innerHTML, /lh-feed-empty/);
+  store.applyEnvelope(env("event.follow", { actor: actor("观众甲") }));
+  assert.equal(
+    root.feedNodes[0].innerHTML,
+    root.feedNodes[1].innerHTML,
+    "两处锚点必须写同一份事件流 markup",
+  );
+  assert.match(root.feedNodes[0].innerHTML, /lh-feed-item--follow/);
+  const rewrites = binder.counts().feedRewrites;
+  binder.flush();
+  binder.flush();
+  assert.equal(
+    binder.counts().feedRewrites,
+    rewrites,
+    "序列没变还重写 = 每次刷新都重播底部消息条的扫入动画",
+  );
+  assert.equal(binder.counts().skippedFlushes, 2, "空刷新没有被计入");
+  store.applyEnvelope(env("session.end", { reason: "normal" }));
+  for (const node of root.feedNodes) {
+    assert.match(node.innerHTML, /lh-feed-empty/);
+    assert.equal(node.innerHTML.includes("关注了直播间"), false);
+  }
+  stop();
 });
 
 /* ------------------------------------------------------------------ *

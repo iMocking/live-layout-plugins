@@ -5,7 +5,8 @@
  * - 槽位几何只来自 `--lh-slot-*` 与 section 的 `data-bbox`（见 hud/hud.css 头注释），
  *   本文件**不碰** `style`、不碰 `data-bbox`、不增删 section，只在既有锚点位上写内容；
  * - 指标值替换走 `.lh-cell-value` 的 `textContent`（AC-A-15 的「接数据不移位」就是这条）；
- * - 事件流容器整体重写 `innerHTML`，但只在条目序列变化时重写（见 `feedSignature`）：
+ * - 事件流容器（右侧竖栏与 cyber 底部消息滚动条共用同一锚点）整体重写 `innerHTML`，
+ *   但只在条目序列变化时重写（见 `feedSignature`）：
  *   无变化的重写会重建节点、把「一次事件一次脉冲」变成「每次刷新都脉冲」；
  * - 链路标记只换 `.lh-status` 的状态类与 `.lh-status-text` 的文本；
  * - `start()` 只订阅 store 的通知，**不建计时器、不建循环**：写画面的驱动是帧到达（REQ-8）。
@@ -148,7 +149,7 @@ interface CellBinding {
   value: ElementLike | null;
 }
 
-/** 单锚点取第一个（画面里每枚锚点只有一处；多于一处由用例在 markup 面断言） */
+/** 单锚点取第一个（链路状态每枚锚点只有一处；feed 锚点可有多处，由 createBinder 全量同步） */
 function firstMatch(root: RootLike, selector: string): ElementLike | null {
   const list = root.querySelectorAll(selector);
   return list.length > 0 ? (list[0] ?? null) : null;
@@ -170,7 +171,7 @@ export function createBinder(root: RootLike, store: LinkStore): Binder {
     key: el.dataset["metric"] ?? "",
     value: el.querySelector?.(BIND_ANCHORS.cellValue) ?? null,
   }));
-  const feedNode = firstMatch(root, BIND_ANCHORS.feed);
+  const feedNodes = Array.from(root.querySelectorAll(BIND_ANCHORS.feed));
   const statusNode = firstMatch(root, BIND_ANCHORS.status);
   const statusTextNode = firstMatch(root, BIND_ANCHORS.statusText);
 
@@ -192,8 +193,8 @@ export function createBinder(root: RootLike, store: LinkStore): Binder {
       counts.cellText += 1;
       wrote = true;
     }
-    if (feedNode && patch.feed.signature !== lastFeedSig) {
-      feedNode.innerHTML = patch.feed.markup;
+    if (feedNodes.length > 0 && patch.feed.signature !== lastFeedSig) {
+      for (const node of feedNodes) node.innerHTML = patch.feed.markup;
       lastFeedSig = patch.feed.signature;
       counts.feedRewrites += 1;
       wrote = true;

@@ -1,14 +1,15 @@
 /**
- * T-1.3 · HUD 槽位层（docs/02 §2 `hud/`、§5「槽位」、REQ-5 / REQ-14 / DEC-12 / DEC-65）
+ * T-1.3 · HUD 槽位层（docs/02 §2 `hud/`、§5「槽位」、REQ-5 / REQ-14 / DEC-12 / DEC-65 / DEC-71）
  *
  * 结构保证「接数据不移位」（AC-A-15 / DEC-12 被拒②）：
  * - 每个槽位是一个 `data-slot` + `data-bbox` 的 section，几何只由生成的 `--lh-slot-*`
  *   自定义属性驱动（见 hud.css），与 `HUD_SLOTS` 表同源。
- * - 指标单元是固定 1fr 网格上的文本槽；T-1.4 的数据绑定**只允许替换
- *   `.lh-cell-value` 的 textContent**，不许动任何几何属性。
- * - 标签带（语义图标）的高度由 hud.css 钉成 `var(--lh-font-xl)`，
- *   所以换标签内容时数值行的落点不变（AC-A-15 的「换内容不移位」）。
- * - DEC-65：指标条贴内容区底边；「求讲解」（pinText）默认不进指标条，只留六格图标指标。
+ * - DEC-71：cyber 的底部 `metrics` 槽不再画六格指标，改作消息滚动条（`.lh-ticker`），
+ *   与右侧事件流共用 `[data-lh-feed="window"]` 锚点与四类事件模型；槽键与几何保留
+ *   （主视窗 `MAIN_RECT` 仍由 title/metrics 槽推导，DEC-67）。
+ * - 六格指标只在 classic 模板的 3×2 网格里出现（`defaultMetricCells()` / `renderCells()`）：
+ *   固定 1fr 网格、图标标签带钉成 `var(--lh-font-xl)`、值走 `.lh-cell-value` textContent，
+ *   换内容不移位；「求讲解」（pinText）默认不进指标条。
  * - 零数据形态下值一律是 em dash（`EMPTY_VALUE_PLACEHOLDER`），不是 `0`、不是空白（REQ-14）。
  * - 看过/在线/粉丝数在观众可见层永不渲染（REQ-19 / DEC-10）：这里只枚举
  *   `overlayDefaultMetricKeys()`，`layer:"ops"` 的键没有入口。
@@ -104,7 +105,8 @@ export function formatMetricValue(key: MetricKey, value: MetricValue): string {
 
 /**
  * 快照 / 实时帧的指标映射 → 六格文本（键集仍是 `overlayDefaultMetricKeys()`，
- * 所以 `layer:"ops"` 的三项在这里同样没有入口，REQ-19 / DEC-10 与零数据同源）
+ * 所以 `layer:"ops"` 的三项在这里同样没有入口，REQ-19 / DEC-10 与零数据同源；
+ * DEC-71 后六格只渲染在 classic 3×2 指标网格）
  */
 export function metricCellValues(metrics: MetricMap): Partial<Record<MetricKey, string>> {
   const out: Partial<Record<MetricKey, string>> = {};
@@ -115,7 +117,7 @@ export function metricCellValues(metrics: MetricMap): Partial<Record<MetricKey, 
 }
 
 /**
- * 单元标签（2026-12-15 签核裁决 · DEC-65 收敛为六格）：
+ * 单元标签（2026-12-15 签核裁决 · DEC-65 收敛为六格；DEC-71 后用于 classic 3×2 指标网格）：
  * - 图标格：`.lh-cell-label` 里放内联 SVG，中文名降级为**不渲染**的 `data-label` 属性
  *   （留属性是给皮肤 / 机判 / 无障碍工具读的，画面上不出现文字）；
  * - 图标表里没有的键（未知键）才回退为纯文本，避免空标签。
@@ -150,9 +152,9 @@ function slotSection(name: InfoSlot, inner: string): string {
 /**
  * 调试态的槽位名标签由 debug/debug.ts 的线框层统一绘制，这里不重复挂 DOM 节点。
  *
- * 槽位面板（标题条 / 指标瓦片 / 事件流 / 链路状态）的外观全部由 hud.css 的令牌组合绘制；
- * `link/bind.ts` 只往既有锚点写文本与类名。零数据形态下事件流是一条空态行、状态标记是
- * em dash —— 两者都不是数据（REQ-14），而是「这里还没有内容」的外显。
+ * 槽位面板（标题条 / 消息滚动条 / 事件流 / 链路状态）的外观全部由 hud.css 的令牌组合绘制；
+ * `link/bind.ts` 只往既有锚点写文本与类名。零数据形态下事件流与消息滚动条各是一条空态行、
+ * 状态标记是 em dash —— 都不是数据（REQ-14），而是「这里还没有内容」的外显。
  */
 export function renderSlotLayer(texts: HudTexts = DEFAULT_TEXTS): string {
   const parts: string[] = [];
@@ -168,10 +170,9 @@ export function renderSlotLayer(texts: HudTexts = DEFAULT_TEXTS): string {
       ].join("\n");
     }
     if (name === "metrics") {
-      const n = overlayDefaultMetricKeys().length;
       inner = [
-        `  <div class="lh-cells" style="grid-template-columns: repeat(${n}, 1fr)">`,
-        renderCells(defaultMetricCells()),
+        '  <div class="lh-ticker" data-lh-feed="window">',
+        `    ${renderEmptyFeed()}`,
         "  </div>",
       ].join("\n");
     }

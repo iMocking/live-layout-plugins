@@ -1,5 +1,5 @@
 /**
- * HUD 槽位表（REQ-5 / REQ-6 / DEC-4 / DEC-69）
+ * HUD 槽位表（REQ-5 / REQ-6 / DEC-4 / DEC-69 / DEC-71）
  *
  * 槽位是数据，不是散落的 style（docs/02 §5）。坐标全部由 `tokens.ts` 的令牌组合而成，
  * 因此真机对位时改令牌即可（docs/03 T-5.2 要求「调整槽位只需修改令牌文件」）。
@@ -8,7 +8,8 @@
  * 默认 27px）；信息槽位贴外框内侧留白 `gutter = radius.lg × 2`（40px，与主视窗—事件栏
  * 间距同源，DEC-69）——外框到内容的四边间隙一致为 40px；水平方向内容包络（67..1853）
  * 较 5% 安全区（96..1824）外扩 29px（DEC-69 视觉裁决）。事件栏与标题条同顶（DEC-70），
- * 底边仍距状态栏 `rowGap = radius.md × 2`（24px）。
+ * 底边仍距状态栏 `rowGap = radius.md × 2`（24px）。DEC-71 起 cyber 的 `metrics` 槽承载
+ * 底部消息滚动条（`.lh-ticker`；槽键与几何保留，classic 3×2 指标网格沿用）。
  * v1 不做竖屏（REQ-7），因此这里只有横屏一套表。
  */
 import { TOKENS, safeRect, type Rect, type Tokens } from "./tokens.js";
@@ -53,7 +54,7 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
   const railLeft = content.x + content.w - railWidth;
   const mainWidth = content.w - railWidth - gutter;
   const statusTop = contentBottom - statusHeight;
-  /** 指标条贴内容区底边（DEC-65：与右侧状态栏底边对齐） */
+  /** 指标槽贴内容区底边（DEC-65：与右侧状态栏底边对齐；DEC-71 保留槽键与几何，cyber 改消息滚动条） */
   const metricsTop = contentBottom - metricsHeight;
   /** 高亮外框内缩（DEC-65：纵向安全内缩的一半，默认 27px；DEC-69 由内容包络反推） */
   const frameInset = content.x - gutter;
@@ -69,7 +70,7 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
     }),
     /** 标题条 */
     title: freeze({ x: content.x, y: content.y, w: mainWidth, h: titleHeight, z: 2 }),
-    /** 指标条（REQ-9 白名单渲染区）：贴内容区底边，与右侧状态栏底边对齐 */
+    /** 指标槽（REQ-9 白名单渲染区；DEC-71 起 cyber 承载消息滚动条、classic 3×2 指标网格沿用）：贴内容区底边，与右侧状态栏底边对齐 */
     metrics: freeze({
       x: content.x,
       y: metricsTop,
@@ -77,7 +78,7 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
       h: metricsHeight,
       z: 3,
     }),
-    /** 事件流区（REQ-10 四类事件）：与标题条同顶（DEC-70），底边距状态栏 rowGap */
+    /** 事件流区（REQ-10 四类事件；DEC-71 起 cyber 底部滚动条共用同一 `[data-lh-feed="window"]` 锚点）：与标题条同顶（DEC-70），底边距状态栏 rowGap */
     feed: freeze({
       x: railLeft,
       y: content.y,

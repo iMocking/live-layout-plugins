@@ -3,11 +3,13 @@
  *
  * 反布局位移（AC-A-15 / REQ-14 / DEC-12）：
  * - section 的 left/top/width/height 只引用 --lh-slot-{name}-*；
- * - 指标单元是固定 1fr 网格 + min-width:0 + ellipsis，文本长度不改变包围盒；
+ * - 指标单元（classic 3×2）是固定 1fr 网格 + min-width:0 + ellipsis，文本长度不改变包围盒；
  * - T-1.4 数据绑定只替换 .lh-cell-value 的 textContent。
- * DEC-65 视觉方案（玻璃面板）：标题条 / 指标瓦片 / 事件流 / 链路胶囊的外观全部由令牌
+ * DEC-65 视觉方案（玻璃面板）：标题条 / 事件流 / 链路胶囊与 classic 指标瓦片的外观全部由令牌
  * 与 RGB 通道 rgba() 组合（DEC-68：直播姬旧内核不执行 color-mix），不引入第二处色值来源；
- * 指标条贴内容区底边（槽位 y 由 slots.ts 派生）。
+ * 指标槽贴内容区底边（槽位 y 由 slots.ts 派生）。
+ * DEC-71：cyber 的底部 metrics 槽改作消息滚动条（.lh-ticker + 固定栏标），classic 3×2 指标网格保留；
+ * 槽键与几何不变，仍由 slots.ts 的同一条槽位推导。
  */
 
 /*
@@ -18,7 +20,7 @@
  * 玻璃面板的 alpha 是按暗场底设计的，缺这一层时透明页面会把面板冲成灰白。
  *
  * 主视窗镂空（DEC-67）：.lh-hud-scene 把底景与立绘整组按 #lh-main-cutout 裁掉
- * 标题条 / 指标条 / 事件栏围出的主视窗矩形，让下层游戏画面真正透出来；
+ * 标题条 / 底部 metrics 槽 / 事件栏围出的主视窗矩形，让下层游戏画面真正透出来；
  * 边框由 frameSvg 的 main-viewport 组沿同一矩形绘制。
  */
 .lh-hud-scene {
@@ -241,15 +243,89 @@
   color: var(--lh-ink-dim-fill);
 }
 
-/* 指标网格：列数由渲染层内联（数据来自白名单长度），单元格宽度 = 1fr，恒定 */
+/*
+ * 底部消息滚动条（DEC-71）：cyber 的 metrics 槽改作横向消息面板，槽键与几何保持不变
+ * （主视窗 MAIN_RECT 仍由 title/metrics 槽推导，DEC-67）。下面 .lh-cells / .lh-cell*
+ * 规则留给 classic 模板的 3×2 指标网格继续使用。
+ */
 .lh-slot--metrics {
   left: var(--lh-slot-metrics-x);
   top: var(--lh-slot-metrics-y);
   width: var(--lh-slot-metrics-w);
   height: var(--lh-slot-metrics-h);
   z-index: var(--lh-slot-metrics-z);
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: var(--lh-radius-lg);
+  background: linear-gradient(180deg, var(--lh-surface-alt-fill), var(--lh-surface-fill));
+  border: 1px solid rgba(var(--lh-color-primary-rgb), 0.32);
+  box-shadow:
+    0 22px 48px rgba(var(--lh-color-surface-rgb), 0.62),
+    inset 0 1px 0 rgba(var(--lh-color-glow-rgb), 0.22);
 }
 
+.lh-slot--metrics::before {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--lh-color-primary),
+    rgba(var(--lh-color-secondary-rgb), 0.7) 60%,
+    transparent
+  );
+}
+
+/* 左侧常驻栏标用生成内容：binder 重写 .lh-ticker 的 innerHTML 不会把它冲掉 */
+.lh-slot--metrics::after {
+  content: "直播消息";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 196px;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  padding-left: 24px;
+  white-space: nowrap;
+  font-family: var(--lh-font-display);
+  font-size: var(--lh-font-md);
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--lh-ink-fill);
+  text-shadow: 0 0 14px rgba(var(--lh-color-glow-rgb), 0.3);
+  border-right: 1px solid rgba(var(--lh-color-secondary-rgb), 0.3);
+  background: linear-gradient(90deg, rgba(var(--lh-color-primary-rgb), 0.16), rgba(var(--lh-color-primary-rgb), 0.03));
+  box-shadow: inset var(--lh-line-frame) 0 0 var(--lh-color-primary);
+}
+
+/* 右侧消息窗口：单行右对齐，超出时从左侧裁掉旧条目（最新一条始终贴右可见） */
+.lh-ticker {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  box-sizing: border-box;
+  padding: 0 24px 0 220px;
+  overflow: hidden;
+  clip-path: inset(0 0 0 220px);
+}
+
+.lh-ticker .lh-feed-empty {
+  margin: 0 auto;
+  letter-spacing: 0.08em;
+}
+
+/* classic 指标网格：列数由渲染层内联（数据来自白名单长度），单元格宽度 = 1fr，恒定 */
 .lh-cells {
   position: absolute;
   top: 0;
@@ -546,6 +622,50 @@
   to {
     background: var(--lh-surface-alt-fill);
     box-shadow: none;
+  }
+}
+
+/*
+ * 消息滚动条条目（DEC-71）：与右侧事件流共用同一份 markup（四类标签 / 正文 / 最新条脉冲），
+ * 这里只改排布成横向卡片；扫入动画由条目序列变化触发，迭代次数 1，不做常驻滚动。
+ */
+.lh-ticker .lh-feed-item {
+  flex: 0 0 auto;
+  max-width: calc(var(--lh-slot-metrics-w) * 0.44);
+  padding: 10px 16px;
+  border-radius: var(--lh-radius-md);
+  background: linear-gradient(180deg, var(--lh-surface-alt-fill), var(--lh-surface-fill));
+  border: 1px solid rgba(var(--lh-k-rgb), 0.34);
+  border-left: var(--lh-line-base) solid var(--lh-k);
+  animation: lh-ticker-sweep calc(var(--lh-pulse-ms) * 4) var(--lh-ease) 1;
+}
+
+.lh-ticker .lh-feed-label {
+  padding: 4px 10px;
+  font-weight: 700;
+}
+
+.lh-ticker .lh-feed-text {
+  font-size: var(--lh-font-md);
+  line-height: 1.2;
+  font-weight: 600;
+}
+
+/* 最新一条：先扫入，停稳后再脉冲一次（同一条目上并列两个有限动画） */
+.lh-ticker .lh-feed-item--new {
+  animation:
+    lh-ticker-sweep calc(var(--lh-pulse-ms) * 4) var(--lh-ease) 1,
+    lh-feed-pulse var(--lh-pulse-ms) var(--lh-ease) calc(var(--lh-pulse-ms) * 4) 1;
+}
+
+@keyframes lh-ticker-sweep {
+  from {
+    opacity: 0;
+    transform: translateX(var(--lh-slot-metrics-w));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
   }
 }
 

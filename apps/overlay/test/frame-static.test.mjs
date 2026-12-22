@@ -24,6 +24,7 @@ import {
   overlayDefaultMetricKeys,
   overlayForbiddenMetricKeys,
 } from "@soforge/live-layout-shared";
+import { resolveTheme } from "@soforge/live-layout-shared/theme";
 
 const SRC = new URL("../src/", import.meta.url);
 const compose = await import(new URL("compose.ts", SRC).href);
@@ -46,12 +47,17 @@ function slotBboxes(markup) {
   return out;
 }
 
+/** 整页所有分区的 data-bbox 读数（classic 用 data-region 而不是 data-slot） */
+function bboxAttrs(markup) {
+  return [...markup.matchAll(/data-bbox="([\d.,-]+)"/g)].map((m) => m[1]);
+}
+
 /**
  * 喂数据替换的锚（评审 E 项，2026-12-15）：`String.replace` 在**锚不命中时原样返回**，
  * 于是「包围盒不变」变成 `after===before` 的恒真式 —— markup 一漂移这条就静默空转。
  * 所以替换要过一道自检：结果必须真的动了，且动出来的是夹具值。
  */
-const CELLS_ANCHOR = /<div class="lh-cells"[\s\S]*?<\/div>\n  <\/div>/;
+const CELLS_ANCHOR = /<div class="lh-cells"[\s\S]*?<\/div>\n\s*<\/div>/;
 function feedCells(markup, loaded, fixture) {
   const replaced = markup.replace(CELLS_ANCHOR, loaded);
   return {
@@ -124,6 +130,8 @@ test("反例：边框文本检查能抓出被塞进 SVG 的标签", () => {
  * ------------------------------------------------------------------ */
 
 const page = compose.renderOverlay(false);
+const CLASSIC_THEME = resolveTheme({ template: "classic", style: "cute" });
+const classicPage = compose.renderOverlayFor(CLASSIC_THEME, false);
 
 test("画面完整：边框层 + 四个信息槽位都在，且默认无调试节点（REQ-6/REQ-14）", () => {
   assert.equal((page.match(/data-layer="frame"/g) ?? []).length, 1);
@@ -147,15 +155,41 @@ test("边框层不承载信息：SVG 部件零文本（REQ-6）", async () => {
   assert.deepEqual(frameTextViolations(frame.frameSvg()), []);
 });
 
-test("所有指标位置 = em dash，不是 0、不是空白（REQ-14 / AC-A-15）", () => {
-  assert.deepEqual(placeholderViolations(page), []);
-  const cells = [...page.matchAll(/data-metric="([A-Za-z]+)"/g)].map((m) => m[1]);
+test("cyber 底部 metrics 槽改为消息滚动条（DEC-71）：无指标格、空态行与双 feed 锚点齐备", () => {
+  assert.equal((page.match(/class="lh-cells"/g) ?? []).length, 0, "cyber 画面不该再有指标网格");
+  assert.equal((page.match(/class="lh-cell"/g) ?? []).length, 0, "cyber 画面不该再有指标格");
+  assert.equal((page.match(/data-metric="/g) ?? []).length, 0, "cyber 画面不该再挂指标锚点");
+  const slot = /<section class="lh-slot lh-slot--metrics"[^>]*>\n([\s\S]*?)\n  <\/section>/.exec(
+    page,
+  );
+  assert.ok(slot, "metrics 槽缺失");
+  assert.match(slot[1], /<div class="lh-ticker" data-lh-feed="window">/, "底部槽不是消息滚动条");
+  assert.match(slot[1], /class="lh-feed-empty" data-feed="empty">暂无达标事件<\/div>/);
+  assert.equal(
+    (page.match(/data-lh-feed="window"/g) ?? []).length,
+    2,
+    "cyber 应有底部消息滚动条与右侧事件流两枚锚点",
+  );
+  assert.equal(
+    slotBboxes(page).metrics,
+    `${HUD_SLOTS.metrics.x},${HUD_SLOTS.metrics.y},${HUD_SLOTS.metrics.w},${HUD_SLOTS.metrics.h}`,
+    "metrics 槽键与几何必须保留（MAIN_RECT 仍由 title/metrics 槽推导）",
+  );
+});
+
+test("classic 指标网格仍是六格 em dash，不是 0、不是空白（REQ-14 / AC-A-15 / DEC-71 保留 classic）", () => {
+  assert.deepEqual(placeholderViolations(classicPage), []);
+  const cells = [...classicPage.matchAll(/data-metric="([A-Za-z]+)"/g)].map((m) => m[1]);
   assert.deepEqual(cells, overlayDefaultMetricKeys());
 });
 
 test("看过/在线/粉丝数在观众可见层没有渲染入口（REQ-19 / DEC-10）", () => {
   for (const key of overlayForbiddenMetricKeys()) {
-    assert.ok(!page.includes(`data-metric="${key}"`), `ops-only 键 ${key} 不得出现`);
+    assert.ok(!page.includes(`data-metric="${key}"`), `ops-only 键 ${key} 不得出现在 cyber 面`);
+    assert.ok(
+      !classicPage.includes(`data-metric="${key}"`),
+      `ops-only 键 ${key} 不得出现在 classic 面`,
+    );
   }
 });
 
@@ -238,31 +272,37 @@ test("槽位几何只引用 --lh-slot-* 令牌变量（改令牌即可对位，T
 });
 
 test("喂入数据后包围盒逐像素不变：几何与文本无关（同宽同高断言）", () => {
-  // 值替换只发生在 .lh-cell-value 的文本上；section 的 data-bbox 一个字节都没变
-  const before = slotBboxes(page);
-  const fed = feedCells(page, loadedCellsMarkup(), BIG_LIKE);
+  // classic 指标网格值替换只发生在 .lh-cell-value 的文本上；分区的 data-bbox 一个字节都没变
+  const before = bboxAttrs(classicPage);
+  assert.equal(before.length, 5, "classic 五个分区的 data-bbox 都要读得到");
+  const fed = feedCells(classicPage, loadedCellsMarkup(), BIG_LIKE);
   assert.equal(
     fed.anchorHit,
     true,
     "喂数据的锚点没命中（.lh-cells 的 markup 漂移了）—— 这条已空转",
   );
   assert.equal(fed.carriedFixture, true, "替换结果里没有夹具值 = 替换发生在别处");
-  assert.notEqual(before.metrics, undefined, "页面上要读得到 metrics 槽的 data-bbox");
-  assert.deepEqual(slotBboxes(fed.replaced), before, "喂入数据后 data-bbox 不得漂移");
+  assert.deepEqual(bboxAttrs(fed.replaced), before, "喂入数据后 data-bbox 不得漂移");
   assert.notEqual(fed.replaced.indexOf(BIG_LIKE), -1, "夹具确实喂进去了");
-  // 网格列数是固定 1fr，不随内容变化
-  assert.match(page, /grid-template-columns: repeat\(6, 1fr\)/);
+  // 网格列 / 行数固定 1fr，不随内容变化（classic 3×2）
+  assert.match(
+    classicPage,
+    /grid-template-columns: repeat\(3, 1fr\); grid-template-rows: repeat\(2, 1fr\)/,
+  );
 });
 
 test("反例：喂数据锚点漂移时自检会红，不会退化成恒真（评审 E 项）", () => {
   // 只改 .lh-cells 那个 div 的类名：锚点断了，但 section 的 data-bbox 一个字节都没动。
-  const drifted = page.replace('<div class="lh-cells"', '<div class="lh-cells lh-cells--v2"');
-  assert.notEqual(drifted, page, "构造漂移样本的锚点本身没命中（页面 markup 变了）");
+  const drifted = classicPage.replace(
+    '<div class="lh-cells"',
+    '<div class="lh-cells lh-cells--v2"',
+  );
+  assert.notEqual(drifted, classicPage, "构造漂移样本的锚点本身没命中（页面 markup 变了）");
   const fed = feedCells(drifted, loadedCellsMarkup(), BIG_LIKE);
   // 旧形制在这份样本上是**恒真**的：替换根本没发生，两侧读到的 bbox 自然「逐像素不变」。
   assert.deepEqual(
-    slotBboxes(fed.replaced),
-    slotBboxes(drifted),
+    bboxAttrs(fed.replaced),
+    bboxAttrs(drifted),
     "没替换成功时读数当然相同 —— 这条正是空转的样子",
   );
   // 新加的两条自检必须把这种「相同」报出来（正向用例里断的是 true，这里是 false）：
@@ -575,7 +615,7 @@ test("反例：图标表多出 / 缺项、空路径、带色值都要红", () =>
 test("反例：标签形态检查抓得住旧文本形态、图标里塞字、缺 data-label、多出已撤下的格", () => {
   const oldText =
     '      <div class="lh-cell" data-metric="likeTotal"><span class="lh-cell-label">点赞累计</span><span class="lh-cell-value" data-empty="true">—</span></div>';
-  assert.ok(labelFormViolations(oldText + "\n" + page).length > 0, "旧文本形态必须报");
+  assert.ok(labelFormViolations(oldText + "\n" + classicPage).length > 0, "旧文本形态必须报");
   const textInIcon =
     '      <div class="lh-cell" data-metric="guardCount"><span class="lh-cell-label" data-label="上舰事件数"><svg class="lh-cell-icon" viewBox="0 0 24 24"><text>9</text></svg>舰</span><span class="lh-cell-value">—</span></div>';
   assert.ok(labelFormViolations(textInIcon).length >= 2, "图标格里带文字 + <text> 都要报");
@@ -718,27 +758,36 @@ test("图标表与默认白名单同源：六格键集顺序一致，已撤下�
   assert.equal(icons.METRIC_ICONS.pinText, undefined, "pinText 已撤下默认白名单，不许留图形");
 });
 
-test("标签形态落地：六格图标 + 不渲染的 data-label，求讲解格不在页面上（裁决 2 / DEC-65）", () => {
-  assert.deepEqual(labelFormViolations(page), []);
-  const labels = [...page.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
+test("标签形态落地（classic 指标网格）：六格图标 + 不渲染的 data-label，求讲解格不在页面上（裁决 2 / DEC-65 / DEC-71）", () => {
+  assert.deepEqual(labelFormViolations(classicPage), []);
+  const labels = [...classicPage.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(
     labels,
     ICON_KEYS.map((k) => metricByKey(k).label),
     "六格的中文名都要在属性面上",
   );
-  assert.equal(page.includes('data-metric="pinText"'), false, "求讲解格不得再出现在 HUD 上");
   assert.equal(
-    page.includes(metricByKey("pinText").label),
+    classicPage.includes('data-metric="pinText"'),
+    false,
+    "求讲解格不得再出现在指标网格上",
+  );
+  assert.equal(
+    classicPage.includes(metricByKey("pinText").label),
     false,
     "求讲解格的可见中文标签不得残留（默认白名单已关闭它）",
+  );
+  assert.equal(
+    (page.match(/class="lh-cell"/g) ?? []).length,
+    0,
+    "cyber 的 metrics 槽已改为消息滚动条",
   );
   // 共享契约没动：label 字段仍然非空（metrics.ts 的契约测试负责内容，这里负责它继续被消费）
   for (const key of overlayDefaultMetricKeys()) assert.ok(metricByKey(key).label.length > 0);
 });
 
-test("图标 SVG 零文本节点、全部 aria-hidden、24 网格（裁决 1）", () => {
-  assert.deepEqual(iconMarkupViolations(page, ICON_KEYS.length), []);
-  assert.equal(/<text[\s>]/.test(page), false, "HUD 层整体不许出现 SVG 文本节点");
+test("图标 SVG 零文本节点、全部 aria-hidden、24 网格（裁决 1 / classic 指标网格）", () => {
+  assert.deepEqual(iconMarkupViolations(classicPage, ICON_KEYS.length), []);
+  assert.equal(/<text[\s>]/.test(classicPage), false, "指标网格整体不许出现 SVG 文本节点");
 });
 
 test("盒尺与线宽只换算自令牌：48 盒、主描线 4px、细部 2px、取色 dim 档（裁决 3 / 4）", () => {

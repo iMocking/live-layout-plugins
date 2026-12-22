@@ -31,7 +31,7 @@ export const BRACKET_ARM = INSET.x;
 export const DOT = TOKENS.radius.sm;
 export const BEAD = TOKENS.radius.sm + TOKENS.lineWidth.frame;
 export const TICK = TOKENS.lineWidth.frame * 3;
-/** 行/列间距：圆角中档 × 2（24px），标题条 / 指标条 / 事件栏同源（DEC-65 / DEC-67） */
+/** 行/列间距：圆角中档 × 2（24px），标题槽 / 指标槽 / 事件栏同源（DEC-65 / DEC-67） */
 export const ROW_GAP = TOKENS.radius.md * 2;
 
 /** 高亮边框四周外边距 = 纵向安全内缩的一半（DEC-65）；取 HUD_SLOTS.frame 保持与槽位表同源 */
@@ -45,8 +45,9 @@ export const FRAME_RECT: Rect = Object.freeze({
 });
 
 /**
- * cyber 主视窗镂空矩形（DEC-67）：标题条与指标条之间、事件栏左侧，
- * 左右与标题/指标同宽对齐，上下各留一个 ROW_GAP；主视窗内不画底景与立绘。
+ * cyber 主视窗镂空矩形（DEC-67）：标题槽与底部 metrics 槽之间、事件栏左侧，
+ * 左右与标题 / 指标槽同宽对齐，上下各留一个 ROW_GAP；主视窗内不画底景与立绘。
+ * DEC-71 起 cyber 的 metrics 槽承载消息滚动条，槽键与几何保留，故本矩形不变。
  */
 const titleSlot = HUD_SLOTS.title;
 const metricsSlot = HUD_SLOTS.metrics;

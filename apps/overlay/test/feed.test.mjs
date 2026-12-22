@@ -208,6 +208,55 @@ test("脉冲类只打在最新一条上，且动画是有限次（REQ-8 / AC-A-0
   assert.equal(HUD_CSS.includes("infinite"), false, "hud.css 里出现了无限循环动画");
 });
 
+test("DEC-71 底部消息滚动条（.lh-ticker）：固定栏标、横向裁切、有限扫入动画", () => {
+  const plate = /\.lh-slot--metrics::after\s*\{([^}]*)\}/.exec(HUD_CSS);
+  assert.ok(plate, "hud.css 缺少 .lh-slot--metrics::after 固定栏标");
+  assert.match(plate[1], /content:\s*"直播消息"/, "底部槽的栏标不是「直播消息」");
+  assert.match(plate[1], /width:\s*196px/, "栏标宽度必须与右侧消息窗口的裁切起点配套");
+  const ticker = /\.lh-ticker\s*\{([^}]*)\}/.exec(HUD_CSS);
+  assert.ok(ticker, "hud.css 缺少 .lh-ticker 容器规则");
+  assert.match(ticker[1], /justify-content:\s*flex-end/, "最新一条必须贴右可见");
+  assert.match(ticker[1], /clip-path:\s*inset\(0 0 0 220px\)/, "横向溢出必须裁在栏标区右侧");
+  const itemRule = /\.lh-ticker \.lh-feed-item\s*\{([^}]*)\}/.exec(HUD_CSS);
+  assert.ok(itemRule, "hud.css 缺少 .lh-ticker 条目卡片规则");
+  assert.match(
+    itemRule[1],
+    /animation:\s*lh-ticker-sweep calc\(var\(--lh-pulse-ms\) \* 4\) var\(--lh-ease\) 1;/,
+    "扫入动画的时长 / 缓动 / 有限次数不合形制",
+  );
+  const freshRule = /\.lh-ticker \.lh-feed-item--new\s*\{([^}]*)\}/.exec(HUD_CSS);
+  assert.ok(freshRule, "hud.css 缺少 .lh-ticker 最新条组合动画规则");
+  const fresh = freshRule[1].replace(/\s+/g, " ");
+  assert.ok(
+    fresh.includes("lh-ticker-sweep calc(var(--lh-pulse-ms) * 4) var(--lh-ease) 1,"),
+    "最新条先扫入（有限次 1）",
+  );
+  assert.ok(
+    fresh.includes(
+      "lh-feed-pulse var(--lh-pulse-ms) var(--lh-ease) calc(var(--lh-pulse-ms) * 4) 1;",
+    ),
+    "最新条停稳后再脉冲一次（有限次 1）",
+  );
+  assert.match(
+    HUD_CSS,
+    /@keyframes lh-ticker-sweep\s*\{[\s\S]*?from\s*\{[^}]*transform:\s*translateX\(var\(--lh-slot-metrics-w\)\)/,
+    "扫入起点应取槽宽令牌（横向滑入）",
+  );
+  assert.match(HUD_CSS, /@keyframes lh-ticker-sweep\s*\{[\s\S]*?to\s*\{[^}]*translateX\(0\)/);
+  assert.equal(HUD_CSS.includes("infinite"), false, "hud.css 里出现了无限循环动画");
+  // 反例：迭代次数被改成 2 时，上面的有限次锁必须能分辨（不是恒真）
+  const looped = HUD_CSS.replace(
+    "animation: lh-ticker-sweep calc(var(--lh-pulse-ms) * 4) var(--lh-ease) 1;",
+    "animation: lh-ticker-sweep calc(var(--lh-pulse-ms) * 4) var(--lh-ease) 2;",
+  );
+  assert.notEqual(looped, HUD_CSS, "反例锚点没命中（扫入规则写法变了）");
+  assert.equal(
+    /\.lh-ticker \.lh-feed-item\s*\{[^}]*animation:\s*lh-ticker-sweep[^;]*\s1;/.test(looped),
+    false,
+    "有限次锁对迭代 2 仍为真 = 恒真",
+  );
+});
+
 test("条目 markup 的容器与锚点齐备，档位类名与 CSS 选择器同源", () => {
   const markup = feed.renderFeed([entry(gift(6000, 2))]);
   assert.equal((markup.match(/class="lh-feed-item /g) ?? []).length, 1);
