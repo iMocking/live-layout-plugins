@@ -68,11 +68,14 @@ test("生成的令牌把 --safe-inset 与派生坐标一起交给 CSS（docs/02 
   assert.equal(cssVar("lh-safe-h"), "972px");
 });
 
-test("HUD 槽位按高亮外框内距 40 排布（DEC-69）：外框 27、内容 67、水平较 5% 安全区外扩 29", () => {
+test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70）：外框 27、内容 67、事件栏与标题同顶、水平较 5% 安全区外扩 29", () => {
   const f = HUD_SLOTS.frame;
   assert.deepEqual([f.x, f.y, f.w, f.h], [27, 27, 1866, 1026]);
   const content = hudContentRect();
   assert.deepEqual(content, { x: 67, y: 67, w: 1786, h: 946 });
+  assert.equal(HUD_SLOTS.feed.y, HUD_SLOTS.title.y);
+  assert.deepEqual(HUD_SLOTS.feed, { x: 1405, y: 67, w: 448, h: 870, z: 4 });
+  assert.equal(HUD_SLOTS.feed.y + HUD_SLOTS.feed.h, HUD_SLOTS.status.y - geo.ROW_GAP);
   for (const name of ["title", "metrics", "feed", "status"]) {
     const b = HUD_SLOTS[name];
     assert.ok(b.x >= content.x && b.y >= content.y, `${name} 左上越界`);

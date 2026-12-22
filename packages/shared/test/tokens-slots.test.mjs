@@ -93,7 +93,7 @@ test("槽位表可枚举且恰为 frame/metrics/feed/title/status", () => {
   }
 });
 
-test("HUD 槽位按高亮外框内距 40 排布（DEC-69）：外框 27、内容 67、水平较 5% 安全区外扩 29px", () => {
+test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70）：外框 27、内容 67、事件栏与标题同顶、水平较 5% 安全区外扩 29px", () => {
   const content = hudContentRect();
   assert.deepEqual(content, { x: 67, y: 67, w: 1786, h: 946 });
   assert.deepEqual(
@@ -108,6 +108,10 @@ test("HUD 槽位按高亮外框内距 40 排布（DEC-69）：外框 27、内容
     HUD_SLOTS.frame.y + HUD_SLOTS.frame.h - (HUD_SLOTS.metrics.y + HUD_SLOTS.metrics.h),
     gap,
   );
+  // DEC-70：弹幕（事件）板块顶部与最顶部标题条同顶，底边仍距状态栏 rowGap
+  assert.equal(HUD_SLOTS.feed.y, HUD_SLOTS.title.y);
+  assert.deepEqual(HUD_SLOTS.feed, { x: 1405, y: 67, w: 448, h: 870, z: 4 });
+  assert.equal(HUD_SLOTS.feed.y + HUD_SLOTS.feed.h, HUD_SLOTS.status.y - TOKENS.radius.md * 2);
   for (const name of ["title", "metrics", "feed", "status"]) {
     assert.ok(isInsideSafe(HUD_SLOTS[name], content), `${name} 越出 HUD 内容包络`);
   }
@@ -194,7 +198,7 @@ test("自定义令牌驱动安全区、槽位与生成 CSS：不再引用默认�
   assert.deepEqual(slots.frame, { x: 36, y: 36, w: 1208, h: 648, z: 0 });
   assert.deepEqual(slots.title, { x: 68, y: 68, w: 762, h: 48, z: 2 });
   assert.deepEqual(slots.metrics, { x: 68, y: 556, w: 762, h: 96, z: 3 });
-  assert.deepEqual(slots.feed, { x: 862, y: 132, w: 350, h: 468, z: 4 });
+  assert.deepEqual(slots.feed, { x: 862, y: 68, w: 350, h: 532, z: 4 });
   assert.deepEqual(slots.status, { x: 862, y: 616, w: 350, h: 36, z: 5 });
   for (const name of ["title", "metrics", "feed", "status"]) {
     assert.ok(isInsideSafe(slots[name], hudContentRect(custom)), `${name} 越出自定义内容包络`);
@@ -211,8 +215,9 @@ test("自定义令牌驱动安全区、槽位与生成 CSS：不再引用默认�
     `--${CSS_PREFIX}-slot-title-x: 68px;`,
     `--${CSS_PREFIX}-slot-title-h: 48px;`,
     `--${CSS_PREFIX}-slot-feed-x: 862px;`,
+    `--${CSS_PREFIX}-slot-feed-y: 68px;`,
     `--${CSS_PREFIX}-slot-feed-w: 350px;`,
-    `--${CSS_PREFIX}-slot-feed-h: 468px;`,
+    `--${CSS_PREFIX}-slot-feed-h: 532px;`,
     `--${CSS_PREFIX}-slot-status-y: 616px;`,
     `--${CSS_PREFIX}-slot-status-h: 36px;`,
     `--${CSS_PREFIX}-radius-lg: 16px;`,

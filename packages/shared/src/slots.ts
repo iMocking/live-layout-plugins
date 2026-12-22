@@ -7,7 +7,8 @@
  * 约定：1920×1080 原生画布，绝对定位。高亮外框内缩取纵向安全内缩的一半（DEC-65，
  * 默认 27px）；信息槽位贴外框内侧留白 `gutter = radius.lg × 2`（40px，与主视窗—事件栏
  * 间距同源，DEC-69）——外框到内容的四边间隙一致为 40px；水平方向内容包络（67..1853）
- * 较 5% 安全区（96..1824）外扩 29px（DEC-69 视觉裁决）。
+ * 较 5% 安全区（96..1824）外扩 29px（DEC-69 视觉裁决）。事件栏与标题条同顶（DEC-70），
+ * 底边仍距状态栏 `rowGap = radius.md × 2`（24px）。
  * v1 不做竖屏（REQ-7），因此这里只有横屏一套表。
  */
 import { TOKENS, safeRect, type Rect, type Tokens } from "./tokens.js";
@@ -51,7 +52,6 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
   const statusHeight = tokens.fontStep.md + tokens.radius.md * 2;
   const railLeft = content.x + content.w - railWidth;
   const mainWidth = content.w - railWidth - gutter;
-  const railTop = content.y + titleHeight + rowGap;
   const statusTop = contentBottom - statusHeight;
   /** 指标条贴内容区底边（DEC-65：与右侧状态栏底边对齐） */
   const metricsTop = contentBottom - metricsHeight;
@@ -77,12 +77,12 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
       h: metricsHeight,
       z: 3,
     }),
-    /** 事件流区（REQ-10 四类事件） */
+    /** 事件流区（REQ-10 四类事件）：与标题条同顶（DEC-70），底边距状态栏 rowGap */
     feed: freeze({
       x: railLeft,
-      y: railTop,
+      y: content.y,
       w: railWidth,
-      h: statusTop - rowGap - railTop,
+      h: statusTop - rowGap - content.y,
       z: 4,
     }),
     /** 降级状态标记：角落、小尺寸、低对比（REQ-13） */
