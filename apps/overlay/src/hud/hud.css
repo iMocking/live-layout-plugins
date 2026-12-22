@@ -10,6 +10,8 @@
  * 指标槽贴内容区底边（槽位 y 由 slots.ts 派生）。
  * DEC-71：cyber 的底部 metrics 槽改作消息滚动条（.lh-ticker + 固定栏标），classic 3×2 指标网格保留；
  * 槽键与几何不变，仍由 slots.ts 的同一条槽位推导。
+ * DEC-73：滚动条改为无限左移跑马灯（两组同内容组首尾相接），文案来自主题 texts.tickerMessages，
+ * 与右侧事件流解耦；本文件仅此一处常驻动画声明，走 scan-rules 的精确条带放行。
  */
 
 /*
@@ -244,7 +246,7 @@
 }
 
 /*
- * 底部消息滚动条（DEC-71）：cyber 的 metrics 槽改作横向消息面板，槽键与几何保持不变
+ * 底部消息滚动条（DEC-71 / DEC-73）：cyber 的 metrics 槽改作横向消息面板，槽键与几何保持不变
  * （主视窗 MAIN_RECT 仍由 title/metrics 槽推导，DEC-67）。下面 .lh-cells / .lh-cell*
  * 规则留给 classic 模板的 3×2 指标网格继续使用。
  */
@@ -279,7 +281,7 @@
   );
 }
 
-/* 左侧常驻栏标用生成内容：binder 重写 .lh-ticker 的 innerHTML 不会把它冲掉 */
+/* 左侧常驻栏标用生成内容：滚动轨道只渲染 .lh-ticker 内部，不会把栏标冲掉 */
 .lh-slot--metrics::after {
   content: "直播消息";
   position: absolute;
@@ -303,7 +305,7 @@
   box-shadow: inset var(--lh-line-frame) 0 0 var(--lh-color-primary);
 }
 
-/* 右侧消息窗口：单行右对齐，超出时从左侧裁掉旧条目（最新一条始终贴右可见） */
+/* 右侧消息窗口（DEC-73）：两组同内容组首尾相接，整轨匀速左移半程后回卷 */
 .lh-ticker {
   position: absolute;
   top: 0;
@@ -312,17 +314,58 @@
   left: 0;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
   box-sizing: border-box;
   padding: 0 24px 0 220px;
   overflow: hidden;
   clip-path: inset(0 0 0 220px);
 }
 
-.lh-ticker .lh-feed-empty {
+.lh-ticker:empty::before {
+  content: "暂无滚动消息";
   margin: 0 auto;
+  font-size: var(--lh-font-sm);
+  line-height: var(--lh-font-md);
   letter-spacing: 0.08em;
+  color: var(--lh-ink-dim-fill);
+}
+
+.lh-ticker-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  height: 100%;
+  animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear infinite;
+}
+
+.lh-ticker-group {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-around;
+  box-sizing: border-box;
+  min-width: calc(var(--lh-slot-metrics-w) - 244px);
+  height: 100%;
+}
+
+.lh-ticker-item {
+  flex: 0 0 auto;
+  margin: 0 24px;
+  font-size: var(--lh-font-md);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  color: var(--lh-ink-fill);
+  text-shadow: 0 0 14px rgba(var(--lh-color-glow-rgb), 0.3);
+  white-space: nowrap;
+}
+
+@keyframes lh-ticker-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
 }
 
 /* classic 指标网格：列数由渲染层内联（数据来自白名单长度），单元格宽度 = 1fr，恒定 */
@@ -622,50 +665,6 @@
   to {
     background: var(--lh-surface-alt-fill);
     box-shadow: none;
-  }
-}
-
-/*
- * 消息滚动条条目（DEC-71）：与右侧事件流共用同一份 markup（四类标签 / 正文 / 最新条脉冲），
- * 这里只改排布成横向卡片；扫入动画由条目序列变化触发，迭代次数 1，不做常驻滚动。
- */
-.lh-ticker .lh-feed-item {
-  flex: 0 0 auto;
-  max-width: calc(var(--lh-slot-metrics-w) * 0.44);
-  padding: 10px 16px;
-  border-radius: var(--lh-radius-md);
-  background: linear-gradient(180deg, var(--lh-surface-alt-fill), var(--lh-surface-fill));
-  border: 1px solid rgba(var(--lh-k-rgb), 0.34);
-  border-left: var(--lh-line-base) solid var(--lh-k);
-  animation: lh-ticker-sweep calc(var(--lh-pulse-ms) * 4) var(--lh-ease) 1;
-}
-
-.lh-ticker .lh-feed-label {
-  padding: 4px 10px;
-  font-weight: 700;
-}
-
-.lh-ticker .lh-feed-text {
-  font-size: var(--lh-font-md);
-  line-height: 1.2;
-  font-weight: 600;
-}
-
-/* 最新一条：先扫入，停稳后再脉冲一次（同一条目上并列两个有限动画） */
-.lh-ticker .lh-feed-item--new {
-  animation:
-    lh-ticker-sweep calc(var(--lh-pulse-ms) * 4) var(--lh-ease) 1,
-    lh-feed-pulse var(--lh-pulse-ms) var(--lh-ease) calc(var(--lh-pulse-ms) * 4) 1;
-}
-
-@keyframes lh-ticker-sweep {
-  from {
-    opacity: 0;
-    transform: translateX(var(--lh-slot-metrics-w));
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
   }
 }
 

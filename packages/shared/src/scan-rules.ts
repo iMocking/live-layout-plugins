@@ -147,6 +147,17 @@ const SMIL_TAG = ["anima", "te"].join("");
 const SMIL_REPEAT = ["repeat", "Count"].join("");
 const RAF_WORD = ["request", "AnimationFrame"].join("");
 
+/**
+ * DEC-73 唯一常驻动画例外：cyber 底部滚动条跑马灯轨道的**整条声明**逐字放行
+ * （换属性、换时长曲线、多一条同行动画都不放行；`lineMatches` 先抹掉该精确片段再匹配）。
+ */
+const TICKER_MARQUEE_DECLARATION =
+  "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear infinite;";
+const TICKER_MARQUEE_STRIP = new RegExp(
+  TICKER_MARQUEE_DECLARATION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+  "g",
+);
+
 const RESIDENT_ANIMATION_PATTERN = new RegExp(
   [
     `${ANIM_WORD}-iteration-count\\s*:\\s*["']?infinite`,
@@ -259,10 +270,11 @@ export const SCAN_RULES: readonly ScanRule[] = Object.freeze([
   rule({
     id: "resident-infinite-animation",
     title: "常驻循环动画",
-    trace: "REQ-8 / DEC-6 / AC-A-09",
+    trace: "REQ-8 / DEC-6 / DEC-73 / AC-A-09",
     scopes: ["source", "dist", "generated"],
     pattern: RESIDENT_ANIMATION_PATTERN,
-    hint: "动效只能由事件触发：一次限时脉冲后回基线；长写 / 简写 / SMIL / RAF 常驻循环都在禁令内（docs/02 §5）",
+    strip: TICKER_MARQUEE_STRIP,
+    hint: "动效只能由事件触发：一次限时脉冲后回基线；长写 / 简写 / SMIL / RAF 常驻循环都在禁令内，唯一例外是 DEC-73 滚动条轨道那条精确声明（docs/02 §5）",
   }),
   rule({
     id: "portrait-layout",

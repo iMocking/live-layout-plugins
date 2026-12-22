@@ -47,7 +47,7 @@ export const FRAME_RECT: Rect = Object.freeze({
 /**
  * cyber 主视窗镂空矩形（DEC-67）：标题槽与底部 metrics 槽之间、事件栏左侧，
  * 左右与标题 / 指标槽同宽对齐，上下各留一个 ROW_GAP；主视窗内不画底景与立绘。
- * DEC-71 起 cyber 的 metrics 槽承载消息滚动条，槽键与几何保留，故本矩形不变。
+ * DEC-71 起 cyber 的 metrics 槽承载消息滚动条，DEC-73 改为主题配置驱动的跑马灯，槽键与几何保留，故本矩形不变。
  */
 const titleSlot = HUD_SLOTS.title;
 const metricsSlot = HUD_SLOTS.metrics;

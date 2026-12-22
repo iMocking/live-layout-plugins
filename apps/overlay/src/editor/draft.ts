@@ -28,6 +28,8 @@ import {
   THEME_RADIUS_MIN,
   THEME_REGION_KEYS,
   THEME_SHORT_TEXT_MAX,
+  THEME_TICKER_ITEM_MAX,
+  THEME_TICKER_MAX,
   isBackgroundKind,
   isValidThemeAsset,
   resolveTheme,
@@ -179,6 +181,24 @@ export function withLabels(draft: ThemeDraft, labels: readonly string[]): ThemeD
     overrides: {
       ...draft.overrides,
       texts: { ...draft.overrides.texts, labels: [...labels] },
+    },
+  };
+}
+
+export function withTickerMessages(
+  draft: ThemeDraft,
+  tickerMessages: readonly string[],
+): ThemeDraft {
+  if (tickerMessages.length > THEME_TICKER_MAX) return draft;
+  const invalid = tickerMessages.some(
+    (message) => message.length > THEME_TICKER_ITEM_MAX || /[\r\n]/.test(message),
+  );
+  if (invalid) return draft;
+  return {
+    ...draft,
+    overrides: {
+      ...draft.overrides,
+      texts: { ...draft.overrides.texts, tickerMessages: [...tickerMessages] },
     },
   };
 }

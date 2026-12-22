@@ -28,6 +28,7 @@ export function structureKey(theme: ResolvedTheme | null): string {
       theme.decor.right,
       theme.texts.welcome,
       theme.texts.welcomeSub,
+      theme.texts.tickerMessages,
     ]);
   }
   return JSON.stringify([

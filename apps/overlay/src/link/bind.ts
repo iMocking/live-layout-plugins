@@ -5,7 +5,8 @@
  * - 槽位几何只来自 `--lh-slot-*` 与 section 的 `data-bbox`（见 hud/hud.css 头注释），
  *   本文件**不碰** `style`、不碰 `data-bbox`、不增删 section，只在既有锚点位上写内容；
  * - 指标值替换走 `.lh-cell-value` 的 `textContent`（AC-A-15 的「接数据不移位」就是这条）；
- * - 事件流容器（右侧竖栏与 cyber 底部消息滚动条共用同一锚点）整体重写 `innerHTML`，
+ * - 事件流容器（`[data-lh-feed="window"]`，DEC-73 起只有右侧竖栏一处；底部滚动条
+ *   已解耦为静态配置文案）整体重写 `innerHTML`，
  *   但只在条目序列变化时重写（见 `feedSignature`）：
  *   无变化的重写会重建节点、把「一次事件一次脉冲」变成「每次刷新都脉冲」；
  * - 链路标记只换 `.lh-status` 的状态类与 `.lh-status-text` 的文本；

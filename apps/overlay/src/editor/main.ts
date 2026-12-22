@@ -38,6 +38,8 @@ import {
   THEME_RADIUS_MIN,
   THEME_REGION_KEYS,
   THEME_SHORT_TEXT_MAX,
+  THEME_TICKER_ITEM_MAX,
+  THEME_TICKER_MAX,
   resolveTheme,
   validateThemeConfig,
   type ResolvedTheme,
@@ -63,6 +65,7 @@ import {
   withRegion,
   withTemplate,
   withText,
+  withTickerMessages,
   type DecorSide,
   type FontKey,
   type NumberSection,
@@ -211,6 +214,8 @@ const regionInputs = new Map<string, HTMLInputElement>();
 const textInputs = new Map<string, HTMLInputElement>();
 const labelsBox = make("div", "lh-editor-labels");
 const labelAdd = make("button", "lh-editor-btn lh-editor-btn--small", "添加胶囊");
+const tickerBox = make("div", "lh-editor-labels");
+const tickerAdd = make("button", "lh-editor-btn lh-editor-btn--small", "添加滚动消息");
 const bgKind = make("select", "lh-editor-select");
 const mediaRefs: Record<string, MediaRefs> = {};
 
@@ -567,10 +572,53 @@ function updateLabelAddState(): void {
   labelAdd.disabled = draftResolved(draft).texts.labels.length >= THEME_LABELS_MAX;
 }
 
+function renderTickerRows(messages: readonly string[]): void {
+  tickerBox.replaceChildren();
+  messages.forEach((message, index) => {
+    const row = make("div", "lh-editor-row lh-editor-label-row");
+    const input = make("input", "lh-editor-input");
+    input.type = "text";
+    input.maxLength = THEME_TICKER_ITEM_MAX;
+    input.value = message;
+    input.placeholder = `滚动消息 ${String(index + 1)}`;
+    input.dataset["tickerIndex"] = String(index);
+    input.addEventListener("input", () => {
+      const base = [...draftResolved(draft).texts.tickerMessages];
+      base[index] = input.value;
+      const next = withTickerMessages(draft, base);
+      if (next === draft) return;
+      draft = next;
+      dirty = true;
+      pushPreview();
+    });
+    const remove = make("button", "lh-editor-btn lh-editor-btn--small", "移除");
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      const base = [...draftResolved(draft).texts.tickerMessages];
+      base.splice(index, 1);
+      draft = withTickerMessages(draft, base);
+      dirty = true;
+      renderTickerRows(draftResolved(draft).texts.tickerMessages);
+      updateTickerAddState();
+      pushPreview();
+    });
+    row.append(input, remove);
+    tickerBox.append(row);
+  });
+}
+
+function updateTickerAddState(): void {
+  tickerAdd.disabled = draftResolved(draft).texts.tickerMessages.length >= THEME_TICKER_MAX;
+}
+
 function buildTextGroup(): HTMLElement {
   const sec = group(
     "文字",
-    `单行文本不超过 ${String(THEME_SHORT_TEXT_MAX)} 字符；胶囊最多 ${String(THEME_LABELS_MAX)} 枚`,
+    `单行文本不超过 ${String(THEME_SHORT_TEXT_MAX)} 字符；胶囊最多 ${String(
+      THEME_LABELS_MAX,
+    )} 枚；滚动消息最多 ${String(THEME_TICKER_MAX)} 条、每条不超过 ${String(
+      THEME_TICKER_ITEM_MAX,
+    )} 字符`,
   );
   for (const key of TEXT_KEYS) {
     const row = make("label", "lh-editor-row lh-editor-row--stack");
@@ -604,6 +652,20 @@ function buildTextGroup(): HTMLElement {
     pushPreview();
   });
   sec.append(labelsBox, addRow);
+  sec.append(make("h3", "lh-editor-subtitle", "底部滚动消息"));
+  const tickerAddRow = make("div", "lh-editor-row lh-editor-label-row");
+  tickerAddRow.append(tickerAdd);
+  tickerAdd.addEventListener("click", () => {
+    const base = [...draftResolved(draft).texts.tickerMessages, ""];
+    const next = withTickerMessages(draft, base);
+    if (next === draft) return;
+    draft = next;
+    dirty = true;
+    renderTickerRows(draftResolved(draft).texts.tickerMessages);
+    updateTickerAddState();
+    pushPreview();
+  });
+  sec.append(tickerBox, tickerAddRow);
   return sec;
 }
 
@@ -685,6 +747,8 @@ function syncFromDraft(): void {
   }
   renderLabelRows(resolved.texts.labels);
   updateLabelAddState();
+  renderTickerRows(resolved.texts.tickerMessages);
+  updateTickerAddState();
   syncMedia();
 }
 

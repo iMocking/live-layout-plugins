@@ -79,7 +79,7 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
       h: metricsHeight,
       z: 3,
     }),
-    /** 事件流区（REQ-10 四类事件；DEC-71 起 cyber 底部滚动条共用同一 `[data-lh-feed="window"]` 锚点）：与标题条同顶（DEC-70），底边距状态栏 rowGap */
+    /** 事件流区（REQ-10 四类事件；DEC-73 起 cyber 底部滚动条改由主题配置驱动，不再占用此锚点）：与标题条同顶（DEC-70），底边距状态栏 rowGap */
     feed: freeze({
       x: railLeft,
       y: content.y,

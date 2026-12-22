@@ -43,30 +43,30 @@ export function mainCutoutPath(): string {
 /** 渐变/滤镜定义：stop-color 只引用令牌；objectBoundingBox 用细 rect 承担，避开零面积包围盒 */
 export function frameDefs(): string {
   return [
-    "  <defs>",
-    '    <linearGradient id="lh-frame-grad" x1="0" y1="0" x2="1" y2="1">',
-    '      <stop offset="0" style="stop-color: var(--lh-color-primary)" />',
-    '      <stop offset="0.55" style="stop-color: var(--lh-color-secondary)" />',
-    '      <stop offset="1" style="stop-color: var(--lh-color-primary)" />',
-    "    </linearGradient>",
-    '    <linearGradient id="lh-fade-x" x1="0" y1="0" x2="1" y2="0">',
-    '      <stop offset="0" style="stop-color: var(--lh-color-secondary); stop-opacity: 0" />',
-    '      <stop offset="1" style="stop-color: var(--lh-color-secondary); stop-opacity: var(--lh-alpha-dim)" />',
-    "    </linearGradient>",
-    '    <linearGradient id="lh-fade-x-rev" x1="1" y1="0" x2="0" y2="0">',
-    '      <stop offset="0" style="stop-color: var(--lh-color-secondary); stop-opacity: 0" />',
-    '      <stop offset="1" style="stop-color: var(--lh-color-secondary); stop-opacity: var(--lh-alpha-dim)" />',
-    "    </linearGradient>",
-    '    <linearGradient id="lh-fade-y" x1="0" y1="0" x2="0" y2="1">',
-    '      <stop offset="0" style="stop-color: var(--lh-color-primary); stop-opacity: 0" />',
-    '      <stop offset="0.5" style="stop-color: var(--lh-color-primary); stop-opacity: var(--lh-alpha-scrim)" />',
-    '      <stop offset="1" style="stop-color: var(--lh-color-primary); stop-opacity: 0" />',
-    "    </linearGradient>",
-    '    <clipPath id="lh-main-cutout" clipPathUnits="userSpaceOnUse">',
-    `      <path clip-rule="evenodd" d="${mainCutoutPath()}" />`,
-    "    </clipPath>",
-    "  </defs>",
-  ].join("\n");
+    "<defs>",
+    '<linearGradient id="lh-frame-grad" x1="0" y1="0" x2="1" y2="1">',
+    '<stop offset="0" style="stop-color: var(--lh-color-primary)"/>',
+    '<stop offset="0.55" style="stop-color: var(--lh-color-secondary)"/>',
+    '<stop offset="1" style="stop-color: var(--lh-color-primary)"/>',
+    "</linearGradient>",
+    '<linearGradient id="lh-fade-x" x1="0" y1="0" x2="1" y2="0">',
+    '<stop offset="0" style="stop-color: var(--lh-color-secondary); stop-opacity: 0"/>',
+    '<stop offset="1" style="stop-color: var(--lh-color-secondary); stop-opacity: var(--lh-alpha-dim)"/>',
+    "</linearGradient>",
+    '<linearGradient id="lh-fade-x-rev" x1="1" y1="0" x2="0" y2="0">',
+    '<stop offset="0" style="stop-color: var(--lh-color-secondary); stop-opacity: 0"/>',
+    '<stop offset="1" style="stop-color: var(--lh-color-secondary); stop-opacity: var(--lh-alpha-dim)"/>',
+    "</linearGradient>",
+    '<linearGradient id="lh-fade-y" x1="0" y1="0" x2="0" y2="1">',
+    '<stop offset="0" style="stop-color: var(--lh-color-primary); stop-opacity: 0"/>',
+    '<stop offset="0.5" style="stop-color: var(--lh-color-primary); stop-opacity: var(--lh-alpha-scrim)"/>',
+    '<stop offset="1" style="stop-color: var(--lh-color-primary); stop-opacity: 0"/>',
+    "</linearGradient>",
+    '<clipPath id="lh-main-cutout" clipPathUnits="userSpaceOnUse">',
+    `<path clip-rule="evenodd" d="${mainCutoutPath()}" />`,
+    "</clipPath>",
+    "</defs>",
+  ].join("");
 }
 
 /**
@@ -85,18 +85,18 @@ export function canvasEdge(): string {
   ] as const;
   const marks = corners.map(([ox, oy, dx, dy]) => {
     return [
-      `      <line x1="${fmt(ox)}" y1="${fmt(oy)}" x2="${fmt(ox + dx * len)}" y2="${fmt(oy)}" />`,
-      `      <line x1="${fmt(ox)}" y1="${fmt(oy)}" x2="${fmt(ox)}" y2="${fmt(oy + dy * len)}" />`,
-    ].join("\n");
+      `<line x1="${fmt(ox)}" y1="${fmt(oy)}" x2="${fmt(ox + dx * len)}" y2="${fmt(oy)}" />`,
+      `<line x1="${fmt(ox)}" y1="${fmt(oy)}" x2="${fmt(ox)}" y2="${fmt(oy + dy * len)}" />`,
+    ].join("");
   });
   return [
-    '  <g data-part="canvas-edge">',
-    `    <rect class="lh-frame-edge" x="0" y="0" width="${CANVAS.width}" height="${CANVAS.height}" />`,
-    '    <g class="lh-frame-ticks">',
-    marks.join("\n"),
-    "    </g>",
-    "  </g>",
-  ].join("\n");
+    '<g data-part="canvas-edge">',
+    `<rect class="lh-frame-edge" x="0" y="0" width="${CANVAS.width}" height="${CANVAS.height}" />`,
+    '<g class="lh-frame-ticks">',
+    marks.join(""),
+    "</g>",
+    "</g>",
+  ].join("");
 }
 
 /** 高亮边框主框：极小切角八边形（`CHAMFER = radius.sm`，DEC-68）+ 内层虚线发丝副框，双层线宽来自线宽阶梯 */
@@ -104,11 +104,11 @@ export function safeFrame(): string {
   const inner = INNER_GAP;
   const r = FRAME_RECT;
   return [
-    '  <g data-part="safe-frame">',
-    `    <path class="lh-frame-line" d="${octagonPath(r.x, r.y, r.w, r.h, CHAMFER)}" />`,
-    `    <path class="lh-frame-hair" d="${octagonPath(r.x + inner, r.y + inner, r.w - inner * 2, r.h - inner * 2, FRAME_INNER_CHAMFER)}" />`,
-    "  </g>",
-  ].join("\n");
+    '<g data-part="safe-frame">',
+    `<path class="lh-frame-line" d="${octagonPath(r.x, r.y, r.w, r.h, CHAMFER)}" />`,
+    `<path class="lh-frame-hair" d="${octagonPath(r.x + inner, r.y + inner, r.w - inner * 2, r.h - inner * 2, FRAME_INNER_CHAMFER)}" />`,
+    "</g>",
+  ].join("");
 }
 
 /**
@@ -131,14 +131,14 @@ export function cornerBrackets(): string {
   const dots = corners.map(([ox, oy, dx, dy]) => {
     const tx = fmt(ox + dx * (CHAMFER / 2));
     const ty = fmt(oy + dy * (CHAMFER / 2));
-    return `    <rect class="lh-frame-dot" x="-${half}" y="-${half}" width="${fmt(BEAD)}" height="${fmt(BEAD)}" transform="translate(${tx} ${ty}) rotate(45)" />`;
+    return `<rect class="lh-frame-dot" x="-${half}" y="-${half}" width="${fmt(BEAD)}" height="${fmt(BEAD)}" transform="translate(${tx} ${ty}) rotate(45)" />`;
   });
   return [
-    '  <g class="lh-frame-glow" data-part="corner-brackets">',
-    ...arms.map((d) => `    <path class="lh-frame-bracket" d="${d}" />`),
+    '<g class="lh-frame-glow" data-part="corner-brackets">',
+    ...arms.map((d) => `<path class="lh-frame-bracket" d="${d}" />`),
     ...dots,
-    "  </g>",
-  ].join("\n");
+    "</g>",
+  ].join("");
 }
 
 /**
@@ -167,11 +167,11 @@ export function accents(): string {
     [feed.x + feed.w + rowGap, feed.y],
   ] as const;
   const bead = (y: number) =>
-    `    <rect class="lh-frame-bead" x="-${half}" y="-${half}" width="${fmt(BEAD)}" height="${fmt(BEAD)}" transform="translate(${cx} ${fmt(y)}) rotate(45)" />`;
+    `<rect class="lh-frame-bead" x="-${half}" y="-${half}" width="${fmt(BEAD)}" height="${fmt(BEAD)}" transform="translate(${cx} ${fmt(y)}) rotate(45)" />`;
   const fade = (x: number, y: number, id: string) =>
-    `    <rect class="lh-frame-fade" x="${fmt(x)}" y="${fmt(y)}" width="${fmt(fadeLen)}" height="2" fill="url(#${id})" />`;
+    `<rect class="lh-frame-fade" x="${fmt(x)}" y="${fmt(y)}" width="${fmt(fadeLen)}" height="2" fill="url(#${id})" />`;
   return [
-    '  <g data-part="accents">',
+    '<g data-part="accents">',
     bead(r.y),
     fade(CENTER.x - fadeGap - fadeLen, r.y - 1, "lh-fade-x-rev"),
     fade(CENTER.x + fadeGap, r.y - 1, "lh-fade-x"),
@@ -180,10 +180,10 @@ export function accents(): string {
     fade(CENTER.x + fadeGap, r.y + r.h - 1, "lh-fade-x"),
     ...rails.map(([x, y], i) => {
       const h = i === 2 ? railFeedLen : railLen;
-      return `    <rect class="lh-frame-rail" x="${fmt(x)}" y="${fmt(y)}" width="${railW}" height="${h}" fill="url(#lh-fade-y)" />`;
+      return `<rect class="lh-frame-rail" x="${fmt(x)}" y="${fmt(y)}" width="${railW}" height="${h}" fill="url(#lh-fade-y)" />`;
     }),
-    "  </g>",
-  ].join("\n");
+    "</g>",
+  ].join("");
 }
 
 /**
@@ -213,32 +213,32 @@ export function mainViewport(): string {
   const dots = corners.map(([ox, oy, dx, dy]) => {
     const tx = fmt(ox + dx * (MAIN_CHAMFER / 2));
     const ty = fmt(oy + dy * (MAIN_CHAMFER / 2));
-    return `      <rect class="lh-main-dot" x="-${half}" y="-${half}" width="${fmt(BEAD)}" height="${fmt(BEAD)}" transform="translate(${tx} ${ty}) rotate(45)" />`;
+    return `<rect class="lh-main-dot" x="-${half}" y="-${half}" width="${fmt(BEAD)}" height="${fmt(BEAD)}" transform="translate(${tx} ${ty}) rotate(45)" />`;
   });
   return [
-    '  <g data-part="main-viewport">',
-    `    <path class="lh-main-under" d="${outer}" />`,
-    `    <path class="lh-main-line" d="${outer}" />`,
-    `    <path class="lh-main-hair" d="${inner}" />`,
-    '    <g class="lh-main-glow">',
-    ...arms.map((d) => `      <path class="lh-main-bracket" d="${d}" />`),
+    '<g data-part="main-viewport">',
+    `<path class="lh-main-under" d="${outer}" />`,
+    `<path class="lh-main-line" d="${outer}" />`,
+    `<path class="lh-main-hair" d="${inner}" />`,
+    '<g class="lh-main-glow">',
+    ...arms.map((d) => `<path class="lh-main-bracket" d="${d}" />`),
     ...dots,
-    "    </g>",
-    "  </g>",
-  ].join("\n");
+    "</g>",
+    "</g>",
+  ].join("");
 }
 
 /** 边框层整棵 SVG（绝对定位铺满 1920×1080，`viewBox` 即画布本身） */
 export function frameSvg(): string {
   return [
-    `  <svg class="lh-frame" data-layer="frame" viewBox="0 0 ${CANVAS.width} ${CANVAS.height}"`,
-    `    width="${CANVAS.width}" height="${CANVAS.height}" aria-hidden="true" focusable="false">`,
+    `<svg class="lh-frame" data-layer="frame" viewBox="0 0 ${CANVAS.width} ${CANVAS.height}"`,
+    `width="${CANVAS.width}" height="${CANVAS.height}" aria-hidden="true" focusable="false">`,
     frameDefs(),
     canvasEdge(),
     safeFrame(),
     cornerBrackets(),
     accents(),
     mainViewport(),
-    "  </svg>",
-  ].join("\n");
+    "</svg>",
+  ].join("");
 }

@@ -88,7 +88,7 @@ const CLASSIC_THEME = resolveTheme({ template: "classic", style: "cute" });
  * 从 hud / compose 的**真实 markup** 造出假根：锚点位、data-metric 键集、data-bbox 都来自
  * 页面实际产出的字符串，不是测试自造的形状（锚点漂移会在这里露出来）。
  * 默认从 classic 页取样（DEC-71 后指标格只在该模板出现）；cyber 页传 `renderOverlay()` 现读，
- * 用来验证底部消息条与右侧事件流的两枚 feed 锚点。
+ * 用来验证 DEC-73 后只剩右侧事件流一枚 feed 锚点（底部滚动条已由主题配置驱动、不再消费事件）。
  */
 function rootFromPage(page = overlay.renderOverlayFor(CLASSIC_THEME, false)) {
   const cellEls = [];
@@ -542,7 +542,7 @@ test("写法层只碰文本 / 类名 / data-empty：源码面与假件面同时�
   });
 });
 
-test("锚点按真实 markup 取，漂移会响而不是静默画空（classic 六格 / cyber 双 feed）", () => {
+test("锚点按真实 markup 取，漂移会响而不是静默画空（classic 六格 / cyber 单 feed）", () => {
   const classicPage = overlay.renderOverlayFor(CLASSIC_THEME, false);
   assert.equal((classicPage.match(/class="lh-cell" data-metric="/g) ?? []).length, 6);
   assert.equal(classicPage.includes('data-lh-feed="window"'), true);
@@ -552,8 +552,8 @@ test("锚点按真实 markup 取，漂移会响而不是静默画空（classic �
   assert.equal((cyberPage.match(/class="lh-cell" data-metric="/g) ?? []).length, 0);
   assert.equal(
     (cyberPage.match(/data-lh-feed="window"/g) ?? []).length,
-    2,
-    "cyber 应有底部消息条与右侧事件流两枚 feed 锚点",
+    1,
+    "cyber 只保留右侧事件流一枚 feed 锚点（底部滚动条已解耦，DEC-73）",
   );
   const h = wired({ url: null });
   assert.deepEqual(
@@ -570,37 +570,37 @@ test("锚点按真实 markup 取，漂移会响而不是静默画空（classic �
   h.dispose();
 });
 
-test("DEC-71 cyber 双 feed 锚点：底部消息滚动条与右侧事件流同步重写，且画面零指标格", () => {
+test("DEC-73 cyber 单 feed 锚点：事件流只驱动右侧竖栏，底部滚动条不消费事件、画面零指标格", () => {
   const cyberPage = overlay.renderOverlay(false);
   const root = rootFromPage(cyberPage);
   assert.equal(root.cellEls.length, 0, "cyber 页不该再有指标格锚点");
-  assert.equal(root.feedNodes.length, 2, "cyber 应有底部消息条与右侧事件流两枚锚点");
+  assert.equal(root.feedNodes.length, 1, "cyber 只有右侧事件流一枚 feed 锚点");
+  const tickerSlot = /<section[^>]*data-slot="metrics"[^>]*>\n([\s\S]*?)\n  <\/section>/.exec(
+    cyberPage,
+  );
+  assert.ok(tickerSlot, "metrics 槽缺失");
+  assert.equal(tickerSlot[1].includes("data-lh-feed"), false, "底部滚动条不得再挂 feed 锚点");
+  assert.equal(tickerSlot[1].includes("lh-feed-item"), false, "底部滚动条不得再渲染事件条目");
   const store = storeMod.createStore({ now: () => 1700000000000, giftCoin: 5000 });
   const binder = bindMod.createBinder(root, store);
   const stop = binder.start();
-  assert.equal(binder.counts().feedRewrites, 1, "首帧应把空态写入两枚锚点");
-  for (const node of root.feedNodes) assert.match(node.innerHTML, /lh-feed-empty/);
+  assert.equal(binder.counts().feedRewrites, 1, "首帧应把空态写入右侧事件流");
+  assert.match(root.feedNodes[0].innerHTML, /lh-feed-empty/);
   store.applyEnvelope(env("event.follow", { actor: actor("观众甲") }));
-  assert.equal(
-    root.feedNodes[0].innerHTML,
-    root.feedNodes[1].innerHTML,
-    "两处锚点必须写同一份事件流 markup",
-  );
   assert.match(root.feedNodes[0].innerHTML, /lh-feed-item--follow/);
+  assert.equal(root.feedNodes.length, 1, "事件到达不会凭空生成第二枚 feed 锚点");
   const rewrites = binder.counts().feedRewrites;
   binder.flush();
   binder.flush();
   assert.equal(
     binder.counts().feedRewrites,
     rewrites,
-    "序列没变还重写 = 每次刷新都重播底部消息条的扫入动画",
+    "序列没变还重写 = 每次刷新都重播右侧事件流脉冲",
   );
   assert.equal(binder.counts().skippedFlushes, 2, "空刷新没有被计入");
   store.applyEnvelope(env("session.end", { reason: "normal" }));
-  for (const node of root.feedNodes) {
-    assert.match(node.innerHTML, /lh-feed-empty/);
-    assert.equal(node.innerHTML.includes("关注了直播间"), false);
-  }
+  assert.match(root.feedNodes[0].innerHTML, /lh-feed-empty/);
+  assert.equal(root.feedNodes[0].innerHTML.includes("关注了直播间"), false);
   stop();
 });
 

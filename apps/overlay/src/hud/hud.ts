@@ -1,12 +1,13 @@
 /**
- * T-1.3 · HUD 槽位层（docs/02 §2 `hud/`、§5「槽位」、REQ-5 / REQ-14 / DEC-12 / DEC-65 / DEC-71）
+ * T-1.3 · HUD 槽位层（docs/02 §2 `hud/`、§5「槽位」、REQ-5 / REQ-14 / DEC-12 / DEC-65 / DEC-71 / DEC-73）
  *
  * 结构保证「接数据不移位」（AC-A-15 / DEC-12 被拒②）：
  * - 每个槽位是一个 `data-slot` + `data-bbox` 的 section，几何只由生成的 `--lh-slot-*`
  *   自定义属性驱动（见 hud.css），与 `HUD_SLOTS` 表同源。
- * - DEC-71：cyber 的底部 `metrics` 槽不再画六格指标，改作消息滚动条（`.lh-ticker`），
- *   与右侧事件流共用 `[data-lh-feed="window"]` 锚点与四类事件模型；槽键与几何保留
- *   （主视窗 `MAIN_RECT` 仍由 title/metrics 槽推导，DEC-67）。
+ * - DEC-71：cyber 的底部 `metrics` 槽不再画六格指标，改作消息滚动条（`.lh-ticker`）；
+ *   槽键与几何保留（主视窗 `MAIN_RECT` 仍由 title/metrics 槽推导，DEC-67）。
+ * - DEC-73：滚动条改为无限左移跑马灯，文案取自主题配置 `texts.tickerMessages`，
+ *   与右侧事件流（`[data-lh-feed="window"]`）解耦，不再消费直播事件。
  * - 六格指标只在 classic 模板的 3×2 网格里出现（`defaultMetricCells()` / `renderCells()`）：
  *   固定 1fr 网格、图标标签带钉成 `var(--lh-font-xl)`、值走 `.lh-cell-value` textContent，
  *   换内容不移位；「求讲解」（pinText）默认不进指标条。
@@ -32,6 +33,8 @@ export type InfoSlot = (typeof INFO_SLOTS)[number];
 export interface HudTexts {
   welcome: string;
   welcomeSub: string;
+  /** DEC-73：滚动消息列表；缺省回退欢迎两行（与 `DEFAULT_THEME_TEXTS` 出厂一致） */
+  tickerMessages?: readonly string[];
 }
 
 /** 标题条出厂文案：必须与共享包 `DEFAULT_THEME_TEXTS` 的欢迎两行逐字一致（上屏包不引主题运行时） */
@@ -143,18 +146,29 @@ export function renderCells(cells: readonly CellView[]): string {
 
 function slotSection(name: InfoSlot, inner: string): string {
   return [
-    `  <section class="lh-slot lh-slot--${name}" data-slot="${name}" data-bbox="${slotBboxAttr(name)}">`,
+    `<section class="lh-slot lh-slot--${name}" data-slot="${name}" data-bbox="${slotBboxAttr(name)}">`,
     inner,
     "  </section>",
   ].join("\n");
+}
+
+/** DEC-73：滚动条跑马灯（两组同内容，第二组 aria-hidden；空列表不渲染轨道，交给 CSS 空态） */
+function renderTicker(messages: readonly string[]): string {
+  if (messages.length === 0) {
+    return '<div class="lh-ticker"></div>';
+  }
+  const items = messages
+    .map((message) => `<span class="lh-ticker-item">${escapeText(message)}</span>`)
+    .join("");
+  return `<div class="lh-ticker"><div class="lh-ticker-track"><div class="lh-ticker-group">${items}</div><div class="lh-ticker-group" aria-hidden="true">${items}</div></div></div>`;
 }
 
 /**
  * 调试态的槽位名标签由 debug/debug.ts 的线框层统一绘制，这里不重复挂 DOM 节点。
  *
  * 槽位面板（标题条 / 消息滚动条 / 事件流 / 链路状态）的外观全部由 hud.css 的令牌组合绘制；
- * `link/bind.ts` 只往既有锚点写文本与类名。零数据形态下事件流与消息滚动条各是一条空态行、
- * 状态标记是 em dash —— 都不是数据（REQ-14），而是「这里还没有内容」的外显。
+ * `link/bind.ts` 只往既有事件流与状态锚点写文本与类名。零数据形态下事件流是一条空态行、
+ * 滚动条显示空态提示、状态标记是 em dash —— 都不是数据（REQ-14），而是「这里还没有内容」的外显。
  */
 export function renderSlotLayer(texts: HudTexts = DEFAULT_TEXTS): string {
   const parts: string[] = [];
@@ -162,35 +176,31 @@ export function renderSlotLayer(texts: HudTexts = DEFAULT_TEXTS): string {
     let inner = "";
     if (name === "title") {
       inner = [
-        '  <header class="lh-title-bar">',
-        '    <span class="lh-title-live" aria-hidden="true"><i></i>LIVE</span>',
-        `    <h1 class="lh-title-main">${escapeText(texts.welcome)}</h1>`,
-        `    <span class="lh-title-sub">${escapeText(texts.welcomeSub)}</span>`,
-        "  </header>",
+        '<header class="lh-title-bar">',
+        '<span class="lh-title-live" aria-hidden="true"><i></i>LIVE</span>',
+        `<h1 class="lh-title-main">${escapeText(texts.welcome)}</h1>`,
+        `<span class="lh-title-sub">${escapeText(texts.welcomeSub)}</span>`,
+        "</header>",
       ].join("\n");
     }
     if (name === "metrics") {
-      inner = [
-        '  <div class="lh-ticker" data-lh-feed="window">',
-        `    ${renderEmptyFeed()}`,
-        "  </div>",
-      ].join("\n");
+      inner = renderTicker(texts.tickerMessages ?? [texts.welcome, texts.welcomeSub]);
     }
     if (name === "feed") {
       inner = [
-        '  <div class="lh-feed-head" aria-hidden="true"><span class="lh-feed-spark"></span><span class="lh-feed-title">直播动态</span><span class="lh-feed-tag">LIVE FEED</span></div>',
-        '  <div class="lh-feed" data-lh-feed="window">',
-        `    ${renderEmptyFeed()}`,
-        "  </div>",
+        '<div class="lh-feed-head" aria-hidden="true"><span class="lh-feed-spark"></span><span class="lh-feed-title">直播动态</span><span class="lh-feed-tag">LIVE FEED</span></div>',
+        '<div class="lh-feed" data-lh-feed="window">',
+        `${renderEmptyFeed()}`,
+        "</div>",
       ].join("\n");
     }
     if (name === "status") {
       inner = [
-        '  <p class="lh-status" data-lh-status="link">',
-        '    <span class="lh-status-dot" aria-hidden="true"></span>',
-        `    <span class="lh-status-text" data-lh-status="text">${EMPTY_VALUE_PLACEHOLDER}</span>`,
-        '    <span class="lh-status-tag" aria-hidden="true">LINK</span>',
-        "  </p>",
+        '<p class="lh-status" data-lh-status="link">',
+        '<span class="lh-status-dot" aria-hidden="true"></span>',
+        `<span class="lh-status-text" data-lh-status="text">${EMPTY_VALUE_PLACEHOLDER}</span>`,
+        '<span class="lh-status-tag" aria-hidden="true">LINK</span>',
+        "</p>",
       ].join("\n");
     }
     parts.push(slotSection(name, inner));

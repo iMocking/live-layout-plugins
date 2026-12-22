@@ -24,7 +24,7 @@ import {
   overlayDefaultMetricKeys,
   overlayForbiddenMetricKeys,
 } from "@soforge/live-layout-shared";
-import { resolveTheme } from "@soforge/live-layout-shared/theme";
+import { DEFAULT_THEME_TEXTS, resolveTheme } from "@soforge/live-layout-shared/theme";
 
 const SRC = new URL("../src/", import.meta.url);
 const compose = await import(new URL("compose.ts", SRC).href);
@@ -166,7 +166,7 @@ test("DEC-72 外框收至 2px 后裁切标记贴画布边缘：四角刻度不�
   assert.ok(!/<line[^>]*(?:x1|x2|y1|y2)="[^"]*-/.test(edge), "裁切标记不得越出画布（负坐标）");
 });
 
-test("cyber 底部 metrics 槽改为消息滚动条（DEC-71）：无指标格、空态行与双 feed 锚点齐备", () => {
+test("cyber 底部 metrics 槽是跑马灯滚动条（DEC-73）：无指标格、双组同内容、唯一 feed 锚点在右栏", () => {
   assert.equal((page.match(/class="lh-cells"/g) ?? []).length, 0, "cyber 画面不该再有指标网格");
   assert.equal((page.match(/class="lh-cell"/g) ?? []).length, 0, "cyber 画面不该再有指标格");
   assert.equal((page.match(/data-metric="/g) ?? []).length, 0, "cyber 画面不该再挂指标锚点");
@@ -174,12 +174,39 @@ test("cyber 底部 metrics 槽改为消息滚动条（DEC-71）：无指标格�
     page,
   );
   assert.ok(slot, "metrics 槽缺失");
-  assert.match(slot[1], /<div class="lh-ticker" data-lh-feed="window">/, "底部槽不是消息滚动条");
-  assert.match(slot[1], /class="lh-feed-empty" data-feed="empty">暂无达标事件<\/div>/);
+  assert.ok(
+    slot[1].startsWith('<div class="lh-ticker"><div class="lh-ticker-track">'),
+    "底部槽不是滚动条轨道 markup",
+  );
+  assert.equal(
+    (slot[1].match(/class="lh-ticker-track"/g) ?? []).length,
+    1,
+    "轨道应恰好一条（两组内容共用一条动画轨）",
+  );
+  assert.equal(
+    (slot[1].match(/class="lh-ticker-group"/g) ?? []).length,
+    2,
+    "跑马灯必须两组同内容首尾相接",
+  );
+  assert.equal(
+    (slot[1].match(/class="lh-ticker-group" aria-hidden="true"/g) ?? []).length,
+    1,
+    "第二组必须 aria-hidden（重复内容不进无障碍树）",
+  );
+  for (const message of DEFAULT_THEME_TEXTS.tickerMessages) {
+    const item = `<span class="lh-ticker-item">${message}</span>`;
+    assert.equal(
+      slot[1].split(item).length - 1,
+      2,
+      `出厂滚动消息「${message}」应在两组里各出现一次`,
+    );
+  }
+  assert.equal(slot[1].includes("lh-feed"), false, "滚动条不得再渲染事件流节点");
+  assert.equal(slot[1].includes("data-lh-feed"), false, "滚动条已与事件流解耦（DEC-73）");
   assert.equal(
     (page.match(/data-lh-feed="window"/g) ?? []).length,
-    2,
-    "cyber 应有底部消息滚动条与右侧事件流两枚锚点",
+    1,
+    "cyber 只保留右侧事件流一枚 feed 锚点",
   );
   assert.equal(
     slotBboxes(page).metrics,

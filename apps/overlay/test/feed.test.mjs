@@ -24,6 +24,13 @@ const SRC = new URL("../src/", import.meta.url);
 const feed = await import(new URL("feed/feed.ts", SRC).href);
 const HUD_CSS = readFileSync(fileURLToPath(new URL("hud/hud.css", SRC)), "utf8");
 const FEED_SRC = readFileSync(fileURLToPath(new URL("feed/feed.ts", SRC)), "utf8");
+/** DEC-73 唯一常驻声明与无限关键词都分段拼串：本文件在仓库 source 作用域内 */
+const INFINITE_WORD = ["inf", "inite"].join("");
+const MARQUEE_DECL = [
+  "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear ",
+  INFINITE_WORD,
+  ";",
+].join("");
 const CONFIG_SRC = readFileSync(
   fileURLToPath(new URL("../../../packages/shared/src/config.ts", SRC)),
   "utf8",
@@ -205,55 +212,88 @@ test("脉冲类只打在最新一条上，且动画是有限次（REQ-8 / AC-A-0
   assert.match(pulse[1], /\)\s*1;?\s*$/, "迭代次数必须写成 1（有限次）");
   const keyframes = /@keyframes lh-feed-pulse \{([\s\S]*?)\n\}/.exec(HUD_CSS);
   assert.ok(keyframes, "缺少 lh-feed-pulse 的关键帧");
-  assert.equal(HUD_CSS.includes("infinite"), false, "hud.css 里出现了无限循环动画");
+  assert.equal(
+    HUD_CSS.split(MARQUEE_DECL).join(" ").includes(INFINITE_WORD),
+    false,
+    "hud.css 里除 DEC-73 轨道那条精确声明外出现了无限循环动画",
+  );
 });
 
-test("DEC-71 底部消息滚动条（.lh-ticker）：固定栏标、横向裁切、有限扫入动画", () => {
+test("DEC-73 底部消息滚动条（.lh-ticker）：固定栏标、整轨左移、两组同内容、仅轨道一条放行声明", () => {
   const plate = /\.lh-slot--metrics::after\s*\{([^}]*)\}/.exec(HUD_CSS);
   assert.ok(plate, "hud.css 缺少 .lh-slot--metrics::after 固定栏标");
   assert.match(plate[1], /content:\s*"直播消息"/, "底部槽的栏标不是「直播消息」");
   assert.match(plate[1], /width:\s*196px/, "栏标宽度必须与右侧消息窗口的裁切起点配套");
   const ticker = /\.lh-ticker\s*\{([^}]*)\}/.exec(HUD_CSS);
   assert.ok(ticker, "hud.css 缺少 .lh-ticker 容器规则");
-  assert.match(ticker[1], /justify-content:\s*flex-end/, "最新一条必须贴右可见");
+  assert.match(ticker[1], /padding:\s*0 24px 0 220px/, "滚动窗口必须让出栏标区与右侧内边距");
   assert.match(ticker[1], /clip-path:\s*inset\(0 0 0 220px\)/, "横向溢出必须裁在栏标区右侧");
-  const itemRule = /\.lh-ticker \.lh-feed-item\s*\{([^}]*)\}/.exec(HUD_CSS);
-  assert.ok(itemRule, "hud.css 缺少 .lh-ticker 条目卡片规则");
+  assert.match(ticker[1], /overflow:\s*hidden/, "跑马灯整轨必须裁在槽内");
+  assert.equal(
+    /justify-content:\s*flex-end/.test(ticker[1]),
+    false,
+    "跑马灯不再贴右对齐（旧版有限扫入的遗留写法）",
+  );
+  const emptyRule = /\.lh-ticker:empty::before\s*\{([^}]*)\}/.exec(HUD_CSS);
+  assert.ok(emptyRule, "hud.css 缺少空滚动消息提示规则");
+  assert.match(emptyRule[1], /content:\s*"暂无滚动消息"/, "空配置文案不对");
+  const track = /\.lh-ticker-track\s*\{([^}]*)\}/.exec(HUD_CSS);
+  assert.ok(track, "hud.css 缺少 .lh-ticker-track 轨道规则");
+  assert.ok(track[1].includes(MARQUEE_DECL), "轨道动画声明不是 DEC-73 唯一放行的精确形制");
+  assert.equal(
+    HUD_CSS.split(MARQUEE_DECL).length - 1,
+    1,
+    "整份 hud.css 必须恰好出现一条 DEC-73 精确声明（两条同形制也算越界）",
+  );
+  const group = /\.lh-ticker-group\s*\{([^}]*)\}/.exec(HUD_CSS);
+  assert.ok(group, "hud.css 缺少 .lh-ticker-group 内容组规则");
   assert.match(
-    itemRule[1],
-    /animation:\s*lh-ticker-sweep calc\(var\(--lh-pulse-ms\) \* 4\) var\(--lh-ease\) 1;/,
-    "扫入动画的时长 / 缓动 / 有限次数不合形制",
+    group[1],
+    /min-width:\s*calc\(var\(--lh-slot-metrics-w\) - 244px\)/,
+    "内容组最小宽度必须等于滚动窗口宽度（槽宽减 220 左栏标与 24 右内边距）",
   );
-  const freshRule = /\.lh-ticker \.lh-feed-item--new\s*\{([^}]*)\}/.exec(HUD_CSS);
-  assert.ok(freshRule, "hud.css 缺少 .lh-ticker 最新条组合动画规则");
-  const fresh = freshRule[1].replace(/\s+/g, " ");
-  assert.ok(
-    fresh.includes("lh-ticker-sweep calc(var(--lh-pulse-ms) * 4) var(--lh-ease) 1,"),
-    "最新条先扫入（有限次 1）",
-  );
-  assert.ok(
-    fresh.includes(
-      "lh-feed-pulse var(--lh-pulse-ms) var(--lh-ease) calc(var(--lh-pulse-ms) * 4) 1;",
-    ),
-    "最新条停稳后再脉冲一次（有限次 1）",
+  assert.match(group[1], /justify-content:\s*space-around/, "多条消息均布且首尾与接缝等距");
+  const item = /\.lh-ticker-item\s*\{([^}]*)\}/.exec(HUD_CSS);
+  assert.ok(item, "hud.css 缺少 .lh-ticker-item 条目规则");
+  assert.match(item[1], /margin:\s*0 24px/, "相邻条目间距与接缝间距同为 24px");
+  assert.match(item[1], /white-space:\s*nowrap/, "滚动消息必须单行不折行");
+  assert.match(
+    HUD_CSS,
+    /@keyframes lh-ticker-marquee\s*\{[\s\S]*?from\s*\{[^}]*transform:\s*translateX\(0\)/,
+    "轨道起点应为 translateX(0)",
   );
   assert.match(
     HUD_CSS,
-    /@keyframes lh-ticker-sweep\s*\{[\s\S]*?from\s*\{[^}]*transform:\s*translateX\(var\(--lh-slot-metrics-w\)\)/,
-    "扫入起点应取槽宽令牌（横向滑入）",
+    /@keyframes lh-ticker-marquee\s*\{[\s\S]*?to\s*\{[^}]*transform:\s*translateX\(-50%\)/,
+    "轨道终点应为平移半程（两组同内容首尾相接）",
   );
-  assert.match(HUD_CSS, /@keyframes lh-ticker-sweep\s*\{[\s\S]*?to\s*\{[^}]*translateX\(0\)/);
-  assert.equal(HUD_CSS.includes("infinite"), false, "hud.css 里出现了无限循环动画");
-  // 反例：迭代次数被改成 2 时，上面的有限次锁必须能分辨（不是恒真）
-  const looped = HUD_CSS.replace(
-    "animation: lh-ticker-sweep calc(var(--lh-pulse-ms) * 4) var(--lh-ease) 1;",
-    "animation: lh-ticker-sweep calc(var(--lh-pulse-ms) * 4) var(--lh-ease) 2;",
-  );
-  assert.notEqual(looped, HUD_CSS, "反例锚点没命中（扫入规则写法变了）");
+  assert.equal(HUD_CSS.includes("lh-ticker-sweep"), false, "旧版有限扫入规则/关键帧必须删净");
+  assert.equal(HUD_CSS.includes(".lh-ticker .lh-feed-item"), false, "滚动条不得再吃事件流条目样式");
   assert.equal(
-    /\.lh-ticker \.lh-feed-item\s*\{[^}]*animation:\s*lh-ticker-sweep[^;]*\s1;/.test(looped),
+    HUD_CSS.split(MARQUEE_DECL).join(" ").includes(INFINITE_WORD),
     false,
-    "有限次锁对迭代 2 仍为真 = 恒真",
+    "hud.css 里出现了第二条无限循环动画（只许轨道声明那一条）",
+  );
+  // 反例：时长 / 迭代次数一改，上面的精确声明锁必须能分辨（不是恒真）
+  const mutatedDuration = HUD_CSS.replace(
+    MARQUEE_DECL,
+    ["animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 24) linear ", INFINITE_WORD, ";"].join(
+      "",
+    ),
+  );
+  assert.notEqual(mutatedDuration, HUD_CSS, "反例锚点没命中（轨道声明写法变了）");
+  const mutatedTrack = /\.lh-ticker-track\s*\{([^}]*)\}/.exec(mutatedDuration);
+  assert.equal(mutatedTrack[1].includes(MARQUEE_DECL), false, "精确声明锁对时长 24 仍为真 = 恒真");
+  const mutatedCount = HUD_CSS.replace(
+    MARQUEE_DECL,
+    "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear 2;",
+  );
+  assert.notEqual(mutatedCount, HUD_CSS, "反例锚点没命中（轨道声明写法变了）");
+  const mutatedCountTrack = /\.lh-ticker-track\s*\{([^}]*)\}/.exec(mutatedCount);
+  assert.equal(
+    mutatedCountTrack[1].includes(MARQUEE_DECL),
+    false,
+    "迭代次数从无限改成 2 仍命中精确声明锁 = 恒真",
   );
 });
 

@@ -391,6 +391,13 @@ test("豁免只给规则表自己的源码，普通源码同样本照样红", ()
  * 关键词一律运行时拼串 —— 本文件与实现文件都在 source 作用域里。
  */
 const ANIM_RULE = ["resident", "infinite", "animation"].join("-");
+const INFINITE_WORD = ["inf", "inite"].join("");
+/** DEC-73 唯一常驻动画声明（与 apps/overlay/src/hud/hud.css 逐字一致） */
+const MARQUEE_DECL = [
+  "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear ",
+  INFINITE_WORD,
+  ";",
+].join("");
 const ANIM_FORMS = [
   ["CSS 长写", ["animation-iteration-count", ": inf", "inite"].join("")],
   ["驼峰 iterationCount", ["iterationCount", ': "inf', 'inite"'].join("")],
@@ -427,6 +434,53 @@ test("收紧后的对照与铁规：合法一次性动效不误报，且这条�
     [...rule.exemptFiles],
     [],
     `${ANIM_RULE} 本轮只许变严：加豁免（含给某个 app 开口子）就是把闸门换成装饰`,
+  );
+});
+
+test("DEC-73 精确条带放行：唯一轨道声明不红，改时长 / 改曲线 / 同行多塞一条都红", () => {
+  const rule = SCAN_RULES.find((r) => r.id === ANIM_RULE);
+  assert.ok(rule, `规则表里找不到 ${ANIM_RULE}`);
+  assert.deepEqual(
+    [...rule.exemptFiles],
+    [],
+    `${ANIM_RULE} 的 DEC-73 例外只许走精确声明条带，不许加豁免文件`,
+  );
+  const target = "apps/overlay/src/hud/hud.css";
+  const animHits = (text) =>
+    scanText(text, { scopes: ["source"], file: target }).filter((h) => h.ruleId === ANIM_RULE);
+  const allowed = `.lh-ticker-track {\n  ${MARQUEE_DECL}\n}\n`;
+  assert.deepEqual(animHits(allowed), [], "DEC-73 轨道精确声明被仓库扫描判红");
+  assert.ok(
+    new RegExp(rule.pattern.source, rule.pattern.flags.replace("g", "")).test(MARQUEE_DECL),
+    "精确声明本身应命中常驻循环谓词——放行靠条带抹除，不是谓词漏了",
+  );
+  // 实际入库样式面：精确声明恰好一条且整文件零命中
+  const css = readFileSync(join(REPO_ROOT, target), "utf8");
+  assert.equal(css.split(MARQUEE_DECL).length - 1, 1, "hud.css 里必须恰好有一条 DEC-73 精确声明");
+  assert.deepEqual(animHits(css), [], "hud.css 在仓库口径下残留了常驻动画命中");
+
+  const mutatedDuration = [
+    "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 24) linear ",
+    INFINITE_WORD,
+    ";",
+  ].join("");
+  assert.ok(
+    animHits(`.lh-ticker-track { ${mutatedDuration} }\n`).length >= 1,
+    "条带放行对改过时长的声明仍为真 = 放行过宽",
+  );
+  const mutatedCurve = [
+    "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) ease ",
+    INFINITE_WORD,
+    ";",
+  ].join("");
+  assert.ok(
+    animHits(`.lh-ticker-track { ${mutatedCurve} }\n`).length >= 1,
+    "条带放行对改过缓动曲线的声明仍为真 = 放行过宽",
+  );
+  assert.ok(
+    animHits(`.lh-ticker-track { ${MARQUEE_DECL} animation: lh-pulse 2s ${INFINITE_WORD}; }\n`)
+      .length >= 1,
+    "同行追加第二条常驻动画被条带一起抹掉了",
   );
 });
 

@@ -19,6 +19,8 @@ import {
   DEFAULT_THEME_TEXTS,
   STYLE_PRESET_KEYS,
   THEME_ASSET_PREFIX,
+  THEME_TICKER_ITEM_MAX,
+  THEME_TICKER_MAX,
   isValidThemeAsset,
   resolveTheme,
   validateThemeConfig,
@@ -441,14 +443,10 @@ test("背景档与立绘素材：image 档换 data-bg-kind，左右立绘各自�
   assert.ok(scene[1].includes("lh-hud-decor--left"));
   assert.ok(scene[1].includes("lh-hud-decor--right"));
   assert.ok(
-    cyberMarkup.includes(
-      `    <img class="lh-hud-decor lh-hud-decor--left" src="${left}" alt="" />`,
-    ),
+    cyberMarkup.includes(`<img class="lh-hud-decor lh-hud-decor--left" src="${left}" alt="" />`),
   );
   assert.ok(
-    cyberMarkup.includes(
-      `    <img class="lh-hud-decor lh-hud-decor--right" src="${right}" alt="" />`,
-    ),
+    cyberMarkup.includes(`<img class="lh-hud-decor lh-hud-decor--right" src="${right}" alt="" />`),
   );
   assert.equal((cyberMarkup.match(/<img class="lh-hud-decor /g) ?? []).length, 2);
   const cyberRightOnly = resolveTheme({
@@ -494,16 +492,42 @@ test("renderOverlayFor：classic 走经典分区（调试层可选），cyber / 
   assert.ok(compose.renderOverlay(true).includes('data-layer="debug-safe"'));
   assert.equal(compose.renderOverlay(false).includes('data-layer="debug-safe"'), false);
 
-  // cyber 标题条也吃主题文案，且一律过 escapeText（DEC-65）
+  // cyber 标题条与滚动消息都吃主题文案，且一律过 escapeText（DEC-65 / DEC-73）
   const cyberTexts = resolveTheme({
     template: "cyber",
     style: "tech",
-    overrides: { texts: { welcome: "<i>标题</i>", welcomeSub: '副题 & "引"' } },
+    overrides: {
+      texts: {
+        welcome: "<i>标题</i>",
+        welcomeSub: '副题 & "引"',
+        tickerMessages: ["<b>滚动</b>", "安全消息"],
+      },
+    },
   });
   const cyberWithTexts = compose.renderOverlayFor(cyberTexts, false);
   assert.ok(cyberWithTexts.includes("&lt;i&gt;标题&lt;/i&gt;"));
   assert.ok(cyberWithTexts.includes("副题 &amp; &quot;引&quot;"));
+  assert.ok(cyberWithTexts.includes("&lt;b&gt;滚动&lt;/b&gt;"));
   assert.equal(cyberWithTexts.includes("<i>标题</i>"), false);
+  assert.equal(cyberWithTexts.includes("<b>滚动</b>"), false);
+  assert.equal((cyberWithTexts.match(/安全消息/g) ?? []).length, 2, "两组同内容各渲染一次");
+
+  const cyberEmptyTicker = resolveTheme({
+    template: "cyber",
+    style: "cyber",
+    overrides: { texts: { tickerMessages: [] } },
+  });
+  const emptyTickerMarkup = compose.renderOverlayFor(cyberEmptyTicker, false);
+  const emptyTickerSlot = /<section[^>]*data-slot="metrics"[^>]*>\n([\s\S]*?)\n  <\/section>/.exec(
+    emptyTickerMarkup,
+  );
+  assert.ok(emptyTickerSlot, "metrics 槽缺失");
+  assert.equal(
+    emptyTickerSlot[1],
+    '<div class="lh-ticker"></div>',
+    "空列表只留空态容器（CSS :empty 显示空态提示），不回落默认文案",
+  );
+  assert.equal(emptyTickerMarkup.includes("lh-ticker-track"), false, "空列表不得渲染动画轨道");
 });
 
 /* ------------------------------------------------------------------ *
@@ -519,8 +543,29 @@ test("structureKey：只算会改 markup 的字段；颜色 / 圆角 / 线宽 / 
   });
   assert.equal(
     stageMod.structureKey(cyber),
-    JSON.stringify(["cyber", "plain", asset(), "", "乙", DEFAULT_THEME_TEXTS.welcomeSub]),
-    "cyber 模板的 key 认背景档 / 左右立绘 / 标题两句文案（槽位与边框固定，分区不进结构）",
+    JSON.stringify([
+      "cyber",
+      "plain",
+      asset(),
+      "",
+      "乙",
+      DEFAULT_THEME_TEXTS.welcomeSub,
+      [...DEFAULT_THEME_TEXTS.tickerMessages],
+    ]),
+    "cyber 模板的 key 认背景档 / 左右立绘 / 标题两句文案 / 滚动消息（槽位与边框固定，分区不进结构）",
+  );
+  const cyberTicker = resolveTheme({
+    template: "cyber",
+    style: "game",
+    overrides: {
+      texts: { welcome: "乙", tickerMessages: ["新滚动消息"] },
+      decor: { left: asset() },
+    },
+  });
+  assert.notEqual(
+    stageMod.structureKey(cyberTicker),
+    stageMod.structureKey(cyber),
+    "cyber：滚动消息改动要进结构键",
   );
   const cyberRestyled = resolveTheme({
     template: "cyber",
@@ -606,6 +651,7 @@ test("structureKey：只算会改 markup 的字段；颜色 / 圆角 / 线宽 / 
     ["背景档", { background: { kind: "gradient" } }],
     ["立绘", { decor: { left: asset() } }],
     ["标签", { texts: { welcome: "甲", labels: ["只有一条"] } }],
+    ["滚动消息", { texts: { welcome: "甲", tickerMessages: ["另一条"] } }],
   ]) {
     const changed = resolveTheme({ template: "classic", style: "cute", overrides });
     assert.notEqual(stageMod.structureKey(changed), key, `${why}改动没进结构键`);
@@ -911,6 +957,35 @@ test("草稿模型：draftFromConfig 归一化、换预设清覆盖、换模板�
   );
   assert.equal(draftMod.withLabels(classicDraft, ["x".repeat(25)]) === classicDraft, true);
   assert.equal(draftMod.withLabels(classicDraft, ["a\nb"]) === classicDraft, true);
+
+  assert.deepEqual(
+    draftMod.withTickerMessages(classicDraft, ["甲", "乙"]).overrides.texts.tickerMessages,
+    ["甲", "乙"],
+  );
+  assert.deepEqual(
+    draftMod.withTickerMessages(classicDraft, []).overrides.texts.tickerMessages,
+    [],
+    "清空滚动消息是合法意图",
+  );
+  assert.equal(
+    draftMod.withTickerMessages(
+      classicDraft,
+      Array.from({ length: THEME_TICKER_MAX + 1 }, (_, i) => `m${String(i)}`),
+    ) === classicDraft,
+    true,
+  );
+  assert.equal(
+    draftMod.withTickerMessages(classicDraft, ["x".repeat(THEME_TICKER_ITEM_MAX + 1)]) ===
+      classicDraft,
+    true,
+  );
+  assert.equal(draftMod.withTickerMessages(classicDraft, ["a\nb"]) === classicDraft, true);
+  assert.equal(
+    draftMod.withTickerMessages(classicDraft, ["x".repeat(THEME_TICKER_ITEM_MAX)]).overrides.texts
+      .tickerMessages.length,
+    1,
+    "单条上限边界合法",
+  );
 
   const gradientDraft = draftMod.withBackgroundKind(classicDraft, "gradient");
   assert.equal(gradientDraft.overrides.background.kind, "gradient");

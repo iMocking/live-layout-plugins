@@ -114,6 +114,7 @@ export interface ThemeTexts {
   welcomeSub: string;
   rankTitle: string;
   rankSub: string;
+  tickerMessages: string[];
   labels: string[];
 }
 
@@ -184,6 +185,7 @@ export const DEFAULT_THEME_TEXTS = Object.freeze({
   welcomeSub: "感谢每一位陪伴的小伙伴",
   rankTitle: "周榜冠名",
   rankSub: "本周冠名榜",
+  tickerMessages: Object.freeze(["欢迎来到我的直播间", "感谢每一位陪伴的小伙伴"]),
   labels: Object.freeze(["获得勋章 ×1", "一起玩 ×2", "星天上车 ×1", "舰长好友 ×1"]),
 });
 
@@ -196,6 +198,8 @@ export const THEME_FONT_PATTERN = /^[^;{}<>\r\n]{1,160}$/;
 export const THEME_SHORT_TEXT_MAX = 60;
 export const THEME_LABEL_MAX = 24;
 export const THEME_LABELS_MAX = 8;
+export const THEME_TICKER_ITEM_MAX = 40;
+export const THEME_TICKER_MAX = 8;
 export const THEME_RADIUS_MIN = 0;
 export const THEME_RADIUS_MAX = 96;
 export const THEME_LINE_MIN = 0;
@@ -255,6 +259,10 @@ function isShortText(v: unknown): v is string {
 
 function isLabel(v: unknown): v is string {
   return isSingleLine(v, THEME_LABEL_MAX);
+}
+
+function isTickerMessage(v: unknown): v is string {
+  return isSingleLine(v, THEME_TICKER_ITEM_MAX);
 }
 
 export function isBackgroundKind(v: unknown): v is ThemeBackgroundKind {
@@ -477,7 +485,7 @@ const TEXT_FIELD_KEYS = ["welcome", "welcomeSub", "rankTitle", "rankSub"] as con
 function checkTexts(path: string, value: unknown, issues: ThemeIssue[]): void {
   const obj = sectionObject(path, value, issues);
   if (!obj) return;
-  checkKeys(path, obj, [...TEXT_FIELD_KEYS, "labels"], issues);
+  checkKeys(path, obj, [...TEXT_FIELD_KEYS, "labels", "tickerMessages"], issues);
   for (const key of TEXT_FIELD_KEYS) {
     const v = obj[key];
     if (v === undefined) continue;
@@ -493,29 +501,71 @@ function checkTexts(path: string, value: unknown, issues: ThemeIssue[]): void {
     }
   }
   const labels = obj.labels;
-  if (labels === undefined) return;
-  if (!Array.isArray(labels)) {
-    pushIssue(issues, `${path}.labels`, "type", `${path}.labels 必须是字符串数组`, "array", labels);
+  if (labels !== undefined) {
+    if (!Array.isArray(labels)) {
+      pushIssue(
+        issues,
+        `${path}.labels`,
+        "type",
+        `${path}.labels 必须是字符串数组`,
+        "array",
+        labels,
+      );
+    } else {
+      if (labels.length > THEME_LABELS_MAX) {
+        pushIssue(
+          issues,
+          `${path}.labels`,
+          "max",
+          `${path}.labels 最多 ${THEME_LABELS_MAX} 条`,
+          `<= ${THEME_LABELS_MAX}`,
+          `array(${labels.length})`,
+        );
+      }
+      labels.forEach((item, index) => {
+        if (isLabel(item)) return;
+        pushIssue(
+          issues,
+          `${path}.labels[${index}]`,
+          "pattern",
+          `${path}.labels[${index}] 必须是不含换行的单行文本（不超过 ${THEME_LABEL_MAX} 字符）`,
+          `string <= ${THEME_LABEL_MAX}`,
+          item,
+        );
+      });
+    }
+  }
+  const tickerMessages = obj.tickerMessages;
+  if (tickerMessages === undefined) return;
+  if (!Array.isArray(tickerMessages)) {
+    pushIssue(
+      issues,
+      `${path}.tickerMessages`,
+      "type",
+      `${path}.tickerMessages 必须是字符串数组`,
+      "array",
+      tickerMessages,
+    );
     return;
   }
-  if (labels.length > THEME_LABELS_MAX) {
+  if (tickerMessages.length > THEME_TICKER_MAX) {
     pushIssue(
       issues,
-      `${path}.labels`,
+      `${path}.tickerMessages`,
       "max",
-      `${path}.labels 最多 ${THEME_LABELS_MAX} 条`,
-      `<= ${THEME_LABELS_MAX}`,
-      `array(${labels.length})`,
+      `${path}.tickerMessages 最多 ${THEME_TICKER_MAX} 条`,
+      `<= ${THEME_TICKER_MAX}`,
+      `array(${tickerMessages.length})`,
     );
   }
-  labels.forEach((item, index) => {
-    if (isLabel(item)) return;
+  tickerMessages.forEach((item, index) => {
+    if (isTickerMessage(item)) return;
     pushIssue(
       issues,
-      `${path}.labels[${index}]`,
+      `${path}.tickerMessages[${index}]`,
       "pattern",
-      `${path}.labels[${index}] 必须是不含换行的单行文本（不超过 ${THEME_LABEL_MAX} 字符）`,
-      `string <= ${THEME_LABEL_MAX}`,
+      `${path}.tickerMessages[${index}] 必须是不含换行的单行文本（不超过 ${THEME_TICKER_ITEM_MAX} 字符）`,
+      `string <= ${THEME_TICKER_ITEM_MAX}`,
       item,
     );
   });
@@ -704,6 +754,11 @@ function sanitizeOverrides(raw: unknown): ThemeOverrides {
       const labels = textsRaw.labels.filter(isLabel).slice(0, THEME_LABELS_MAX);
       texts.labels = labels;
     }
+    if (Array.isArray(textsRaw.tickerMessages)) {
+      texts.tickerMessages = textsRaw.tickerMessages
+        .filter(isTickerMessage)
+        .slice(0, THEME_TICKER_MAX);
+    }
   }
   if (Object.keys(texts).length > 0) out.texts = texts;
 
@@ -751,6 +806,10 @@ export function resolveTheme(config?: ThemeConfig | null): ResolvedTheme {
     welcomeSub: overrides.texts?.welcomeSub ?? DEFAULT_THEME_TEXTS.welcomeSub,
     rankTitle: overrides.texts?.rankTitle ?? DEFAULT_THEME_TEXTS.rankTitle,
     rankSub: overrides.texts?.rankSub ?? DEFAULT_THEME_TEXTS.rankSub,
+    tickerMessages:
+      overrides.texts?.tickerMessages !== undefined
+        ? [...overrides.texts.tickerMessages]
+        : [...DEFAULT_THEME_TEXTS.tickerMessages],
     labels: overrides.texts?.labels ? [...overrides.texts.labels] : [...DEFAULT_THEME_TEXTS.labels],
   };
 

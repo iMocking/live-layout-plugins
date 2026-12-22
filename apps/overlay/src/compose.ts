@@ -25,16 +25,16 @@ export const DEFAULT_HUD_BACKDROP: Readonly<HudBackdrop> = Object.freeze({
 function backdropLayer(backdrop: HudBackdrop): string {
   const parts = [
     '  <div class="lh-hud-scene" aria-hidden="true">',
-    `    <div class="lh-hud-bg" data-bg-kind="${backdrop.kind}" aria-hidden="true"></div>`,
+    `<div class="lh-hud-bg" data-bg-kind="${backdrop.kind}" aria-hidden="true"></div>`,
   ];
   if (backdrop.decorLeft !== "") {
     parts.push(
-      `    <img class="lh-hud-decor lh-hud-decor--left" src="${escapeText(backdrop.decorLeft)}" alt="" />`,
+      `<img class="lh-hud-decor lh-hud-decor--left" src="${escapeText(backdrop.decorLeft)}" alt="" />`,
     );
   }
   if (backdrop.decorRight !== "") {
     parts.push(
-      `    <img class="lh-hud-decor lh-hud-decor--right" src="${escapeText(backdrop.decorRight)}" alt="" />`,
+      `<img class="lh-hud-decor lh-hud-decor--right" src="${escapeText(backdrop.decorRight)}" alt="" />`,
     );
   }
   parts.push("  </div>");

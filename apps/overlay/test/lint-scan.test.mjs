@@ -22,7 +22,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { SCAN_RULES, colorLiteralHits } from "@soforge/live-layout-shared/dev";
+import { SCAN_RULES, colorLiteralHits, lineMatches } from "@soforge/live-layout-shared/dev";
 
 const OVERLAY = fileURLToPath(new URL("../", import.meta.url));
 /** 仓库颜色豁免名单里 overlay 侧唯一的那份生成物 */
@@ -89,9 +89,24 @@ const HEX = /#[0-9a-fA-F]{3,8}\b/g;
 const ANIM_RULE_ID = ["resident", "infinite", "animation"].join("-");
 const ANIM_RULE = SCAN_RULES.find((r) => r.id === ANIM_RULE_ID);
 assert.ok(ANIM_RULE, `共享规则表里找不到 ${ANIM_RULE_ID} —— overlay 侧静态闸门失去了依据`);
+/** DEC-73 唯一放行声明与无限关键词一律拼串（本文件在仓库 source 作用域里） */
+const INFINITE_WORD = ["inf", "inite"].join("");
+const MARQUEE_DECL = [
+  "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear ",
+  INFINITE_WORD,
+  ";",
+].join("");
 /** 共享正则带 g 标志（lastIndex 有状态），逐次判定要现取实例 */
 function animRe() {
   return new RegExp(ANIM_RULE.pattern.source, ANIM_RULE.pattern.flags.replace("g", ""));
+}
+/** 与仓库扫描同形制：逐行匹配并应用 strip，返回 [{ line, excerpt }] */
+function animHitsInText(text) {
+  const out = [];
+  text.split("\n").forEach((line, i) => {
+    for (const excerpt of lineMatches(ANIM_RULE, line)) out.push({ line: i + 1, excerpt });
+  });
+  return out;
 }
 /**
  * 常驻循环：**同样取共享规则表里的那一条**（browser-resident-loop，2026-12-15 并表）。
@@ -225,10 +240,48 @@ test("反例：并入后的共享谓词对每种常驻形态都红（本地不�
   }
 });
 
+test("DEC-73 精确条带放行：唯一轨道声明不红，改时长 / 同行再加一条都红，且没有 exemptFiles 口子", () => {
+  assert.deepEqual(
+    [...ANIM_RULE.exemptFiles],
+    [],
+    `${ANIM_RULE_ID} 只许走精确声明条带，不许用豁免文件开口子`,
+  );
+  const exact = `.lh-ticker-track { ${MARQUEE_DECL} }`;
+  assert.deepEqual(animHitsInText(`${exact}\n`), [], "DEC-73 轨道那条精确声明被误判成常驻循环");
+  assert.ok(
+    animRe().test(MARQUEE_DECL),
+    "精确声明本身确实命中常驻循环谓词——放行靠条带而不是谓词失灵",
+  );
+  // 反例 1：时长一改，条带不再命中 ⇒ 必须红
+  const mutatedDuration = `.lh-ticker-track { ${[
+    "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 24) linear ",
+    INFINITE_WORD,
+    ";",
+  ].join("")} }`;
+  assert.ok(
+    animHitsInText(`${mutatedDuration}\n`).length >= 1,
+    "条带放行对改过时长的声明仍为真 = 放行过宽",
+  );
+  // 反例 2：同一条里再塞第二条常驻动画（抹掉精确片段后仍有残留）⇒ 必须红
+  const appended = `.lh-ticker-track { ${MARQUEE_DECL} animation: lh-pulse 2s ${INFINITE_WORD}; }`;
+  assert.ok(
+    animHitsInText(`${appended}\n`).length >= 1,
+    "同行多塞一条常驻循环动画被条带一起抹掉了",
+  );
+  // 反例 3：长写形态仍照常命中
+  const longhand = `.lh-ticker-track { ${MARQUEE_DECL} animation-iteration-count: ${INFINITE_WORD}; }`;
+  assert.ok(animHitsInText(`${longhand}\n`).length >= 1, "条带放行误伤了长写形态的禁令");
+});
+
 test("零数据静态层没有任何常驻动画 / 常驻循环（AC-A-09 / docs/02 §5）", () => {
   const bad = [];
   for (const f of files) {
-    if (animRe().test(f.text)) bad.push(`${f.rel} → 共享规则 ${ANIM_RULE_ID}`);
+    const animHits = animHitsInText(f.text);
+    if (animHits.length > 0) {
+      bad.push(
+        `${f.rel}:${animHits[0].line} → 共享规则 ${ANIM_RULE_ID}（${animHits[0].excerpt.slice(0, 40)}）`,
+      );
+    }
     if (loopRe().test(f.text)) bad.push(`${f.rel} → 共享规则 ${LOOP_RULE_ID}`);
   }
   assert.deepEqual(bad, []);

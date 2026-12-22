@@ -45,6 +45,8 @@ import {
   THEME_RADIUS_MIN,
   THEME_REGION_KEYS,
   THEME_SHORT_TEXT_MAX,
+  THEME_TICKER_ITEM_MAX,
+  THEME_TICKER_MAX,
   isBackgroundKind,
   isStylePresetKey,
   isTemplateKey,
@@ -161,12 +163,21 @@ test("resolveTheme 无配置 = cyber × cyber：令牌与预设同值，文案 /
     assert.deepEqual(t.background, { kind: "plain", image: "" });
     assert.deepEqual(t.decor, { left: "", right: "" });
     assert.deepEqual(t.regions, { ...DEFAULT_THEME_REGIONS });
-    assert.deepEqual(t.texts, { ...DEFAULT_THEME_TEXTS, labels: [...DEFAULT_THEME_TEXTS.labels] });
+    assert.deepEqual(t.texts, {
+      ...DEFAULT_THEME_TEXTS,
+      labels: [...DEFAULT_THEME_TEXTS.labels],
+      tickerMessages: [...DEFAULT_THEME_TEXTS.tickerMessages],
+    });
   }
   assert.deepEqual({ ...DEFAULT_THEME_CONFIG }, { template: "cyber", style: "cyber" });
   for (const key of THEME_REGION_KEYS) assert.equal(DEFAULT_THEME_REGIONS[key], true);
   assert.ok(DEFAULT_THEME_TEXTS.labels.length >= 1);
   assert.ok(DEFAULT_THEME_TEXTS.welcome.length >= 2);
+  assert.deepEqual(
+    [...DEFAULT_THEME_TEXTS.tickerMessages],
+    [DEFAULT_THEME_TEXTS.welcome, DEFAULT_THEME_TEXTS.welcomeSub],
+    "出厂滚动消息须与欢迎两行一致（零配置回落与主题默认同文案）",
+  );
 });
 
 test("resolveTheme：预设 + 合法覆盖逐项合并；非法项丢弃回落到预设；不改写入参", () => {
@@ -182,7 +193,7 @@ test("resolveTheme：预设 + 合法覆盖逐项合并；非法项丢弃回落�
       background: { kind: "gradient" },
       decor: { left: asset("webp"), right: "nope" },
       regions: { main: false, side: "no" },
-      texts: { welcome: "欢迎", labels: ["甲", "乙"] },
+      texts: { welcome: "欢迎", labels: ["甲", "乙"], tickerMessages: ["滚动甲", "滚动乙"] },
     },
   };
   const snapshot = structuredClone(config);
@@ -208,6 +219,7 @@ test("resolveTheme：预设 + 合法覆盖逐项合并；非法项丢弃回落�
     ...DEFAULT_THEME_TEXTS,
     welcome: "欢迎",
     labels: ["甲", "乙"],
+    tickerMessages: ["滚动甲", "滚动乙"],
   });
   assert.deepEqual(config, snapshot, "resolveTheme 不得改写入参");
 
@@ -220,6 +232,17 @@ test("resolveTheme：预设 + 合法覆盖逐项合并；非法项丢弃回落�
       .labels,
     ["ok"],
     "单条超长标签被丢弃，其余保留",
+  );
+  assert.deepEqual(
+    resolveTheme(
+      withOverride({
+        texts: {
+          tickerMessages: ["保留", 5, "x".repeat(THEME_TICKER_ITEM_MAX + 1), "a\nb"],
+        },
+      }),
+    ).texts.tickerMessages,
+    ["保留"],
+    "非法滚动消息逐条丢弃，合法项保留",
   );
 });
 
@@ -248,6 +271,7 @@ test("validateThemeConfig：合法配置 0 issue；缺失 / 类型 / 枚举 / �
           rankTitle: "冠名",
           rankSub: "本周",
           labels: ["甲"],
+          tickerMessages: ["滚动消息"],
         },
       },
     }),
@@ -436,6 +460,48 @@ test("validateThemeConfig：色值 / 透明度 / 圆角 / 线宽 / 字体 / 背�
     [],
     "单行文本 / 标签的边界值合法",
   );
+  findIssue(
+    withOverride({ texts: { tickerMessages: "not-array" } }),
+    "theme.overrides.texts.tickerMessages",
+    "type",
+  );
+  const tooManyTicker = Array.from({ length: THEME_TICKER_MAX + 1 }, (_, i) => `m${String(i)}`);
+  findIssue(
+    withOverride({ texts: { tickerMessages: tooManyTicker } }),
+    "theme.overrides.texts.tickerMessages",
+    "max",
+  );
+  findIssue(
+    withOverride({
+      texts: { tickerMessages: ["ok", "x".repeat(THEME_TICKER_ITEM_MAX + 1)] },
+    }),
+    "theme.overrides.texts.tickerMessages[1]",
+    "pattern",
+  );
+  findIssue(
+    withOverride({ texts: { tickerMessages: ["ok", "a\nb"] } }),
+    "theme.overrides.texts.tickerMessages[1]",
+    "pattern",
+  );
+  findIssue(
+    withOverride({ texts: { tickerMessages: ["ok", 5] } }),
+    "theme.overrides.texts.tickerMessages[1]",
+    "pattern",
+  );
+  assert.deepEqual(
+    validateThemeConfig(
+      withOverride({
+        texts: {
+          tickerMessages: Array.from({ length: THEME_TICKER_MAX }, () =>
+            "x".repeat(THEME_TICKER_ITEM_MAX),
+          ),
+        },
+      }),
+    ),
+    [],
+    "滚动消息条数上限 / 单条长度上限 / 空数组都合法",
+  );
+  assert.deepEqual(validateThemeConfig(withOverride({ texts: { tickerMessages: [] } })), []);
   findIssue(withOverride({ texts: { ghost: "x" } }), "theme.overrides.texts.ghost", "unknown-key");
 });
 
@@ -518,7 +584,11 @@ test("toThemeConfig：写盘归一化 —— 丢弃非法字段、空覆盖不�
       background: { kind: "image", image: asset(), junk: 1 },
       decor: { left: asset("gif"), right: "bad" },
       regions: { main: false, banner: "y" },
-      texts: { welcome: "hi", labels: ["ok", "x".repeat(THEME_LABEL_MAX + 1), 5] },
+      texts: {
+        welcome: "hi",
+        labels: ["ok", "x".repeat(THEME_LABEL_MAX + 1), 5],
+        tickerMessages: ["留一", 5, "x".repeat(THEME_TICKER_ITEM_MAX + 1), "留二"],
+      },
       unknownSection: true,
     },
   };
@@ -535,7 +605,7 @@ test("toThemeConfig：写盘归一化 —— 丢弃非法字段、空覆盖不�
     background: { kind: "image", image: asset() },
     decor: { left: asset("gif") },
     regions: { main: false },
-    texts: { welcome: "hi", labels: ["ok"] },
+    texts: { welcome: "hi", labels: ["ok"], tickerMessages: ["留一", "留二"] },
   });
   assert.deepEqual(validateThemeConfig(got), [], "归一化输出必须总能通过校验器");
   assert.deepEqual(
@@ -570,6 +640,21 @@ test("toThemeConfig：写盘归一化 —— 丢弃非法字段、空覆盖不�
     resolveTheme(emptyLabels).texts.labels,
     [],
     "清空胶囊是合法意图，不能被回落成默认四条",
+  );
+  const emptyTicker = toThemeConfig({
+    template: "cyber",
+    style: "cute",
+    overrides: { texts: { tickerMessages: [] } },
+  });
+  assert.deepEqual(emptyTicker, {
+    template: "cyber",
+    style: "cute",
+    overrides: { texts: { tickerMessages: [] } },
+  });
+  assert.deepEqual(
+    resolveTheme(emptyTicker).texts.tickerMessages,
+    [],
+    "清空滚动消息是合法意图，不能被回落成默认两条",
   );
 
   assert.deepEqual([...THEME_OVERRIDE_KEYS].sort(), [
