@@ -1030,6 +1030,148 @@ test("草稿模型：draftFromConfig 归一化、换预设清覆盖、换模板�
   assert.deepEqual(draftMod.draftResolved(built), resolveTheme(persisted));
 });
 
+test("DEC-75 编辑器派生纯函数：基线 / 归一化 / 摊平差异 / 覆盖写清 / 分区可见性 / 保存前校验", () => {
+  const base = draftMod.draftFromConfig(null);
+  assert.deepEqual(
+    draftMod.baseResolved("cyber", "cyber"),
+    resolveTheme({ template: "cyber", style: "cyber" }),
+    "baseResolved 与无覆盖的 resolveTheme 同源",
+  );
+  assert.deepEqual(
+    draftMod.draftResolved(draftMod.normalizeDraft(base)),
+    draftMod.baseResolved("cyber", "cyber"),
+  );
+  assert.deepEqual(
+    draftMod.normalizeDraft(base),
+    { template: "cyber", style: "cyber", overrides: {} },
+    "空覆盖归一化后 overrides 仍是对象（draftConfig 才省键）",
+  );
+
+  const baseTheme = draftMod.baseResolved("cyber", "cyber");
+  const normalized = draftMod.normalizeDraft({
+    template: "cyber",
+    style: "cyber",
+    overrides: {
+      colors: { primary: baseTheme.colors.primary, secondary: ALT_PRIMARY },
+      texts: {
+        welcome: baseTheme.texts.welcome,
+        welcomeSub: "自定义副标题",
+        labels: [...baseTheme.texts.labels],
+        tickerMessages: ["自定义滚动消息"],
+      },
+      regions: { banner: true, rank: false },
+    },
+  });
+  assert.deepEqual(
+    normalized.overrides,
+    {
+      colors: { secondary: ALT_PRIMARY },
+      texts: { welcomeSub: "自定义副标题", tickerMessages: ["自定义滚动消息"] },
+      regions: { rank: false },
+    },
+    "等于基线的覆盖项与空分组被丢掉",
+  );
+
+  const flat = draftMod.flattenResolved(baseTheme);
+  assert.equal(flat["colors.primary"], baseTheme.colors.primary);
+  assert.equal(flat["texts.welcome"], baseTheme.texts.welcome);
+  assert.equal(flat["texts.labels"], JSON.stringify(baseTheme.texts.labels));
+  assert.equal(flat["texts.tickerMessages"], JSON.stringify(baseTheme.texts.tickerMessages));
+  assert.equal(flat["background.kind"], "plain");
+  assert.equal(flat["decor.left"], "");
+  assert.equal(flat["regions.banner"], true);
+  assert.equal(
+    Object.keys(flat).length,
+    40,
+    "9 色 + 6 透明 + 4 圆角 + 4 线宽 + 2 字体 + 2 背景 + 2 立绘 + 5 分区 + 4 文案 + 2 列表 = 40",
+  );
+
+  const changed = draftMod.draftResolved(
+    draftMod.withText(draftMod.withColor(base, "primary", ALT_PRIMARY), "welcomeSub", "新副标题"),
+  );
+  assert.deepEqual(draftMod.diffPaths(baseTheme, changed), ["colors.primary", "texts.welcomeSub"]);
+  assert.deepEqual(draftMod.diffPaths(baseTheme, baseTheme), []);
+
+  const set1 = draftMod.setOverride(base, "colors.ink", ALT_INK);
+  assert.equal(set1.overrides.colors.ink, ALT_INK);
+  assert.equal("colors.primary" in (set1.overrides.colors ?? {}), false);
+  assert.equal(
+    draftMod.setOverride(base, "colors.primary", "nope") === base,
+    true,
+    "非法颜色原样返回",
+  );
+  assert.equal(
+    draftMod.setOverride(base, "colors.unknown", ALT_INK) === base,
+    true,
+    "未知键原样返回",
+  );
+  assert.equal(draftMod.setOverride(base, "radius.sm", 200) === base, true, "越界圆角原样返回");
+  assert.equal(draftMod.setOverride(base, "fonts.display", "bad;font") === base, true);
+  assert.deepEqual(
+    draftMod.setOverride(base, "texts.tickerMessages", ["甲", "乙"]).overrides.texts,
+    {
+      tickerMessages: ["甲", "乙"],
+    },
+  );
+  assert.equal(draftMod.setOverride(base, "regions.main", false).overrides.regions.main, false);
+  assert.equal(
+    draftMod.setOverride(base, "background.kind", "gradient").overrides.background.kind,
+    "gradient",
+  );
+
+  const cleared = draftMod.clearOverride(set1, "colors.ink");
+  assert.equal(cleared.overrides.colors, undefined, "键删空则删分组");
+  assert.equal(draftMod.clearOverride(base, "colors.ink") === base, true, "无覆盖可清原样返回");
+  const twoKeys = draftMod.setOverride(set1, "colors.glow", ALT_PRIMARY);
+  const clearedOne = draftMod.clearOverride(twoKeys, "colors.ink");
+  assert.deepEqual(clearedOne.overrides.colors, { glow: ALT_PRIMARY });
+  assert.equal("ink" in twoKeys.overrides.colors, true, "清覆盖不可变，原草稿不被改写");
+
+  const sections = [
+    ["colors.primary", "colors"],
+    ["radius.sm", "metrics"],
+    ["lineWidth.frame", "metrics"],
+    ["alpha.pulse", "alpha"],
+    ["fonts.body", "fonts"],
+    ["background.kind", "media"],
+    ["decor.right", "media"],
+    ["texts.welcome", "content"],
+    ["texts.labels", "content"],
+    ["regions.banner", "regions"],
+    ["template", null],
+  ];
+  for (const [path, sec] of sections) assert.equal(draftMod.sectionOfPath(path), sec, path);
+
+  assert.equal(draftMod.isVisiblePath("texts.welcome", "cyber"), true);
+  assert.equal(draftMod.isVisiblePath("texts.rankTitle", "cyber"), false);
+  assert.equal(draftMod.isVisiblePath("texts.rankSub", "cyber"), false);
+  assert.equal(draftMod.isVisiblePath("texts.labels", "cyber"), false);
+  assert.equal(draftMod.isVisiblePath("regions.banner", "cyber"), false);
+  assert.equal(draftMod.isVisiblePath("texts.tickerMessages", "cyber"), true);
+  assert.equal(draftMod.isVisiblePath("texts.tickerMessages", "classic"), false);
+  assert.equal(draftMod.isVisiblePath("texts.labels", "classic"), true);
+  assert.equal(draftMod.isVisiblePath("regions.banner", "classic"), true);
+
+  assert.deepEqual(draftMod.validateDraft(base), [], "出厂草稿可保存");
+  const emptyTexts = draftMod.withText(draftMod.withText(base, "welcome", " "), "welcomeSub", "");
+  assert.deepEqual(draftMod.validateDraft(emptyTexts), [
+    { path: "texts.welcome", msg: "标题主文案不能为空" },
+    { path: "texts.welcomeSub", msg: "标题副文案不能为空" },
+  ]);
+  const emptyTicker = draftMod.withTickerMessages(base, ["保留", " "]);
+  assert.deepEqual(draftMod.validateDraft(emptyTicker), [
+    { path: "texts.tickerMessages", item: 1, msg: "第 2 条滚动消息为空" },
+  ]);
+  const classicBad = draftMod.withLabels(
+    draftMod.withText(draftMod.withTemplate(base, "classic"), "rankTitle", ""),
+    ["甲", ""],
+  );
+  assert.deepEqual(draftMod.validateDraft(classicBad), [
+    { path: "texts.rankTitle", msg: "周榜标题不能为空" },
+    { path: "texts.labels", item: 1, msg: "第 2 枚标签为空" },
+  ]);
+});
+
 /* ------------------------------------------------------------------ *
  * F. 位图上传纯函数
  * ------------------------------------------------------------------ */

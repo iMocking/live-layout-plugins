@@ -679,6 +679,23 @@ test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖�
   //   preview 1140（gzip 638）、probe 3258（gzip 1237）与 DEC-73 字节数相同（gzip 随共享内容微动）。
   //   **canary 仍咬住**：基线 40898 高于 38280（= 40960 − 2680），+2680 ⇒ 43578 > 40960。
   //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
+  // ── 2026-12-22 DEC-75 编辑器三栏工作台（实时预览 iframe + 分区叠加层 + 草稿撤销）后的现读 ──
+  //   播出面 **40906** 字节 = `index-*.js` 878（gzip 524）+ `metrics-*.js` 8846（gzip 3523）+
+  //   `client-*.js` 8152（gzip 3145）+ `geometry-*.js` 1168（gzip 599）+ `letterbox-*.js` 21862
+  //   （gzip 8029）；gzip 合计 15820（Node `zlib.gzipSync` 默认档）。较上条 DEC-74 几何读数多
+  //   8 字节，全在 letterbox（预览入口改为随 `ready` 回告 `CLASSIC_LAYOUT`，共享 chunk 多导出这枚
+  //   绑定）；余量 40960 − 40906 = **54 字节**（0.13%，严格小于上限）。
+  //   拆包口径注意：编辑器**不直接 import classic.ts** —— 初版这么写时 classic.ts 同时被 editor
+  //   与上屏入口引用，vite 拆出额外的 `classic-*.js` 共享 chunk（被 index.html 引用 ⇒ 计入播出面），
+  //   播出面涨到 41171 越线；改为预览页 ready 消息带几何后共享块收回五枚，多出的字节只落在不上屏的
+  //   preview 入口 chunk（现读 preview JS 1156 / gzip 650；上条 DEC-74 读数时 1140）。
+  //   CSS 5 件共 63675（editor 25016 / letterbox 27152 / metrics 2921 / ops 7418 / probe 1168；
+  //   产物 `color-mix(` **0 处**，令牌通道 `var(--lh-…-rgb)` 包装的 rgba **202 处**——editor.css
+  //   全量重写为令牌派生，旧读 7226 → 25016），不影响本条上限判定（只计 JS）。不上屏：editor JS
+  //   56254（gzip 19682；三栏工作台外壳 + 九个分组面板）、ops 24190（gzip 9934）与 DEC-72 持平、
+  //   probe 3258（gzip 1237）与 DEC-72 持平。
+  //   **canary 仍咬住**：基线 40906 高于 38280（= 40960 − 2680），+2680 ⇒ 43586 > 40960。
+  //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
   assert.ok(
     onAirBytes < ON_AIR_LIMIT,
     `播出面 JS（index + 共享 chunk）合计 ${onAirBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(

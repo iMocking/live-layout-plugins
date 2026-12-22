@@ -26,6 +26,7 @@ import { createLinkClient } from "../link/client.ts";
 import { createStore } from "../link/store.ts";
 import { createStageRenderer } from "../theme/stage.ts";
 import { applyLetterbox } from "../letterbox.ts";
+import { CLASSIC_LAYOUT } from "../classic/classic.ts";
 
 function annotateStage(doc: Document = document): void {
   const stage = doc.getElementById("stage");
@@ -62,7 +63,9 @@ function boot(): void {
   });
   if (window.parent !== window) {
     try {
-      window.parent.postMessage({ lh: "ready" }, "*");
+      // 随 ready 带上经典分区几何：编辑器的分区叠加层读它，不直接 import classic.ts
+      // （否则 classic.ts 同时被 editor 与上屏入口引用，vite 会把播出面拆出额外的共享 chunk）
+      window.parent.postMessage({ lh: "ready", layout: CLASSIC_LAYOUT }, "*");
     } catch {
       // 无法回告时靠 iframe 的 load 事件再推一次草稿
     }
