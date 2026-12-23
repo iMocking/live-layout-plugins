@@ -20,6 +20,7 @@ import {
   type LinkState,
   type MetricKey,
   type MetricMap,
+  type OverlayMetricKey,
 } from "@soforge/live-layout-shared";
 import { renderEmptyFeed, renderFeed } from "../feed/feed.ts";
 import { metricCellValues, withMetricValues } from "../hud/hud.ts";
@@ -97,11 +98,12 @@ export function feedMarkup(entries: readonly FeedEntry[]): string {
 }
 
 /**
- * 指标格补丁：键集与顺序仍由 `defaultMetricCells()` 决定（白名单同源），
+ * 指标格补丁：不传 `keys` 时键集与顺序仍由 `defaultMetricCells()` 决定（白名单同源），
  * 所以 `layer:"ops"` 的三项在这里同样没有入口（REQ-19 / DEC-10，与零数据同一道门）。
+ * `keys` 是 T-2b.1 的接缝（DEC-79）：接配置时由调用方给生效键序，这里不复制取数写法。
  */
-export function cellPatches(metrics: MetricMap): CellPatch[] {
-  return withMetricValues(metricCellValues(metrics)).map((cell) => ({
+export function cellPatches(metrics: MetricMap, keys?: readonly OverlayMetricKey[]): CellPatch[] {
+  return withMetricValues(metricCellValues(metrics, keys), keys).map((cell) => ({
     key: cell.key,
     value: cell.value,
     empty: cell.value === EMPTY_VALUE_PLACEHOLDER,

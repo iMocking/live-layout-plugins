@@ -30,6 +30,8 @@ import { DEFAULT_THEME_TEXTS, resolveTheme } from "@soforge/live-layout-shared/t
 const SRC = new URL("../src/", import.meta.url);
 const compose = await import(new URL("compose.ts", SRC).href);
 const hud = await import(new URL("hud/hud.ts", SRC).href);
+/** DEC-79 的补丁出口要一起验（键序跟着生效值走），所以这里也装载 link/bind.ts */
+const bind = await import(new URL("link/bind.ts", SRC).href);
 const icons = await import(new URL("hud/icons.ts", SRC).href);
 /** 裁决 4 的尺寸都换算自令牌，所以算式的数只能从生成的令牌表里现读 */
 const GENERATED_TOKENS = readFileSync(fileURLToPath(new URL("tokens/tokens.css", SRC)), "utf8");
@@ -357,6 +359,58 @@ test("T-1.4 接缝：withMetricValues 未提供的键保持 em dash", () => {
     cells.find((c) => c.key === "pinText"),
     undefined,
     "求讲解格已撤下默认白名单",
+  );
+});
+
+/**
+ * T-2b.1 / DEC-79 的渲染源接缝：格序与键集来自**传入的生效键序**，不传时与白名单默认同源。
+ * 这条与 `labelFormViolations()` 那条钉的是不同侧：后者钉「不传时的 markup 顺序 = 默认键序」，
+ * 这条钉「传了之后顺序/键集真的跟着走」——接配置时不需要放宽任何一条。
+ */
+test("指标渲染源可被生效键序替换：乱序与换集都跟着走，缺省仍是白名单默认（DEC-79）", () => {
+  const base = overlayDefaultMetricKeys();
+  assert.deepEqual(
+    hud.defaultMetricCells().map((c) => c.key),
+    base,
+    "不传实参时渲染源应仍是默认键序",
+  );
+
+  // 乱序臂：把首尾两端调换，其余不动
+  const shuffled = [base[base.length - 1], ...base.slice(1, -1), base[0]];
+  assert.notEqual(shuffled.join(","), base.join(","), "乱序夹具没乱起来");
+  assert.deepEqual(
+    hud.defaultMetricCells(shuffled).map((c) => c.key),
+    shuffled,
+  );
+
+  // 换集臂：用「可选但默认不渲染」的 pinText 顶掉一格（DEC-65 撤下的那格）
+  const swapped = base.map((k) => (k === "followCount" ? "pinText" : k));
+  assert.notEqual(swapped.join(","), base.join(","), "换集夹具没换起来");
+  const swappedCells = hud.defaultMetricCells(swapped);
+  assert.deepEqual(
+    swappedCells.map((c) => c.key),
+    swapped,
+  );
+  assert.equal(
+    swappedCells.every((c) => typeof c.label === "string" && c.label.length > 0),
+    true,
+    "换集后每格仍要有非空标签（未知键回退键名，不得空标签）",
+  );
+
+  // 值补丁侧同样跟着走：未提供值的键保持 em dash，被顶掉的键不再出现
+  const patched = hud.withMetricValues({ pinText: "求讲解" }, swapped);
+  assert.equal(patched.find((c) => c.key === "pinText").value, "求讲解");
+  assert.equal(
+    patched.find((c) => c.key === "followCount"),
+    undefined,
+  );
+  assert.equal(patched.find((c) => c.key === "likeTotal").value, EMPTY_VALUE_PLACEHOLDER);
+
+  // 补丁出口同一条链：cellPatches 的键序 = 传入的生效键序
+  const patches = bind.cellPatches({ likeTotal: 7 }, shuffled);
+  assert.deepEqual(
+    patches.map((p) => p.key),
+    shuffled,
   );
 });
 

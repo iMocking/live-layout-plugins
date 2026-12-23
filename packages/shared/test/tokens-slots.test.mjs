@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import {
   CSS_PREFIX,
   HUD_SLOTS,
+  SLOT_COORDS,
   SLOT_NAMES,
   TOKENS,
   alphaTokens,
@@ -24,12 +25,14 @@ import {
   hudContentRect,
   isInsideSafe,
   lineWidthTokens,
+  mergeSlotOverrides,
   radiusTokens,
   renderTokensCss,
   resolveSlots,
   safeArea,
   safeAreaViolations,
   safeRect,
+  slotCssVars,
 } from "../dist/index.js";
 
 /** 令牌里声明的全部色值（生成的 CSS 只允许出现这些） */
@@ -293,4 +296,68 @@ test("派生色走令牌 RGB 通道 rgba，不生成 color-mix 也不引入新�
     TOKEN_HEXES.length,
     "每枚颜色令牌都应生成对应的 RGB 通道变量（主题热改才能跟着走）",
   );
+});
+
+/**
+ * T-2b.1 / DEC-79：槽位覆写的合并与 CSS 变量发射只有一处写法。
+ * 播出面（T-2b.2 待接）将来套 `layout.slots` 用的就是这里断言的同一批键与单位形制。
+ */
+test("槽位覆写与生成路径同源：合并一处、基表可换、覆写只换值不增减行（DEC-79）", () => {
+  const defaults = computeHudSlots(TOKENS);
+  const vars = slotCssVars(defaults);
+
+  // 键集 = 槽位数 × 坐标数；z 是裸整数，其余四坐标带 px
+  assert.equal(Object.keys(vars).length, SLOT_NAMES.length * SLOT_COORDS.length);
+  for (const name of SLOT_NAMES) {
+    assert.equal(vars[`--${CSS_PREFIX}-slot-${name}-z`], String(defaults[name].z));
+    for (const coord of ["x", "y", "w", "h"]) {
+      assert.equal(vars[`--${CSS_PREFIX}-slot-${name}-${coord}`], `${defaults[name][coord]}px`);
+    }
+  }
+
+  // 生成物里的槽位行（含顺序）逐条等于 slotCssVars 的产物 —— 运行期与生成期共用一个来源
+  const cssSlotLines = renderTokensCss()
+    .split("\n")
+    .filter((line) => line.trim().startsWith(`--${CSS_PREFIX}-slot-`))
+    .map((line) => line.trim());
+  assert.deepEqual(
+    cssSlotLines,
+    Object.entries(vars).map(([key, value]) => `${key}: ${value};`),
+  );
+  assert.deepEqual(
+    slotCssVars(resolveSlots(undefined)),
+    vars,
+    "默认基表下的发射结果应与 HUD_SLOTS 一致",
+  );
+
+  // 合并语义：只有 number 形制生效；未覆写的坐标保持基表值
+  const merged = mergeSlotOverrides(defaults, { title: { x: 10, y: "9" } });
+  assert.equal(merged.title.x, 10, "数字覆写没有叠上去");
+  assert.equal(merged.title.y, defaults.title.y, "字符串形制的覆写不该生效");
+  assert.deepEqual(merged.metrics, defaults.metrics, "未覆写的槽位不该被动到");
+
+  // 覆写只换值：行数不变，且差异行恰好是被覆写的那两条
+  const baseLines = renderTokensCss().split("\n");
+  const patchLines = renderTokensCss(TOKENS, { title: { x: 10 }, feed: { z: 9 } }).split("\n");
+  assert.equal(patchLines.length, baseLines.length, "套覆写不该增减 CSS 行");
+  assert.deepEqual(
+    patchLines.map((line, i) => (line === baseLines[i] ? null : line.trim())).filter(Boolean),
+    [`--${CSS_PREFIX}-slot-title-x: 10px;`, `--${CSS_PREFIX}-slot-feed-z: 9;`],
+  );
+
+  // 基表可换：自定义令牌下未覆写的坐标仍取自定义组合值。
+  // 夹具刻意只改 radius.lg，让 title.y 在两套基表里不同（34 vs 42），否则误传默认基表也测不出来。
+  const customTokens = { ...TOKENS, radius: { ...TOKENS.radius, lg: 16 } };
+  const customBase = computeHudSlots(customTokens);
+  assert.notEqual(customBase.title.y, HUD_SLOTS.title.y, "夹具没能区分两套基表");
+  const viaCss = renderTokensCss(customTokens, { metrics: { x: 7 } });
+  assert.ok(
+    viaCss.includes(`--${CSS_PREFIX}-slot-title-y: ${customBase.title.y}px;`),
+    "未覆写坐标被默认基表顶掉了：生成路径没把令牌基表传给合并函数",
+  );
+  assert.ok(viaCss.includes(`--${CSS_PREFIX}-slot-metrics-x: 7px;`), "覆写没落到自定义令牌输出里");
+  assert.deepEqual(resolveSlots(undefined, customBase).title, customBase.title);
+
+  // 单参调用（配置校验面）行为不变：仍按默认基表合并，本机配置不进生成物
+  assert.deepEqual(resolveSlots({ title: { x: 10 } }).title, { ...HUD_SLOTS.title, x: 10 });
 });

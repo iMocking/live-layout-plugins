@@ -1,5 +1,5 @@
 /**
- * HUD 槽位表（REQ-5 / REQ-6 / DEC-4 / DEC-69 / DEC-71 / DEC-72 / DEC-74）
+ * HUD 槽位表（REQ-5 / REQ-6 / DEC-4 / DEC-69 / DEC-71 / DEC-72 / DEC-74 / DEC-79）
  *
  * 槽位是数据，不是散落的 style（docs/02 §5）。坐标全部由 `tokens.ts` 的令牌组合而成，
  * 因此真机对位时改令牌即可（docs/03 T-5.2 要求「调整槽位只需修改令牌文件」）。
@@ -179,25 +179,50 @@ export function safeAreaViolations(
   return out;
 }
 
-/** 配置里的槽位覆写（REQ-27「槽位覆写」）；未覆写的槽位保持令牌组合值 */
-export function resolveSlots(
+/** 槽位可覆写的属性集（合并、CSS 变量发射、配置校验的未知键判定共用这一枚表；DEC-79） */
+export const SLOT_COORDS = ["x", "y", "w", "h", "z"] as const;
+export type SlotCoord = (typeof SLOT_COORDS)[number];
+
+/** 逐坐标叠覆写：只有 `number` 形制的覆写生效，其余保持基表值 */
+function mergeBox(base: SlotBox, patch: Partial<SlotBox> | undefined): SlotBox {
+  if (!patch) return { ...base };
+  const out = { ...base };
+  for (const coord of SLOT_COORDS) {
+    const value = patch[coord];
+    if (typeof value === "number") out[coord] = value;
+  }
+  return out;
+}
+
+/**
+ * 槽位覆写的**唯一合并函数**（DEC-79）：把 `overrides` 里逐坐标的覆写值叠到任意基表上，
+ * 未覆写的坐标保持基表值。`resolveSlots`（配置校验 / 播出面）与 `renderTokensCss`（CSS 生成路径）
+ * 都只能经这里合并，不再有第二套「覆写怎么叠上去」的写法 —— T-2b.1 的同源要求就是这一枚函数。
+ */
+export function mergeSlotOverrides(
+  base: Readonly<Record<SlotName, SlotBox>>,
   overrides?: Readonly<Partial<Record<SlotName, Partial<SlotBox>>>> | Record<string, unknown>,
 ): Record<SlotName, SlotBox> {
   const result = {} as Record<SlotName, SlotBox>;
   for (const name of SLOT_NAMES) {
-    const base = HUD_SLOTS[name];
-    const patch = (overrides as Record<string, Partial<SlotBox>> | undefined)?.[name];
-    result[name] = patch
-      ? {
-          x: typeof patch.x === "number" ? patch.x : base.x,
-          y: typeof patch.y === "number" ? patch.y : base.y,
-          w: typeof patch.w === "number" ? patch.w : base.w,
-          h: typeof patch.h === "number" ? patch.h : base.h,
-          z: typeof patch.z === "number" ? patch.z : base.z,
-        }
-      : { ...base };
+    result[name] = mergeBox(
+      base[name],
+      (overrides as Record<string, Partial<SlotBox>> | undefined)?.[name],
+    );
   }
   return result;
+}
+
+/**
+ * 配置里的槽位覆写（REQ-27「槽位覆写」）；未覆写的槽位保持令牌组合值。
+ * `base` 默认 `HUD_SLOTS`（默认令牌组合值）。**自定义令牌时须传 `computeHudSlots(tokens)`**，
+ * 否则合并出的包围盒与页面实际渲染的槽位不同源（DEC-79；校验面目前仍走默认基表，见 docs/02）。
+ */
+export function resolveSlots(
+  overrides?: Readonly<Partial<Record<SlotName, Partial<SlotBox>>>> | Record<string, unknown>,
+  base: Readonly<Record<SlotName, SlotBox>> = HUD_SLOTS,
+): Record<SlotName, SlotBox> {
+  return mergeSlotOverrides(base, overrides);
 }
 
 export const DEFAULT_SLOT_Z = freeze(

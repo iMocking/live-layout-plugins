@@ -20,6 +20,7 @@ import {
   NON_OVERLAY_EVENT_TYPES,
   OFFICIAL_MESSAGE_TYPES,
   OVERLAY_EVENT_TYPES,
+  OVERLAY_METRIC_KEYS,
   RUNDOWN_TIME_HINT,
   RUNDOWN_TIME_PATTERN,
   SOURCE_IMPLEMENTATIONS,
@@ -234,6 +235,28 @@ test("指标白名单可枚举（REQ-9 / REQ-19）", () => {
     assert.ok(isMetricKey(m.key));
   }
   assert.equal(isMetricKey("danmakuCount"), false, "白名单外的指标必须被拒");
+});
+
+/**
+ * DEC-79：播出面渲染源的**类型面**可选集。表与白名单不一致时，要么编译期红（键不在 `METRIC_KEYS`），
+ * 要么这条红（layer 漂移）——于是「把 ops 层键交给 overlay 渲染」不必等运行期过滤。
+ */
+test("OVERLAY_METRIC_KEYS 与白名单 layer 逐项一致，且与禁集无交集（DEC-79）", () => {
+  const fromWhitelist = METRIC_WHITELIST.filter((m) => m.layer === "overlay").map((m) => m.key);
+  assert.deepEqual(
+    [...OVERLAY_METRIC_KEYS].sort(),
+    [...fromWhitelist].sort(),
+    "可选集与白名单 layer 漂移：改一处要改两处，正是这条断言要拦的",
+  );
+  for (const key of overlayForbiddenMetricKeys()) {
+    assert.equal(OVERLAY_METRIC_KEYS.includes(key), false, `${key} 是禁集项，不得进可选集`);
+  }
+  for (const key of overlayDefaultMetricKeys()) {
+    assert.equal(OVERLAY_METRIC_KEYS.includes(key), true, `${key} 默认渲染却不在可选集里`);
+  }
+  // pinText 属「可选但默认不渲染」（DEC-65 把六格收敛掉它），这条把两层区别钉住
+  assert.equal(OVERLAY_METRIC_KEYS.includes("pinText"), true);
+  assert.equal(overlayDefaultMetricKeys().includes("pinText"), false);
 });
 
 test("看过/在线/粉丝数：仅非官方来源且默认关闭", () => {

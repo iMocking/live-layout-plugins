@@ -21,7 +21,12 @@ import {
   overlayDefaultMetricKeys,
   overlayForbiddenMetricKeys,
 } from "@soforge/live-layout-shared";
-import type { MetricKey, MetricMap, MetricValue } from "@soforge/live-layout-shared";
+import type {
+  MetricKey,
+  MetricMap,
+  MetricValue,
+  OverlayMetricKey,
+} from "@soforge/live-layout-shared";
 import { escapeText, renderEmptyFeed } from "../feed/feed.ts";
 import { slotBboxAttr } from "../geometry.ts";
 import { renderMetricIcon } from "./icons.ts";
@@ -51,17 +56,28 @@ export interface CellView {
   value: string;
 }
 
-/** 零数据视图：白名单里 overlay 层默认开的项，值全部为空占位（T-1.4 只替换 value） */
-export function defaultMetricCells(): CellView[] {
-  return overlayDefaultMetricKeys().map((key) => {
+/**
+ * 零数据视图：白名单里 overlay 层默认开的项，值全部为空占位（T-1.4 只替换 value）。
+ *
+ * 渲染源是**生效键序**（T-2b.1 / DEC-79）：传 `keys` 就按那份键序出格（选择与顺序都随之变），
+ * 不传则回退 `overlayDefaultMetricKeys()` —— 未接配置时行为与字节都不变。
+ * 播出面接配置时只换这里的实参，不再复制一份取数写法。
+ */
+export function defaultMetricCells(
+  keys: readonly OverlayMetricKey[] = overlayDefaultMetricKeys(),
+): CellView[] {
+  return keys.map((key) => {
     const def = metricByKey(key);
     return { key, label: def ? def.label : key, value: EMPTY_VALUE_PLACEHOLDER };
   });
 }
 
-/** T-1.4 的接缝：把值合并进默认视图；未提供的键保持 em dash */
-export function withMetricValues(overrides: Partial<Record<MetricKey, string>>): CellView[] {
-  return defaultMetricCells().map((cell) =>
+/** T-1.4 的接缝：把值合并进默认视图；未提供的键保持 em dash。`keys` 同 `defaultMetricCells` */
+export function withMetricValues(
+  overrides: Partial<Record<MetricKey, string>>,
+  keys?: readonly OverlayMetricKey[],
+): CellView[] {
+  return defaultMetricCells(keys).map((cell) =>
     overrides[cell.key] === undefined ? cell : { ...cell, value: overrides[cell.key] as string },
   );
 }
@@ -107,13 +123,16 @@ export function formatMetricValue(key: MetricKey, value: MetricValue): string {
 }
 
 /**
- * 快照 / 实时帧的指标映射 → 六格文本（键集仍是 `overlayDefaultMetricKeys()`，
+ * 快照 / 实时帧的指标映射 → 指标格文本（默认键集仍是 `overlayDefaultMetricKeys()`，
  * 所以 `layer:"ops"` 的三项在这里同样没有入口，REQ-19 / DEC-10 与零数据同源；
- * DEC-71 后六格只渲染在 classic 3×2 指标网格）
+ * DEC-71 后六格只渲染在 classic 3×2 指标网格；`keys` 传入生效键序时按那份键集格式化，T-2b.1）
  */
-export function metricCellValues(metrics: MetricMap): Partial<Record<MetricKey, string>> {
+export function metricCellValues(
+  metrics: MetricMap,
+  keys?: readonly OverlayMetricKey[],
+): Partial<Record<MetricKey, string>> {
   const out: Partial<Record<MetricKey, string>> = {};
-  for (const cell of defaultMetricCells()) {
+  for (const cell of defaultMetricCells(keys)) {
     out[cell.key] = formatMetricValue(cell.key, metrics[cell.key] ?? null);
   }
   return out;

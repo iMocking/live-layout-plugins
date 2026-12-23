@@ -7,7 +7,15 @@
  *
  * 本模块是纯函数：不碰文件系统、不碰浏览器 API（docs/02 §2 对 shared 的约束）。
  */
-import { SLOT_NAMES, computeHudSlots, safeArea } from "./slots.js";
+import {
+  SLOT_COORDS,
+  SLOT_NAMES,
+  computeHudSlots,
+  resolveSlots,
+  safeArea,
+  type SlotBox,
+  type SlotName,
+} from "./slots.js";
 import {
   TOKENS,
   hexToRgbChannels,
@@ -36,10 +44,38 @@ function entries(prefix: string, obj: Record<string, string | number>): string[]
   );
 }
 
-/** 生成 CSS 自定义属性正文（不含任何选择器规则，M0 阶段不产出可见样式） */
-export function renderTokensCss(tokens: Tokens = TOKENS): string {
+/**
+ * 槽位表 → `--lh-slot-<name>-<coord>` 键值（DEC-79）
+ *
+ * 生成路径（`renderTokensCss`）与运行期套用 `layout.slots` 覆写的路径必须经这里取值，
+ * 否则「CSS 里叫什么、单位是什么」会在两处各写一遍。`z` 是裸整数，其余四坐标带 `px`。
+ * 键的插入顺序 = `SLOT_NAMES` × `SLOT_COORDS`，与 `tokens.css` 里的既有行序一致。
+ */
+export function slotCssVars(slots: Readonly<Record<SlotName, SlotBox>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of SLOT_NAMES) {
+    const box = slots[name];
+    for (const coord of SLOT_COORDS) {
+      const value = box[coord];
+      out[`--${CSS_PREFIX}-slot-${name}-${coord}`] = coord === "z" ? String(value) : px(value);
+    }
+  }
+  return out;
+}
+
+/**
+ * 生成 CSS 自定义属性正文（不含任何选择器规则，M0 阶段不产出可见样式）
+ *
+ * `slotOverrides` 是 T-2b.1 留出的同源入口：传了就经 `resolveSlots` 叠在 `computeHudSlots(tokens)`
+ * 上，与播出面解析的是同一套槽位。`npm run gen`（`scripts/generate.mjs`）**刻意不传**——
+ * 入库的 `tokens.css` 不能取决于本机配置，否则干净克隆的 `gen:check` 会随机器漂移。
+ */
+export function renderTokensCss(
+  tokens: Tokens = TOKENS,
+  slotOverrides?: Readonly<Partial<Record<SlotName, Partial<SlotBox>>>>,
+): string {
   const safe = safeArea(tokens);
-  const slots = computeHudSlots(tokens);
+  const slots = resolveSlots(slotOverrides, computeHudSlots(tokens));
   const lines: string[] = [
     GENERATED_HEADER,
     " * 单一来源见 docs/02-技术方案.md §5 与 REQ-4；改颜色请改令牌再重新生成。",
@@ -95,15 +131,8 @@ export function renderTokensCss(tokens: Tokens = TOKENS): string {
     `  --safe-inset: var(--${CSS_PREFIX}-safe-inset);`,
   );
 
-  for (const name of SLOT_NAMES) {
-    const box = slots[name];
-    lines.push(
-      `  --${CSS_PREFIX}-slot-${name}-x: ${px(box.x)};`,
-      `  --${CSS_PREFIX}-slot-${name}-y: ${px(box.y)};`,
-      `  --${CSS_PREFIX}-slot-${name}-w: ${px(box.w)};`,
-      `  --${CSS_PREFIX}-slot-${name}-h: ${px(box.h)};`,
-      `  --${CSS_PREFIX}-slot-${name}-z: ${box.z};`,
-    );
+  for (const [name, value] of Object.entries(slotCssVars(slots))) {
+    lines.push(`  ${name}: ${value};`);
   }
 
   // 组合值只用 var() 派生，避免引入第二处色值字面量。

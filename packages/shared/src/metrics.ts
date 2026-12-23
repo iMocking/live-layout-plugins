@@ -21,6 +21,24 @@ export const METRIC_KEYS = [
 
 export type MetricKey = (typeof METRIC_KEYS)[number];
 
+/**
+ * 观众可见层**允许**出现的指标键（REQ-19 的类型面，DEC-79）。
+ *
+ * 单列一张 `as const` 表是为了让「把 ops 层键传进播出面渲染」在**编译期**就红，
+ * 而不是靠运行期过滤（运行期过滤要往 on-air chunk 里加代码，余量只有几十字节）。
+ * 它与 `METRIC_WHITELIST` 的 `layer` 字段必须逐项一致 —— 由 shared 测试对账，改一边就红。
+ */
+export const OVERLAY_METRIC_KEYS = [
+  "likeTotal",
+  "guardCount",
+  "giftQualifiedCount",
+  "superChatCount",
+  "liveDuration",
+  "pinText",
+  "followCount",
+] as const satisfies readonly MetricKey[];
+export type OverlayMetricKey = (typeof OVERLAY_METRIC_KEYS)[number];
+
 export type MetricValue = number | string | null;
 
 /** 官方长连消息类型名（docs/02 §4.1，仅作映射标注，不代表已联调） */
@@ -191,9 +209,11 @@ export function isMetricKey(value: unknown): value is MetricKey {
   return typeof value === "string" && (METRIC_KEYS as readonly string[]).includes(value);
 }
 
-/** 默认配置下观众可见层应当渲染的指标项（AC-A-10 的比对基准） */
-export function overlayDefaultMetricKeys(): MetricKey[] {
-  return METRIC_WHITELIST.filter((m) => m.layer === "overlay" && m.defaultOn).map((m) => m.key);
+/** 默认配置下观众可见层应当渲染的指标项（AC-A-10 的比对基准）；键序即渲染顺序 */
+export function overlayDefaultMetricKeys(): OverlayMetricKey[] {
+  return METRIC_WHITELIST.filter((m) => m.layer === "overlay" && m.defaultOn).map(
+    (m) => m.key,
+  ) as OverlayMetricKey[];
 }
 
 /** 任何情况下都不允许进入观众可见层的指标项（REQ-19） */

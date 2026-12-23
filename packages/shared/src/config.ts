@@ -11,6 +11,7 @@ import { SOURCE_KINDS, type SourceKind, type ViewKind } from "./common.js";
 import { DEFAULT_GIFT_COIN } from "./events.js";
 import {
   HUD_SLOTS,
+  SLOT_COORDS,
   SLOT_NAMES,
   hudContentRect,
   isInsideSafe,
@@ -386,8 +387,6 @@ function checkLeaf(path: string, field: LeafField, value: unknown, issues: Confi
     return push("max", `${path} 不得大于 ${field.max}`, `<= ${field.max}`);
   }
 }
-
-const SLOT_COORDS = ["x", "y", "w", "h", "z"] as const;
 
 function checkSlots(path: string, value: unknown, issues: ConfigIssue[]): void {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
