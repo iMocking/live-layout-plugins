@@ -11,22 +11,22 @@
  * 本文件不值导入 `@soforge/live-layout-shared/theme`：主题校验器只进编辑器 chunk，
  * 预览页按原样应用解析后的主题对象（合法性由网关收口）。
  */
-import "../tokens/tokens.css";
-import "../styles/base.css";
-import "../frame/frame.css";
-import "../hud/hud.css";
-import "../debug/debug.css";
-import "../classic/classic.css";
+import "@soforge/live-layout-stage/tokens/tokens.css";
+import "@soforge/live-layout-stage/styles/base.css";
+import "@soforge/live-layout-stage/frame/frame.css";
+import "@soforge/live-layout-stage/hud/hud.css";
+import "@soforge/live-layout-stage/debug/debug.css";
+import "@soforge/live-layout-stage/classic/classic.css";
 import { ENVELOPE_VERSION, HUD_SLOTS, TOKENS } from "@soforge/live-layout-shared";
 import type { SlotName } from "@soforge/live-layout-shared";
 import type { ResolvedTheme } from "@soforge/live-layout-shared/theme";
-import { parseFlags } from "../debug/debug.ts";
-import { resolveGatewayUrl } from "../link/endpoint.ts";
-import { createLinkClient } from "../link/client.ts";
-import { createStore } from "../link/store.ts";
-import { createStageRenderer } from "../theme/stage.ts";
-import { applyLetterbox } from "../letterbox.ts";
-import { CLASSIC_LAYOUT } from "../classic/classic.ts";
+import { parseFlags } from "@soforge/live-layout-stage/debug/debug.ts";
+import { resolveGatewayUrl } from "@soforge/live-layout-stage/link/endpoint.ts";
+import { createLinkClient } from "@soforge/live-layout-stage/link/client.ts";
+import { createStore } from "@soforge/live-layout-stage/link/store.ts";
+import { createStageRenderer } from "@soforge/live-layout-stage/theme/stage.ts";
+import { applyLetterbox } from "@soforge/live-layout-stage/letterbox.ts";
+import { CLASSIC_LAYOUT } from "@soforge/live-layout-stage/classic/classic.ts";
 
 function annotateStage(doc: Document = document): void {
   const stage = doc.getElementById("stage");

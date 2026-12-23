@@ -516,7 +516,10 @@ function checkLaunchers(p) {
     "input 表里找不到 index.html——清单源变了",
   );
   // env 键名：注入位、契约件与 Go 启动器各写一次就变成两份真相
-  const injectText = readFileSync(join(REPO_ROOT, "apps/live/gateway-inject.ts"), "utf8");
+  const injectText = readFileSync(
+    join(REPO_ROOT, "packages/stage/src/vite/gateway-inject.ts"),
+    "utf8",
+  );
   assert.ok(
     injectText.includes(p.launchers.envKeys.gatewayPort),
     `gateway-inject.ts 里没有 ${p.launchers.envKeys.gatewayPort}`,

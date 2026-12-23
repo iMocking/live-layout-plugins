@@ -28,6 +28,7 @@ import { SCAN_RULES, lineMatches, looksLikeRealValue } from "@soforge/live-layou
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OVERLAY_DIR = join(REPO_ROOT, "apps", "live");
+const STAGE_DIR = join(REPO_ROOT, "packages", "stage");
 // 产物落点（2026-12-15 裁决「仅构建产物集中到仓库根 dist/」）：overlay 在 dist/overlay，
 // gateway 在 dist/gateway；packages/shared/dist 原地不动（它的 exports 目标不能写 ../）。
 const DIST_DIR = join(REPO_ROOT, "dist", "overlay");
@@ -105,7 +106,11 @@ function artifacts() {
 
 /** 作者手写面（决定产物应当长什么样） */
 function sourceSurfaces() {
-  const dirs = [join(OVERLAY_DIR, "src"), join(REPO_ROOT, "packages", "shared", "src")];
+  const dirs = [
+    join(OVERLAY_DIR, "src"),
+    join(STAGE_DIR, "src"),
+    join(REPO_ROOT, "packages", "shared", "src"),
+  ];
   const loose = [
     join(OVERLAY_DIR, "index.html"),
     // 每枚 HTML 入口都要算进手写面：只列主页时，单独改 probe.html / ops.html / preview.html /
@@ -115,9 +120,8 @@ function sourceSurfaces() {
     join(OVERLAY_DIR, "preview.html"),
     join(OVERLAY_DIR, "editor.html"),
     join(OVERLAY_DIR, "vite.config.ts"),
-    // 注入位与 vite 配置同居 `OVERLAY_DIR` 根、不在 `src/**` 下：漏了它，只改注入源时
-    // 新鲜性判定会判「产物仍新鲜」，禁集与三条体积就在跑旧产物（覆盖关系由下面那条测试现算）。
-    join(OVERLAY_DIR, "gateway-inject.ts"),
+    join(STAGE_DIR, "package.json"),
+    join(STAGE_DIR, "tsconfig.json"),
     join(OVERLAY_DIR, "package.json"),
     join(OVERLAY_DIR, "tsconfig.json"),
     join(REPO_ROOT, "packages", "shared", "package.json"),
@@ -185,20 +189,31 @@ test("产物存在、非空、且不比手写源旧（空目录不能算通过�
  *
  * 漏一处的后果不是报错而是**假绿**：`ensureFreshBuild()` 只看手写面里最旧的 mtime，那份源
  * 不在清单上时它判「产物仍新鲜」直接返回，于是禁集、三条体积、「产物确有注入」全在跑旧产物。
- * 典型案例就是 `apps/live/gateway-inject.ts`：它在 `OVERLAY_DIR` 根、不在 `src/**`，早先
- * `loose` 只列了 `vite.config.ts`。`npm test` 因先跑 build 而把这件事盖住，`test:only` 才露出来。
- * 清单不写死文件名，而是从 `vite.config.ts` 现读相对 import —— 新增配置侧模块会自动进来。
+ * 典型案例就是注入位：P1 起它住在 `packages/stage/src/vite/gateway-inject.ts`，vite 配置经
+ * `@soforge/live-layout-stage/` 包 specifier 引用（P0 之前它在 `OVERLAY_DIR` 根、是相对 import）。
+ * 清单不写死文件名，而是从 `vite.config.ts` 现读相对 import 与 stage 包 specifier ——
+ * 新增配置侧模块会自动进来。
+ * 判据改写（旧 → 新）：旧版只认 `from "./…"`；P1 起 vite 配置改走包 specifier，谓词同步认
+ * `@soforge/live-layout-stage/<src 相对路径>`，反例臂随之从 `["./gateway-inject.ts"]` 改为
+ * `["@soforge/live-layout-stage/vite/gateway-inject.ts"]`。
  */
-test("新鲜性判定的手写面覆盖 vite 的相对 import（改注入源必须让产物判为过期）", () => {
+test("新鲜性判定的手写面覆盖 vite 的源码 import（相对 + stage 包 specifier，改注入源必须判过期）", () => {
   const config = readFileSync(join(OVERLAY_DIR, "vite.config.ts"), "utf8");
-  const rels = [...config.matchAll(/from\s+"(\.[^"]+)"/g)].map((m) => m[1]);
+  const STAGE_SPEC = "@soforge/live-layout-stage/";
+  const specs = [...config.matchAll(/from\s+"([^"]+)"/g)]
+    .map((m) => m[1])
+    .filter((s) => s.startsWith(".") || s.startsWith(STAGE_SPEC));
   assert.ok(
-    rels.length >= 1,
-    `vite.config.ts 里读不出相对 import（形制变了？实得 ${rels.length} 条）`,
+    specs.length >= 1,
+    `vite.config.ts 里读不出源码 import（形制变了？实得 ${specs.length} 条）`,
   );
+  const resolveSpec = (spec) =>
+    spec.startsWith(STAGE_SPEC)
+      ? resolve(STAGE_DIR, "src", spec.slice(STAGE_SPEC.length))
+      : resolve(OVERLAY_DIR, spec);
   const covers = (list) => new Set(list.map((f) => resolve(f)));
   const faces = covers(sourceSurfaces());
-  const missed = rels.filter((rel) => !faces.has(resolve(OVERLAY_DIR, rel)));
+  const missed = specs.filter((spec) => !faces.has(resolveSpec(spec)));
   assert.deepEqual(
     missed,
     [],
@@ -206,10 +221,10 @@ test("新鲜性判定的手写面覆盖 vite 的相对 import（改注入源必�
   );
   // 反例臂（谓词不恒真）：把注入源从清单里显式撤掉，同一条谓词必须点名且只点名它
   const stripped = covers(sourceSurfaces().filter((f) => !f.endsWith("gateway-inject.ts")));
-  const caught = rels.filter((rel) => !stripped.has(resolve(OVERLAY_DIR, rel)));
+  const caught = specs.filter((spec) => !stripped.has(resolveSpec(spec)));
   assert.deepEqual(
     caught,
-    ["./gateway-inject.ts"],
+    ["@soforge/live-layout-stage/vite/gateway-inject.ts"],
     `反例臂没让谓词响（实得 ${JSON.stringify(caught)}）：上面那条覆盖断言是空断言`,
   );
 });

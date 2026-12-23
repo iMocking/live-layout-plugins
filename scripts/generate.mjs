@@ -24,7 +24,7 @@ import { REPO_ROOT } from "./lib/repo.mjs";
 /** 产物清单：相对路径 → 生成函数 */
 export const ARTIFACTS = [
   {
-    rel: "apps/live/src/tokens/tokens.css",
+    rel: "packages/stage/src/tokens/tokens.css",
     label: "overlay CSS 自定义属性（令牌唯一出口，REQ-4）",
     render: () => renderTokensCss(),
   },

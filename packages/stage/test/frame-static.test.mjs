@@ -15,7 +15,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   EMPTY_VALUE_PLACEHOLDER,
@@ -28,6 +28,12 @@ import {
 import { DEFAULT_THEME_TEXTS, resolveTheme } from "@soforge/live-layout-shared/theme";
 
 const SRC = new URL("../src/", import.meta.url);
+const LIVE_SRC = new URL("../../../apps/live/src/", import.meta.url);
+/** P1：运行面分住 stage 与 live 两处，按相对路径查两棵树（live-only 文件：main.ts / probe / ops / preview / editor） */
+const srcPath = (rel) => {
+  const stage = fileURLToPath(new URL(rel, SRC));
+  return existsSync(stage) ? stage : fileURLToPath(new URL(rel, LIVE_SRC));
+};
 const compose = await import(new URL("compose.ts", SRC).href);
 const hud = await import(new URL("hud/hud.ts", SRC).href);
 /** DEC-79 的补丁出口要一起验（键序跟着生效值走），所以这里也装载 link/bind.ts */
@@ -149,7 +155,10 @@ test("画面完整：边框层 + 四个信息槽位都在，且默认无调试�
 
 test("画布 1920×1080：边框 SVG 的 viewBox 即画布本身（REQ-5）", () => {
   assert.ok(page.includes('viewBox="0 0 1920 1080"'), "边框 viewBox = 画布");
-  const html = readFileSync(fileURLToPath(new URL("../index.html", import.meta.url)), "utf8");
+  const html = readFileSync(
+    fileURLToPath(new URL("../../../apps/live/index.html", import.meta.url)),
+    "utf8",
+  );
   assert.ok(html.includes('data-viewbox="0 0 1920 1080"'), "挂载点声明画布尺寸");
 });
 
@@ -420,7 +429,7 @@ test("指标渲染源可被生效键序替换：乱序与换集都跟着走，�
 
 test("src 下（除 link/transport.ts）不存在 WS/fetch/RAF/setInterval —— 零数据画面不被接线带偏", () => {
   // T-1.4 / T-1.7 之后，建连点从「不存在」变成「只有一处」：link/transport.ts 是唯一的
-  // `new WebSocket` 现场，那条单点判据在 apps/live/test/link.test.mjs 里按文件数断。
+  // `new WebSocket` 现场，那条单点判据在 packages/stage/test/link.test.mjs 里按文件数断。
   // 这里的名单因此是**显式**的：新增运行面文件要一起进来，漏一个就是无人看管的一面。
   const files = [
     "compose.ts",
@@ -463,7 +472,7 @@ test("src 下（除 link/transport.ts）不存在 WS/fetch/RAF/setInterval —�
     /\bsetInterval\b/,
   ];
   for (const rel of files) {
-    const text = readFileSync(fileURLToPath(new URL(rel, SRC)), "utf8");
+    const text = readFileSync(srcPath(rel), "utf8");
     for (const re of banned) {
       assert.ok(
         !re.test(text),
@@ -743,7 +752,7 @@ test("反例：SVG 卫生检查抓得住裸文本、缺 aria-hidden、内联取�
   assert.deepEqual(
     (iconSrc.match(/\s(?:style\s*=|(?:fill|stroke|color)[\s=])/g) ?? []).slice(0, 3),
     [],
-    "apps/live/src/hud/icons.ts 里有内联取色形制",
+    "packages/stage/src/hud/icons.ts 里有内联取色形制",
   );
 });
 

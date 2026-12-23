@@ -11,7 +11,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@soforge/live-layout-shared": "*"
+    "@soforge/live-layout-shared": "*",
+    "@soforge/live-layout-stage": "*"
   },
   "devDependencies": {
     "vite": "^7.3.8"

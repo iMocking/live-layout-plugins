@@ -22,8 +22,9 @@ import { fileURLToPath } from "node:url";
 import { ENVELOPE_VERSION, EMPTY_VALUE_PLACEHOLDER } from "@soforge/live-layout-shared";
 
 const SRC = new URL("../src/", import.meta.url);
+const STAGE_SRC = new URL("../../../packages/stage/src/", import.meta.url);
 const opsCollect = await import(new URL("ops/collect.ts", SRC).href);
-const clientMod = await import(new URL("link/client.ts", SRC).href);
+const clientMod = await import(new URL("link/client.ts", STAGE_SRC).href);
 
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, SRC)), "utf8");
 /**

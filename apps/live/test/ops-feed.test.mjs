@@ -27,8 +27,13 @@ const REPO_ROOT = join(APP, "..", "..");
 const DIST = join(REPO_ROOT, "dist", "overlay");
 const norm = (p) => p.split(sep).join("/");
 
+const STAGE_SRC = join(REPO_ROOT, "packages", "stage", "src");
 const srcUrl = (rel) => new URL(`../src/${rel}`, import.meta.url).href;
-const readSrc = (rel) => readFileSync(join(SRC, rel), "utf8");
+const stageUrl = (rel) => new URL(`../../../packages/stage/src/${rel}`, import.meta.url).href;
+const readSrc = (rel) => {
+  const live = join(SRC, rel);
+  return readFileSync(existsSync(live) ? live : join(STAGE_SRC, rel), "utf8");
+};
 const stripComments = (text) =>
   text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 
@@ -37,8 +42,8 @@ const collectMod = await import(srcUrl("ops/collect.ts"));
 const feedlistMod = await import(srcUrl("ops/feedlist.ts"));
 const domMod = await import(srcUrl("ops/dom.ts"));
 const opsShellMod = await import(srcUrl("ops/ops.ts"));
-const storeMod = await import(srcUrl("link/store.ts"));
-const composeMod = await import(srcUrl("compose.ts"));
+const storeMod = await import(stageUrl("link/store.ts"));
+const composeMod = await import(stageUrl("compose.ts"));
 
 const { PANEL_ANCHORS, mountOpsPanels } = panelsMod;
 const { OPS_ANCHORS } = domMod;
@@ -642,13 +647,20 @@ test("分区对照臂：弹幕面板字面在本机层装配面 ≥1 命中（0 
 });
 
 test("弹幕面板字面在观众可见层源码面与上屏渲染结果都 0 命中", () => {
-  const files = walkFiles(SRC)
-    .map((abs) => norm(abs).slice(APP.length))
-    .filter((rel) => !rel.startsWith("src/ops/"));
+  // P1 抽包后观众可见层源码分住 apps/live/src（除 ops/）与 packages/stage/src 两处，两处都扫
+  const files = [
+    ...walkFiles(SRC)
+      .map((abs) => ({ abs, rel: norm(abs).slice(APP.length) }))
+      .filter((x) => !x.rel.startsWith("src/ops/")),
+    ...walkFiles(STAGE_SRC).map((abs) => ({
+      abs,
+      rel: "packages/stage" + norm(abs).slice(STAGE_SRC.length),
+    })),
+  ];
   assert.ok(files.length >= 16, `上屏源码面只扫到 ${files.length} 个文件，枚举已失效`);
   const offenders = [];
-  for (const rel of files) {
-    const code = stripComments(readFileSync(join(APP, rel), "utf8"));
+  for (const { abs, rel } of files) {
+    const code = stripComments(readFileSync(abs, "utf8"));
     for (const text of FEED_TEXTS) {
       if (code.includes(text)) offenders.push(`${rel} → ${text}`);
     }

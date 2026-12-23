@@ -34,6 +34,12 @@ const OPS_ENTRY = "ops.html";
 const EDITOR_ENTRY = "editor.html";
 
 const rel = (abs) => relative(APP, abs).split("\\").join("/");
+const STAGE_SRC = join(REPO_ROOT, "packages", "stage", "src");
+/** 模块图跨 live / stage 两棵树；归一到各自的 src/** 口径（判「共享令牌、不共享 DOM」用） */
+const srcRel = (abs) => {
+  if (!rel(abs).startsWith("..")) return rel(abs);
+  return "src/" + relative(STAGE_SRC, abs).split("\\").join("/");
+};
 const read = (abs) => readFileSync(abs, "utf8");
 
 /** ops.ts 无外部依赖，可直接在 Node 侧渲染（与 frame-static.test.mjs 同一手法） */
@@ -72,6 +78,7 @@ function switchHits(text) {
 // ---------------------------------------------------------------- 模块图
 
 const LOCAL_SPEC = /^\.{1,2}\//;
+const STAGE_SPEC = "@soforge/live-layout-stage/";
 /** 覆盖 `import "./x.css"`、`import { … } from "./x.ts"`、`export * from "./x.js"` 三种形制 */
 const SPEC_RE = /(?:\bfrom|\bimport)\s*["']([^"']+)["']/g;
 
@@ -100,7 +107,11 @@ function entryScripts(htmlAbs) {
   return out;
 }
 
-/** 从一枚 HTML 入口出发，沿相对说明符跟到闭包；bare 说明符（@soforge/live-layout-shared）不算成本地图 */
+/**
+ * 从一枚 HTML 入口出发，沿相对说明符与 `@soforge/live-layout-stage/` 包 specifier 跟到闭包；
+ * 其它 bare 说明符（@soforge/live-layout-shared）不算成本地图。P1 抽包后上屏/共享渲染核
+ * 分住 apps/live/src 与 packages/stage/src 两处，两支都要跟（否则模块图在入口文件处失血）。
+ */
 function moduleGraph(htmlAbs) {
   const seen = new Set();
   const unresolved = [];
@@ -112,8 +123,12 @@ function moduleGraph(htmlAbs) {
     seen.add(file);
     for (const m of read(file).matchAll(SPEC_RE)) {
       const spec = m[1];
-      if (!LOCAL_SPEC.test(spec)) continue;
-      const target = resolveLocal(file, spec);
+      const isLocal = LOCAL_SPEC.test(spec);
+      const isStage = spec.startsWith(STAGE_SPEC);
+      if (!isLocal && !isStage) continue;
+      const target = isStage
+        ? resolveLocal(join(STAGE_SRC, "_"), "./" + spec.slice(STAGE_SPEC.length))
+        : resolveLocal(file, spec);
       if (!target) {
         unresolved.push(`${rel(file)} → ${spec}`);
         continue;
@@ -126,7 +141,7 @@ function moduleGraph(htmlAbs) {
 
 /** 共享的「越界模块」收集器：命中前缀即报，用于「本机层不引用上屏渲染模块」那条 */
 function forbiddenModules(files, prefixes) {
-  return files.map(rel).filter((r) => prefixes.some((p) => r.startsWith(p)));
+  return files.map(srcRel).filter((r) => prefixes.some((p) => r.startsWith(p)));
 }
 
 /** 入口声明：只认行首（可缩进）的 `input: { … }`，注释里提到 input 不会被当成声明 */
@@ -263,7 +278,7 @@ test("本机层不引用观众可见层的渲染模块：共享令牌、不共�
     graph.files.length >= 3,
     `ops 模块图只有 ${graph.files.length} 个文件，解析器不像在工作`,
   );
-  const shared = graph.files.map(rel).filter((r) => r.startsWith("src/tokens/tokens.css"));
+  const shared = graph.files.map(srcRel).filter((r) => r.startsWith("src/tokens/tokens.css"));
   assert.deepEqual(
     shared,
     ["src/tokens/tokens.css"],

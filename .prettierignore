@@ -8,7 +8,7 @@ coverage/
 docs/
 
 # 生成物：由 npm run gen（scripts/generate.mjs）从 packages/shared 令牌与字段表生成
-apps/live/src/tokens/tokens.css
+packages/stage/src/tokens/tokens.css
 config/overlay.config.example.json
 config/secrets.example.json
 # 契约件同口径：JSON.stringify 的两空格折行就是产物的形制，prettier 会把短数组折成多行，

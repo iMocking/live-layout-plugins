@@ -2,7 +2,7 @@
  * T-1.3 / T-1.8 · 自有源码的静态闸门（REQ-4 / REQ-14 / DEC-5 / AC-A-34 前置）
  *
  * 覆盖三件事，且每一件都配「植入反例」自证会红：
- *  1. 颜色字面量只允许出现在生成的 apps/live/src/tokens/tokens.css
+ *  1. 颜色字面量只允许出现在生成的 packages/stage/src/tokens/tokens.css
  *     （仓库 lint 与这里共用 @soforge/live-layout-shared/dev 的 colorLiteralHits）；
  *  2. 常驻循环 —— 动画侧六种形态（长写 / 驼峰 / 简写 / SMIL 两个标签 / 重复计数属性 / RAF）
  *     取自 @soforge/live-layout-shared/dev 的 resident-infinite-animation；定时器 + RAF 的**浏览器面**
@@ -12,8 +12,8 @@
  *  3. 竖屏表述（关键词一律运行时拼接，避免本文件被仓库竖屏规则判红）
  *     与 CRLF/BOM 字节检查。
  *
- * 扫描对象仅限实现文件（src/** + 两个 HTML 入口）；本测试目录不在
- * implFiles() 里，否则自己的反例弹药会把自己判红 —— 与仓库 lint 对
+ * 扫描对象仅限实现文件（apps/live/src/** + packages/stage/src/** + vite input 声明的 HTML 入口）；
+ * 测试目录不在 implFiles() 里，否则自己的反例弹药会把自己判红 —— 与仓库 lint 对
  * 豁免的处理口径一致。
  */
 import { test } from "node:test";
@@ -25,8 +25,10 @@ import { tmpdir } from "node:os";
 import { SCAN_RULES, colorLiteralHits, lineMatches } from "@soforge/live-layout-shared/dev";
 
 const OVERLAY = fileURLToPath(new URL("../", import.meta.url));
-/** 仓库颜色豁免名单里 overlay 侧唯一的那份生成物 */
-const TOKENS_REL = "apps/live/src/tokens/tokens.css";
+/** P1：共享渲染核搬进 packages/stage，浏览器实现面分住两棵树 */
+const STAGE = join(OVERLAY, "..", "..", "packages", "stage");
+/** 仓库颜色豁免名单里浏览器实现侧唯一的那份生成物 */
+const TOKENS_REL = "packages/stage/src/tokens/tokens.css";
 const TEXT_EXT = new Set([".ts", ".css", ".mjs", ".html", ".json"]);
 
 /**
@@ -51,24 +53,28 @@ function entryHtmlNames() {
   return names;
 }
 
-/** 收集 apps/live 的实现文件（src/** + vite input 声明的全部 HTML 入口），返回 {abs, rel, text} */
+/**
+ * 收集实现文件：apps/live/src/**、packages/stage/src/** 与 vite input 声明的全部 HTML 入口，
+ * 返回 {abs, rel, text}。扫描根从 1 处扩到 3 处（P1 抽包；不扫任何 test/ 目录）。
+ */
 function implFiles() {
   const out = [];
-  const push = (abs) =>
+  const push = (root, relPrefix, abs) =>
     out.push({
       abs,
-      rel: ("apps/live/" + abs.slice(OVERLAY.length).split("\\").join("/")).replace(/\/\//g, "/"),
+      rel: (relPrefix + abs.slice(root.length).split("\\").join("/")).replace(/\/\//g, "/"),
       text: readFileSync(abs, "utf8"),
     });
-  const walk = (dir) => {
+  const walk = (root, relPrefix, dir) => {
     for (const ent of readdirSync(dir, { withFileTypes: true })) {
       const abs = join(dir, ent.name);
-      if (ent.isDirectory()) walk(abs);
-      else if (TEXT_EXT.has(ent.name.slice(ent.name.lastIndexOf(".")))) push(abs);
+      if (ent.isDirectory()) walk(root, relPrefix, abs);
+      else if (TEXT_EXT.has(ent.name.slice(ent.name.lastIndexOf(".")))) push(root, relPrefix, abs);
     }
   };
-  walk(join(OVERLAY, "src"));
-  for (const h of entryHtmlNames()) push(join(OVERLAY, h));
+  walk(OVERLAY, "apps/live/", join(OVERLAY, "src"));
+  walk(STAGE, "packages/stage/", join(STAGE, "src"));
+  for (const h of entryHtmlNames()) push(OVERLAY, "apps/live/", join(OVERLAY, h));
   return out;
 }
 
@@ -108,7 +114,7 @@ function animHitsInText(text) {
 /**
  * 常驻循环：**同样取共享规则表里的那一条**（browser-resident-loop，2026-12-15 并表）。
  * 它过去是本文件唯一一份「本地私有清单」，理由是仓库级禁令会把 apps/gateway 的 Node 心跳
- * 判成假红；现在仓库扫描按 **browser 档**（apps/live/src/**）分面，网关不在射程内，
+ * 判成假红；现在仓库扫描按 **browser 档**（apps/live/src/** 与 packages/stage/src/**）分面，网关不在射程内，
  * 于是谓词回到共享表，本文件只负责把同一谓词跑在 implFiles() 这个**更宽**的面上
  * （入口清单按上面 entryHtmlNames() 从 vite 的 input 派生），不再维护第二份清单。
  */
@@ -136,7 +142,7 @@ test("反例：颜色闸门会红 —— 同一行色值换到豁免外的文件
   // 运行时拼出 # + 六位十六进制，防止本文件源码带字面量
   const bomb = ["fill: ", "#", "35", "E0", "F2", ";"].join("");
   assert.deepEqual(colorLiteralHits(TOKENS_REL, bomb), [], "tokens.css 在豁免名单内（仓库口径）");
-  const flagged = colorLiteralHits("apps/live/src/styles/base.css", bomb);
+  const flagged = colorLiteralHits("packages/stage/src/styles/base.css", bomb);
   assert.ok(flagged.length >= 1, "同一行挪出豁免名单必须报 —— 闸门可红自证");
 });
 

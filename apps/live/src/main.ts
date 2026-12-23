@@ -14,20 +14,20 @@
  *
  * 样式一律走生成的 CSS 自定义属性；本文件不写任何颜色字面量（REQ-4，由测试扫描断言）。
  */
-import "./tokens/tokens.css";
-import "./styles/base.css";
-import "./frame/frame.css";
-import "./hud/hud.css";
-import "./debug/debug.css";
-import "./classic/classic.css";
+import "@soforge/live-layout-stage/tokens/tokens.css";
+import "@soforge/live-layout-stage/styles/base.css";
+import "@soforge/live-layout-stage/frame/frame.css";
+import "@soforge/live-layout-stage/hud/hud.css";
+import "@soforge/live-layout-stage/debug/debug.css";
+import "@soforge/live-layout-stage/classic/classic.css";
 import { ENVELOPE_VERSION, HUD_SLOTS, TOKENS } from "@soforge/live-layout-shared";
 import type { SlotName } from "@soforge/live-layout-shared";
-import { parseFlags } from "./debug/debug.ts";
-import { resolveGatewayUrl } from "./link/endpoint.ts";
-import { createLinkClient } from "./link/client.ts";
-import { createStore } from "./link/store.ts";
-import { createStageRenderer } from "./theme/stage.ts";
-import { applyLetterbox } from "./letterbox.ts";
+import { parseFlags } from "@soforge/live-layout-stage/debug/debug.ts";
+import { resolveGatewayUrl } from "@soforge/live-layout-stage/link/endpoint.ts";
+import { createLinkClient } from "@soforge/live-layout-stage/link/client.ts";
+import { createStore } from "@soforge/live-layout-stage/link/store.ts";
+import { createStageRenderer } from "@soforge/live-layout-stage/theme/stage.ts";
+import { applyLetterbox } from "@soforge/live-layout-stage/letterbox.ts";
 
 /** 供 HUD 组件使用：槽位名 → 令牌组合出的包围盒（docs/02 §5：槽位表是数据） */
 export const slotsForMount: typeof HUD_SLOTS = HUD_SLOTS;

@@ -21,11 +21,13 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_PORTS, gatewayWsUrl } from "@soforge/live-layout-shared";
 
-const APP = fileURLToPath(new URL("../", import.meta.url));
-const REPO_ROOT = resolve(APP, "..", "..");
+const STAGE = fileURLToPath(new URL("../", import.meta.url));
+const REPO_ROOT = resolve(STAGE, "..", "..");
+const APP = join(REPO_ROOT, "apps", "live");
 const DIST = join(REPO_ROOT, "dist", "overlay");
+const INJECT_PATH = join(STAGE, "src", "vite", "gateway-inject.ts");
 
-const inject = await import(new URL("../gateway-inject.ts", import.meta.url).href);
+const inject = await import(new URL("../src/vite/gateway-inject.ts", import.meta.url).href);
 const endpoint = await import(new URL("../src/link/endpoint.ts", import.meta.url).href);
 
 const CONFIG_PATH = join(APP, "vite.config.ts");
@@ -88,7 +90,10 @@ test("注入位与运行期解析闭环：同一个串经 resolveGatewayUrl 原�
   const { endpoint: url, tag } = inject.gatewayInjection({});
   // 全局名与 endpoint.ts 的 declare 同源（改一处就红：注入位会变成无人读的空位）
   assert.equal(inject.GATEWAY_GLOBAL, "__LH_GATEWAY__");
-  assert.equal(read(join(APP, "src/link/endpoint.ts")).includes(inject.GATEWAY_GLOBAL), true);
+  assert.equal(
+    read(join(STAGE, "src", "link", "endpoint.ts")).includes(inject.GATEWAY_GLOBAL),
+    true,
+  );
   // 注入的是完整地址（含 /ws），且不会被 withPath 再补一次 /ws——那是网关横幅的已知坑
   assert.equal(url.endsWith("/ws"), true);
   assert.equal(endpoint.resolveGatewayUrl("", url), url, "注入值经运行期解析后变了形");
@@ -113,9 +118,9 @@ test("注入位与运行期解析闭环：同一个串经 resolveGatewayUrl 原�
     `\\bWSPath\\s*=\\s*"([^"]+)"`,
   );
   const clientPath = decl(
-    read(join(APP, "src/link/endpoint.ts")),
+    read(join(STAGE, "src", "link", "endpoint.ts")),
     "WS_PATH",
-    "src/link/endpoint.ts",
+    "packages/stage/src/link/endpoint.ts",
   );
   assert.equal(clientPath, goPath, "overlay 拼接的路径与 Go 网关拒升级用的路径分叉了");
   assert.equal(PACK.transport.paths.ws, goPath, "契约件 transport.paths.ws 与 Go 常量分叉");
@@ -255,11 +260,7 @@ test("产物面：各入口 HTML 都带上注入行，且排在模块脚本之�
   const expected = inject.gatewayInjection(process.env).tag;
   // 新鲜度的分母必须含**全部入口源**：只比 vite.config.ts / gateway-inject.ts 时，单改
   // `ops.html` 不会让下面的「注入位次早于模块脚本」「CR=0」响——它们会拿旧产物判绿。
-  const sources = [
-    CONFIG_PATH,
-    join(APP, "gateway-inject.ts"),
-    ...entryHtmlNames().map((n) => join(APP, n)),
-  ];
+  const sources = [CONFIG_PATH, INJECT_PATH, ...entryHtmlNames().map((n) => join(APP, n))];
   const newestSource = Math.max(...sources.map((f) => statSync(f).mtimeMs));
   for (const name of entryHtmlNames()) {
     const abs = join(DIST, name);
@@ -286,12 +287,12 @@ test("产物面：各入口 HTML 都带上注入行，且排在模块脚本之�
 
 test("注入串不含任何开发端口字面的第二份抄写（端口只来自 ports.ts）", () => {
   // 配置侧两个文件都不许出现 5173/5310 这类字面：值只能取自共享表。
-  // `src/` 那一面由 apps/live/test/link.test.mjs 的同名谓词管（那边剥注释后扫），这里不重复。
+  // `src/` 那一面由 packages/stage/test/link.test.mjs 的同名谓词管（那边剥注释后扫），这里不重复。
   const literals = [/\b5173\b/, /\b5174\b/, /\b5310\b/, /\b5311\b/];
-  for (const rel of ["vite.config.ts", "gateway-inject.ts"]) {
-    const text = read(join(APP, rel));
+  for (const abs of [CONFIG_PATH, INJECT_PATH]) {
+    const text = read(abs);
     for (const re of literals) {
-      assert.equal(re.test(text), false, `${rel} 出现开发端口字面 ${re}：端口表被抄了第二份`);
+      assert.equal(re.test(text), false, `${abs} 出现开发端口字面 ${re}：端口表被抄了第二份`);
     }
   }
   // 反例：谓词确实抓得到（否则「没有抄写」是恒真）

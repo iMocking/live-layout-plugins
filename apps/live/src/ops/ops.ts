@@ -5,7 +5,7 @@
  *  1. **物理分区**：ops 是独立 HTML 入口，与观众可见层主页不共享 DOM。因此这里的节点全部
  *     带 `lh-ops` 前缀 + 根标记 `data-lh-surface="ops"`——这两枚标记**只许**出现在本机层，
  *     上屏入口与上屏模块图命中数必须为 0（机检见 apps/live/test/ops-entry.test.mjs）。
- *     共享的是令牌与槽位表（../tokens/tokens.css 由 packages/shared 生成），不是 DOM。
+ *     共享的是令牌与槽位表（@soforge/live-layout-stage/tokens/tokens.css 由 packages/shared 生成），不是 DOM。
  *  2. **来源门 ≠ 分区门**（DEC-44 登记的代价）：同端口下 overlay 页与 ops 页在网关
  *     loopback.ts 的 CONFIG_WRITE_ORIGINS 里是同一个源，来源门只挡「同机的另一个网页」，
  *     挡不住也**不需要**区分这两个页面——分区由入口与产物保证。

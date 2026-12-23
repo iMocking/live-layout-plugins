@@ -13,7 +13,7 @@
  * - 零网络、零数据、零动画（与主页同纪律）。
  */
 import { TOKENS } from "@soforge/live-layout-shared";
-import { CANVAS, CENTER, INSET, SAFE, fmt } from "../geometry.ts";
+import { CANVAS, CENTER, INSET, SAFE, fmt } from "@soforge/live-layout-stage/geometry.ts";
 
 /** 边框厚度 = 线宽顶档 × 2；角缺口边长 = 安全区横向内缩的 5/3（160，肉眼可读且留足透明区） */
 export const BAR = TOKENS.lineWidth.frame * 2;

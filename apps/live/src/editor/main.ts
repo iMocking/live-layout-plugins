@@ -19,7 +19,7 @@
  * 本页是独立入口 `editor.html`，与上屏页 `index.html` 物理分离；主题校验器（theme.ts）
  * 只打在这里，不进上屏面的产物（bundle-purity 的播出面预算与禁集都靠这条边界）。
  */
-import "../tokens/tokens.css";
+import "@soforge/live-layout-stage/tokens/tokens.css";
 import "./editor.css";
 import {
   HUD_SLOTS,
@@ -65,9 +65,9 @@ import {
   type ThemeConfig,
   type ThemeRegionKey,
 } from "@soforge/live-layout-shared/theme";
-import { MAIN_RECT, SAFE } from "../geometry.ts";
-import { resolveGatewayUrl } from "../link/endpoint.ts";
-import { createLinkClient, type LinkClient } from "../link/client.ts";
+import { MAIN_RECT, SAFE } from "@soforge/live-layout-stage/geometry.ts";
+import { resolveGatewayUrl } from "@soforge/live-layout-stage/link/endpoint.ts";
+import { createLinkClient, type LinkClient } from "@soforge/live-layout-stage/link/client.ts";
 import {
   assetQuota,
   baseResolved,

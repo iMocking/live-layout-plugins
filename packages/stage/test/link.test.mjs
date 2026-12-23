@@ -22,7 +22,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   ENVELOPE_VERSION,
@@ -32,6 +32,7 @@ import {
 import { resolveTheme } from "@soforge/live-layout-shared/theme";
 
 const SRC = new URL("../src/", import.meta.url);
+const LIVE_SRC = new URL("../../../apps/live/src/", import.meta.url);
 const overlay = await import(new URL("compose.ts", SRC).href);
 const hud = await import(new URL("hud/hud.ts", SRC).href);
 const feed = await import(new URL("feed/feed.ts", SRC).href);
@@ -40,7 +41,12 @@ const bindMod = await import(new URL("link/bind.ts", SRC).href);
 const clientMod = await import(new URL("link/client.ts", SRC).href);
 const endpoint = await import(new URL("link/endpoint.ts", SRC).href);
 
-const read = (rel) => readFileSync(fileURLToPath(new URL(rel, SRC)), "utf8");
+/** P1：运行面分住 stage 与 live 两处，先查 stage 再回落 live（live-only 文件：main / probe / ops / preview / editor） */
+const read = (rel) => {
+  const stage = fileURLToPath(new URL(rel, SRC));
+  const abs = existsSync(stage) ? stage : fileURLToPath(new URL(rel, LIVE_SRC));
+  return readFileSync(abs, "utf8");
+};
 /** 源码面判定要先剥注释：注释里的词面不是代码里的行为（也避免自污染） */
 const stripComments = (text) =>
   text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");

@@ -509,7 +509,10 @@ function launchersFamily() {
   const entries = parseOverlayEntries(viteText);
   // 角色表随 launch 面进 Go（cmd/lh-dev/main.go），生成器从那份现读而不是从已退出运行期的 .mjs
   const goDev = readFileSync(join(REPO_ROOT, "cmd/lh-dev/main.go"), "utf8");
-  const injectText = readFileSync(join(REPO_ROOT, "apps/live/gateway-inject.ts"), "utf8");
+  const injectText = readFileSync(
+    join(REPO_ROOT, "packages/stage/src/vite/gateway-inject.ts"),
+    "utf8",
+  );
   const roleKeys = extractRoleKeys(goDev);
   const unknown = entries.map((e) => e.file).filter((f) => !roleKeys.includes(f));
   if (unknown.length > 0) {
@@ -621,8 +624,16 @@ function launchersFamily() {
       ],
     },
     envKeys: {
-      gatewayPort: extractEnvKey(injectText, "GATEWAY_PORT_ENV", "apps/live/gateway-inject.ts"),
-      gatewayGlobal: extractEnvKey(injectText, "GATEWAY_GLOBAL", "apps/live/gateway-inject.ts"),
+      gatewayPort: extractEnvKey(
+        injectText,
+        "GATEWAY_PORT_ENV",
+        "packages/stage/src/vite/gateway-inject.ts",
+      ),
+      gatewayGlobal: extractEnvKey(
+        injectText,
+        "GATEWAY_GLOBAL",
+        "packages/stage/src/vite/gateway-inject.ts",
+      ),
       forbiddenSwitch: ["LH_GATEWAY_DISABLED"],
       forbiddenNote: "注入位不许有「关掉网关」的开关：那条口子会让 gateway-inject 的判据变成可选",
     },
@@ -1428,7 +1439,7 @@ export function buildContractPack() {
           "packages/shared（@soforge/live-layout-shared/server）",
           "apps/live/vite.config.ts 的 input 表（入口清单的唯一来源）",
           "scripts/lib/dev.mjs（dev 旗标与 splitArgs 形制）+ cmd/lh-dev/main.go（角色表）+ internal/launch（账本、指纹）",
-          "apps/live/gateway-inject.ts（注入位的 env 键名）",
+          "packages/stage/src/vite/gateway-inject.ts（注入位的 env 键名）",
         ],
         pinNote:
           "落表族按切换前的现盘读数冻结；switch-3 起由 Go 侧 go test 对账（contract_pack_test.go 与各包 pack 对齐测试），TS 那棵树保留一个评审周期",

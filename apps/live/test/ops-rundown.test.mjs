@@ -33,8 +33,13 @@ const REPO_ROOT = join(APP, "..", "..");
 const DIST = join(REPO_ROOT, "dist", "overlay");
 const norm = (p) => p.split(sep).join("/");
 
+const STAGE_SRC = join(REPO_ROOT, "packages", "stage", "src");
 const srcUrl = (rel) => new URL(`../src/${rel}`, import.meta.url).href;
-const readSrc = (rel) => readFileSync(join(SRC, rel), "utf8");
+const stageUrl = (rel) => new URL(`../../../packages/stage/src/${rel}`, import.meta.url).href;
+const readSrc = (rel) => {
+  const live = join(SRC, rel);
+  return readFileSync(existsSync(live) ? live : join(STAGE_SRC, rel), "utf8");
+};
 const readRepo = (rel) => readFileSync(join(REPO_ROOT, rel), "utf8");
 /** 源码面判定一律剥注释：注释里的词面不是代码里的行为（同 link.test.mjs 的口径） */
 const stripComments = (text) =>
@@ -46,7 +51,7 @@ const panelsMod = await import(srcUrl("ops/panels.ts"));
 const collectMod = await import(srcUrl("ops/collect.ts"));
 const opsShellMod = await import(srcUrl("ops/ops.ts"));
 const feedlistMod = await import(srcUrl("ops/feedlist.ts"));
-const composeMod = await import(srcUrl("compose.ts"));
+const composeMod = await import(stageUrl("compose.ts"));
 
 const PACK = JSON.parse(readRepo("contract/gateway-v1.json"));
 const RUNDOWN_TIME_RE = new RegExp(PACK.events.rundownTime.pattern);
@@ -920,11 +925,19 @@ function walkFiles(dir) {
   return out;
 }
 
-/** 观众可见层的源码面：src 下除 src/ops/ 之外的一切（含 styles / hud / frame / feed / link / main） */
+/**
+ * 观众可见层的源码面：apps/live/src 下除 src/ops/ 之外的一切 + packages/stage/src 全部
+ * （P1 抽包后 styles / hud / frame / feed / link 等共享渲染核都在 stage）。
+ */
 function viewerSourceFiles() {
-  return walkFiles(SRC)
-    .map((abs) => norm(abs).slice(APP.length))
-    .filter((rel) => !rel.startsWith("src/ops/"));
+  const live = walkFiles(SRC)
+    .map((abs) => ({ abs, rel: norm(abs).slice(APP.length) }))
+    .filter((x) => !x.rel.startsWith("src/ops/"));
+  const stage = walkFiles(STAGE_SRC).map((abs) => ({
+    abs,
+    rel: "packages/stage" + norm(abs).slice(STAGE_SRC.length),
+  }));
+  return [...live, ...stage];
 }
 
 /** 一枚产物 HTML 实际装载的 asset（脚本 + modulepreload + 样式），按引用图算不猜文件名 */
@@ -962,13 +975,13 @@ test("清单文本与面板节点在观众可见层源码面 0 命中（T-2.2 �
   const files = viewerSourceFiles();
   assert.ok(files.length >= 16, `上屏源码面只扫到 ${files.length} 个文件，枚举已失效`);
   assert.equal(
-    files.some((rel) => rel.startsWith("src/ops/")),
+    files.some((f) => f.rel.startsWith("src/ops/")),
     false,
     "src/ops 没被排除（扫错面）",
   );
   const offenders = [];
-  for (const rel of files) {
-    const code = stripComments(readFileSync(join(APP, rel), "utf8"));
+  for (const { abs, rel } of files) {
+    const code = stripComments(readFileSync(abs, "utf8"));
     for (const text of PANEL_TEXTS) {
       if (code.includes(text)) offenders.push(`${rel} → ${text}`);
     }

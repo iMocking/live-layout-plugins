@@ -29,6 +29,7 @@ import {
 } from "@soforge/live-layout-shared/theme";
 
 const SRC = new URL("../src/", import.meta.url);
+const LIVE_SRC = new URL("../../../apps/live/src/", import.meta.url);
 const compose = await import(new URL("compose.ts", SRC).href);
 const classic = await import(new URL("classic/classic.ts", SRC).href);
 const runtime = await import(new URL("theme/runtime.ts", SRC).href);
@@ -36,8 +37,8 @@ const stageMod = await import(new URL("theme/stage.ts", SRC).href);
 const storeMod = await import(new URL("link/store.ts", SRC).href);
 const bindMod = await import(new URL("link/bind.ts", SRC).href);
 const hud = await import(new URL("hud/hud.ts", SRC).href);
-const draftMod = await import(new URL("editor/draft.ts", SRC).href);
-const imageMod = await import(new URL("editor/image.ts", SRC).href);
+const draftMod = await import(new URL("editor/draft.ts", LIVE_SRC).href);
+const imageMod = await import(new URL("editor/image.ts", LIVE_SRC).href);
 const geometry = await import(new URL("geometry.ts", SRC).href);
 
 /* ------------------------------------------------------------------ *

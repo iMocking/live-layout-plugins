@@ -13,10 +13,10 @@
  * 本文件仍不 fetch `/status`：被拒来源计数（顶栏 `data-lh-ops="rejected"`）的唯一可消费源是
  * 那个只读端点，归 T-2.7（理由写在 panels.ts 文件头，本棒不自行发明口径）。
  */
-import "../tokens/tokens.css";
+import "@soforge/live-layout-stage/tokens/tokens.css";
 import "./ops.css";
-import { createLinkClient } from "../link/client.ts";
-import { resolveGatewayUrl } from "../link/endpoint.ts";
+import { createLinkClient } from "@soforge/live-layout-stage/link/client.ts";
+import { resolveGatewayUrl } from "@soforge/live-layout-stage/link/endpoint.ts";
 import { createOpsCollector } from "./collect.ts";
 import type { OpsRoot } from "./dom.ts";
 import { mountOps } from "./ops.ts";

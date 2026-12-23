@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import { DEFAULT_PORTS, LOOPBACK_HOST } from "@soforge/live-layout-shared";
-import { gatewayInjection } from "./gateway-inject.ts";
+import { gatewayInjection } from "@soforge/live-layout-stage/vite/gateway-inject.ts";
 
 // base 构建期可配（REQ-30 / DEC-23）：npm run build:overlay -- --base=/overlay/ 或 OVERLAY_BASE=/overlay/
 const base = process.env.OVERLAY_BASE ?? "/";
@@ -11,8 +11,8 @@ const base = process.env.OVERLAY_BASE ?? "/";
  * 一行 `<script>`；值随**当时的构建环境** `LH_GATEWAY_PORT`，端口本身取自 packages/shared/ports.ts。
  * 覆盖通道只在 dev 侧自动接上：`--gateway-port` 由 scripts/dev.mjs 转成该环境变量，而
  * `npm run build:overlay` 不带它——静态托管要指向别的端口，得在构建时显式给 env，否则注入的是默认值
- * （两侧通道是否分叉由 apps/live/test/gateway-inject.test.mjs 按现状锁住；形制与优先级见
- *  apps/live/gateway-inject.ts）。
+ * （两侧通道是否分叉由 packages/stage/test/gateway-inject.test.mjs 按现状锁住；形制与优先级见
+ *  packages/stage/src/vite/gateway-inject.ts）。
  * 注入的是**默认值**：`resolveGatewayUrl` 里查询参数 `?gw=` 压过它，运维手写不会被静默忽略。
  */
 const gateway = gatewayInjection(process.env);
@@ -24,7 +24,7 @@ const HEAD_ANCHOR = "<head>";
  * 钩子返回**字符串**（自己按锚点插一行），不用 vite 的 tag 描述符：实测 vite 7.3.8 走
  * `injectTo: "head-prepend"` 时会把注入串在锚点处展开成 `<<script>…></<script>…>>`，
  * 产物 HTML 的结构直接被破坏（一次构建就能看出来，但没人想在产物里读到它）。
- * 自插的代价是锚点形制成了判据的一部分 —— 由 apps/live/test/gateway-inject.test.mjs 锁住。
+ * 自插的代价是锚点形制成了判据的一部分 —— 由 packages/stage/test/gateway-inject.test.mjs 锁住。
  */
 function injectGatewayEndpoint(): Plugin {
   return {

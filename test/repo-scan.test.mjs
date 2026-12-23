@@ -29,7 +29,7 @@ import {
 } from "@soforge/live-layout-shared/dev";
 import { isBuildOutput, isLocalOnly } from "../scripts/lib/repo.mjs";
 import {
-  BROWSER_SURFACE_PREFIX,
+  BROWSER_SURFACE_PREFIXES,
   isBrowserSurface,
   scanRepo,
   scanText,
@@ -392,7 +392,7 @@ test("豁免只给规则表自己的源码，普通源码同样本照样红", ()
  */
 const ANIM_RULE = ["resident", "infinite", "animation"].join("-");
 const INFINITE_WORD = ["inf", "inite"].join("");
-/** DEC-73 唯一常驻动画声明（与 apps/live/src/hud/hud.css 逐字一致） */
+/** DEC-73 唯一常驻动画声明（与 packages/stage/src/hud/hud.css 逐字一致） */
 const MARQUEE_DECL = [
   "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear ",
   INFINITE_WORD,
@@ -445,7 +445,7 @@ test("DEC-73 精确条带放行：唯一轨道声明不红，改时长 / 改曲�
     [],
     `${ANIM_RULE} 的 DEC-73 例外只许走精确声明条带，不许加豁免文件`,
   );
-  const target = "apps/live/src/hud/hud.css";
+  const target = "packages/stage/src/hud/hud.css";
   const animHits = (text) =>
     scanText(text, { scopes: ["source"], file: target }).filter((h) => h.ruleId === ANIM_RULE);
   const allowed = `.lh-ticker-track {\n  ${MARQUEE_DECL}\n}\n`;
@@ -500,7 +500,7 @@ test("var 回落色值闸门：形制变红、合法回落不误报，颜色豁�
   // 红证 1：普通 CSS 声明里，颜色函数套了一个带 HEX 回落的 var
   const css = scanText(`.lh-line { stroke: ${FAKE_FALLBACK}; }\n`, {
     scopes: [...rule.scopes],
-    file: "apps/live/src/frame/frame.css",
+    file: "packages/stage/src/frame/frame.css",
   });
   assert.ok(
     css.some((h) => h.ruleId === VAR_FALLBACK_RULE),
@@ -511,7 +511,7 @@ test("var 回落色值闸门：形制变红、合法回落不误报，颜色豁�
   // 那条只管「色值出现在哪儿」，这条管「色值待在回落位上、整条声明静默失效」。
   const gen = scanText(`  --lh-frame-stroke: ${FAKE_FALLBACK};\n`, {
     scopes: ["generated", "source"],
-    file: "apps/live/src/tokens/tokens.css",
+    file: "packages/stage/src/tokens/tokens.css",
   }).filter((h) => h.ruleId === VAR_FALLBACK_RULE);
   assert.equal(gen.length, 1, `生成物里的回落形制也必须报，实测 ${gen.length} 处`);
 
@@ -525,7 +525,7 @@ test("var 回落色值闸门：形制变红、合法回落不误报，颜色豁�
     assert.deepEqual(
       scanText(`${benign}\n`, {
         scopes: [...rule.scopes],
-        file: "apps/live/src/hud/hud.css",
+        file: "packages/stage/src/hud/hud.css",
       }).filter((h) => h.ruleId === VAR_FALLBACK_RULE),
       [],
       `合法写法被误判：${benign}`,
@@ -548,11 +548,13 @@ test("浏览器面常驻循环闸门：按档位生效，网关心跳靠分档�
   );
 
   // 分档口径：browser 是附加档，不替换 source
-  assert.equal(BROWSER_SURFACE_PREFIX, "apps/live/src/");
+  assert.deepEqual([...BROWSER_SURFACE_PREFIXES], ["apps/live/src/", "packages/stage/src/"]);
   assert.equal(isBrowserSurface("apps/live/src/main.ts"), true);
+  assert.equal(isBrowserSurface("packages/stage/src/hud/hud.css"), true);
   assert.equal(isBrowserSurface("apps/gateway/src/server.ts"), false);
   assert.equal(isBrowserSurface("apps/live/test/lint-scan.test.mjs"), false);
-  const cssScopes = scopesOf("apps/live/src/hud/hud.css", "x");
+  assert.equal(isBrowserSurface("packages/stage/test/link.test.mjs"), false);
+  const cssScopes = scopesOf("packages/stage/src/hud/hud.css", "x");
   assert.ok(
     cssScopes.includes("browser") && cssScopes.includes("source"),
     JSON.stringify(cssScopes),
@@ -623,9 +625,10 @@ test("var 回落闸门补形制：带空白的 HEX 回落与具名色回落都�
   const rule = SCAN_RULES.find((r) => r.id === VAR_FALLBACK_RULE);
   assert.ok(rule, `规则表里找不到 ${VAR_FALLBACK_RULE}`);
   const caught = (text) =>
-    scanText(`${text}\n`, { scopes: [...rule.scopes], file: "apps/live/src/hud/hud.css" }).some(
-      (h) => h.ruleId === VAR_FALLBACK_RULE,
-    );
+    scanText(`${text}\n`, {
+      scopes: [...rule.scopes],
+      file: "packages/stage/src/hud/hud.css",
+    }).some((h) => h.ruleId === VAR_FALLBACK_RULE);
 
   // 红证 1：同一条 HEX 回落，只是括号后带空白，也必须报（旧谓词整条漏判 = 零成本绕过）
   assert.equal(caught(FAKE_FALLBACK_WS), true, `带空白的回落形制没被检出：${FAKE_FALLBACK_WS}`);
@@ -665,7 +668,7 @@ test("var 回落闸门补形制：带空白的 HEX 回落与具名色回落都�
     "",
   );
   assert.equal(
-    scanText(multiline, { scopes: [...rule.scopes], file: "apps/live/src/hud/hud.css" }).some(
+    scanText(multiline, { scopes: [...rule.scopes], file: "packages/stage/src/hud/hud.css" }).some(
       (h) => h.ruleId === VAR_FALLBACK_RULE,
     ),
     false,
@@ -691,7 +694,7 @@ test("具名色名单同源：var 回落与 CSS 具名色用同一套词（名�
 test("色值允许名单本身被锁住：两处且只有两处（评审 F 项）", () => {
   assert.deepEqual(
     [...COLOR_LITERAL_ALLOW],
-    ["packages/shared/src/tokens.ts", "apps/live/src/tokens/tokens.css"],
+    ["packages/shared/src/tokens.ts", "packages/stage/src/tokens/tokens.css"],
     "名单是 colorLiteralHits 的**整文件**短路位：加一格等于给一个文件发免死牌，缩一格就打爆现盘",
   );
   // 短路确实按名单生效（否则上面只是在锁一个死常量）：同一行色值，名单内不报、名单外必报
@@ -702,7 +705,7 @@ test("色值允许名单本身被锁住：两处且只有两处（评审 F 项�
     "tokens.ts 在允许名单内（仓库口径）",
   );
   assert.ok(
-    colorLiteralHits("apps/live/src/hud/hud.css", bomb).length >= 1,
+    colorLiteralHits("packages/stage/src/hud/hud.css", bomb).length >= 1,
     "名单外的色值没被检出 —— 短路范围比名单大了",
   );
 });
@@ -716,7 +719,7 @@ test("色值闸门：只豁免令牌 RGB 通道派生的 rgba 形态（DEC-68）
   ];
   for (const line of benign) {
     assert.deepEqual(
-      colorLiteralHits("apps/live/src/hud/hud.css", `${line}\n`),
+      colorLiteralHits("packages/stage/src/hud/hud.css", `${line}\n`),
       [],
       `令牌通道派生的 rgba 被误判：${line}`,
     );
@@ -729,7 +732,7 @@ test("色值闸门：只豁免令牌 RGB 通道派生的 rgba 形态（DEC-68）
   ];
   for (const line of flagged) {
     assert.ok(
-      colorLiteralHits("apps/live/src/hud/hud.css", `${line}\n`).length >= 1,
+      colorLiteralHits("packages/stage/src/hud/hud.css", `${line}\n`).length >= 1,
       `非令牌通道的色值漏判：${line}`,
     );
   }
