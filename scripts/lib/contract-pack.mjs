@@ -1252,7 +1252,7 @@ function cliFamily() {
     roomProjectionKeys: ["idRef", "codeRef", "summary"],
     banner: { lines: BANNER_LINES, keys: ["ws", "status", "logs", "source"] },
     failurePayload: {
-      serveKeys: ["ok", "code", "reason", "host", "port"],
+      serveKeys: ["ok", "code", "reason"],
       okIsFalse: true,
       note: "失败只出这一份 JSON，不得再打启动横幅（否则 runner 误判成功）",
     },

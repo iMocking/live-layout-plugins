@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -35,6 +36,11 @@ type cliPack struct {
 		Lines []string `json:"lines"`
 		Keys  []string `json:"keys"`
 	} `json:"banner"`
+	FailurePayload struct {
+		ServeKeys []string `json:"serveKeys"`
+		OkIsFalse bool     `json:"okIsFalse"`
+		Note      string   `json:"note"`
+	} `json:"failurePayload"`
 	EntryLock struct {
 		Go struct {
 			File     string `json:"file"`
@@ -234,6 +240,50 @@ func TestPackCLIBannerAndStatusProjection(t *testing.T) {
 	sort.Strings(wantStates)
 	if !reflect.DeepEqual(stateValues, wantStates) {
 		t.Errorf("状态机三枚 = %v，契约件 %v", stateValues, p.States)
+	}
+}
+
+// TestPackCLIFailurePayloadKeys 把 `--serve` 失败路径真跑出来的 JSON 键集与契约件
+// `cli.failurePayload.serveKeys` 对账（DEC-81 欠账①：契约曾写 5 键含 host/port，实装只出 3 键）。
+// 只比键集不够——`ok` 必须真是布尔 false，且不依赖真实端口（失败由注入的 start 造出）。
+func TestPackCLIFailurePayloadKeys(t *testing.T) {
+	p := readCLIPack(t)
+	if !p.FailurePayload.OkIsFalse {
+		t.Error("契约件 cli.failurePayload.okIsFalse 应为 true")
+	}
+	var out bytes.Buffer
+	d := deps{
+		bootstrap: sampleBootstrap(),
+		start: func(transport.Options) (*transport.Server, *transport.StartFailure) {
+			return nil, &transport.StartFailure{
+				Code: transport.CodeBindRejected, Reason: "只允许环回地址", Host: "0.0.0.0", Port: 5310,
+			}
+		},
+	}
+	if code := run(d, []string{"--serve", "--host", "0.0.0.0"}, &out); code != 1 {
+		t.Fatalf("失败路径退出码 = %d，应为 1", code)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatalf("失败输出不是 JSON 对象：%q", out.String())
+	}
+	got := make([]string, 0, len(payload))
+	for k := range payload {
+		got = append(got, k)
+	}
+	want := append([]string{}, p.FailurePayload.ServeKeys...)
+	sort.Strings(got)
+	sort.Strings(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("失败 JSON 实际键集 = %v，契约件 cli.failurePayload.serveKeys = %v（契约漂移：改契约跟实装，别给实装凑键）", got, want)
+	}
+	rawOK, hasOK := payload["ok"]
+	if !hasOK {
+		t.Fatal("失败 JSON 缺 ok 键")
+	}
+	var ok bool
+	if err := json.Unmarshal(rawOK, &ok); err != nil || ok {
+		t.Errorf("失败 JSON 的 ok 必须为布尔 false，实得 %s", rawOK)
 	}
 }
 

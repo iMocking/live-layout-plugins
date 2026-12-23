@@ -3865,9 +3865,7 @@
       "serveKeys": [
         "ok",
         "code",
-        "reason",
-        "host",
-        "port"
+        "reason"
       ],
       "okIsFalse": true,
       "note": "失败只出这一份 JSON，不得再打启动横幅（否则 runner 误判成功）"
