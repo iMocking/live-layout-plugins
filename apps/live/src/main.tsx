@@ -12,6 +12,10 @@
  * 端点不是本页能推断的量（三种装载方式的宿主各不相同），解析顺序是注入位 → 查询参数，
  * 两级都拿不到就是契约里的 `unconfigured` 一档：不建连、不排程、不重试（link/endpoint.ts）。
  *
+ * P2（DEC-81/82/83）：本文件是 live 的 React 壳。React 只拥有 `#stage` 容器节点本身
+ * （无 children）；`#stage` 子树与 HUD 全部归 `StageRenderer`（`innerHTML`）所有，compose /
+ * 字符串拼装层零改动。不使用 `<StrictMode>`：`client.start()` 不是幂等的，dev 双调用会起两条 WS。
+ *
  * 样式一律走生成的 CSS 自定义属性；本文件不写任何颜色字面量（REQ-4，由测试扫描断言）。
  */
 import "@soforge/live-layout-stage/tokens/tokens.css";
@@ -20,6 +24,8 @@ import "@soforge/live-layout-stage/frame/frame.css";
 import "@soforge/live-layout-stage/hud/hud.css";
 import "@soforge/live-layout-stage/debug/debug.css";
 import "@soforge/live-layout-stage/classic/classic.css";
+import { useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
 import { ENVELOPE_VERSION, HUD_SLOTS, TOKENS } from "@soforge/live-layout-shared";
 import type { SlotName } from "@soforge/live-layout-shared";
 import { parseFlags } from "@soforge/live-layout-stage/debug/debug.ts";
@@ -37,7 +43,7 @@ export const slotOrder: SlotName[] = (Object.keys(HUD_SLOTS) as SlotName[]).sort
   (a, b) => HUD_SLOTS[a].z - HUD_SLOTS[b].z,
 );
 
-/** 挂载点标记：把契约版本/画布/槽位表写进 data-*，供真机清单与测试读取 */
+/** 挂载点标记：把契约版本 / 画布 / 槽位表写进 data-*，供真机清单与测试读取 */
 export function annotateStage(doc: Document = document): void {
   const stage = doc.getElementById("stage");
   if (!stage) return;
@@ -47,32 +53,46 @@ export function annotateStage(doc: Document = document): void {
   stage.dataset["safeInset"] = String(TOKENS.safeInset);
 }
 
-/** 页面源码组装在 `compose.ts`（纯函数、可被 Node 测试直接调用） */
+/** 页面源码组装在 `compose.ts`（纯函数、可被 Node 测试直接调用，本文件不碰字符串层） */
 
-function boot(): void {
-  const stage = document.getElementById("stage");
-  if (!stage) return;
-  annotateStage();
-  const flags = parseFlags(window.location.search, window.__LH_FLAGS__);
-  const store = createStore();
-  const renderer = createStageRenderer(stage, store, { safeAreaDebug: flags.safeArea });
-  renderer.apply(null);
-  applyLetterbox(stage, window);
-  store.subscribe(() => {
-    const theme = store.theme();
-    if (theme !== null) renderer.apply(theme);
-  });
-  const client = createLinkClient({
-    view: "overlay",
-    url: resolveGatewayUrl(window.location.search, window.__LH_GATEWAY__),
-    onFrame: (envelope) => {
-      store.applyEnvelope(envelope);
-    },
-    onPhase: (change) => {
-      store.setPhase(change.phase);
-    },
-  });
-  client.start();
+export function OnAirStage() {
+  const stageRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    annotateStage(document);
+    const flags = parseFlags(window.location.search, window.__LH_FLAGS__);
+    const store = createStore();
+    const renderer = createStageRenderer(stage, store, { safeAreaDebug: flags.safeArea });
+    renderer.apply(null);
+    const stopLetterbox = applyLetterbox(stage, window);
+    const unsubscribe = store.subscribe(() => {
+      const theme = store.theme();
+      if (theme !== null) renderer.apply(theme);
+    });
+    const client = createLinkClient({
+      view: "overlay",
+      url: resolveGatewayUrl(window.location.search, window.__LH_GATEWAY__),
+      onFrame: (envelope) => {
+        store.applyEnvelope(envelope);
+      },
+      onPhase: (change) => {
+        store.setPhase(change.phase);
+      },
+    });
+    client.start();
+    return () => {
+      client.stop();
+      unsubscribe();
+      stopLetterbox();
+      renderer.dispose();
+    };
+  }, []);
+  return <div id="stage" data-layer="stage" data-viewbox="0 0 1920 1080" ref={stageRef} />;
 }
 
-boot();
+const rootElement = document.getElementById("root");
+if (!rootElement) {
+  throw new Error("live 入口缺少 #root 挂载点（index.html 应由 vite 注入）");
+}
+createRoot(rootElement).render(<OnAirStage />);

@@ -2923,18 +2923,6 @@
       {
         "key": "probe",
         "file": "probe.html"
-      },
-      {
-        "key": "ops",
-        "file": "ops.html"
-      },
-      {
-        "key": "preview",
-        "file": "preview.html"
-      },
-      {
-        "key": "editor",
-        "file": "editor.html"
       }
     ],
     "entryRoles": [
@@ -2945,21 +2933,9 @@
       {
         "file": "probe.html",
         "role": "B-1 alpha 探针"
-      },
-      {
-        "file": "ops.html",
-        "role": "本机运营面"
-      },
-      {
-        "file": "preview.html",
-        "role": "主题实时预览（编辑器 iframe / 独立打开）"
-      },
-      {
-        "file": "editor.html",
-        "role": "主题编辑器（所见即所得）"
       }
     ],
-    "entryCountFloor": 4
+    "entryCountFloor": 2
   },
   "transport": {
     "paths": {

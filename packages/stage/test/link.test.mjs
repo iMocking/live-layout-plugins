@@ -269,7 +269,7 @@ const followEvent = (nickname = "观众甲") => ({ t: "event.follow", actor: act
 
 test("new WebSocket 在整个 src 下只命中 transport.ts 一个文件（接线没接散）", () => {
   const files = [
-    "main.ts",
+    "main.tsx",
     "compose.ts",
     "link/client.ts",
     "link/store.ts",
@@ -408,7 +408,7 @@ test("overlay 运行面不含写死的开发端口常量（T-4.2 产物审计，
   const files = [
     "link/endpoint.ts",
     "link/client.ts",
-    "main.ts",
+    "main.tsx",
     "ops/main.ts",
     "ops/collect.ts",
     // 面板只经 send 与注入的端点读数，不许自带地址
@@ -701,7 +701,7 @@ test("stop() 撤掉待触发的重连；link/ 里没有任何常驻循环原语"
     "link/store.ts",
     "link/bind.ts",
     "feed/feed.ts",
-    "main.ts",
+    "main.tsx",
     "theme/runtime.ts",
     "theme/stage.ts",
     "preview/main.ts",
@@ -1162,7 +1162,7 @@ test('layer:"ops" 与 enhancerOnly 三项永不进观众可见层渲染（REQ-19
 
 test("上屏接线不含 ops 标记，也不画 rundown / 名单正文（AC-A-16 族，模块层）", () => {
   const viewerFiles = [
-    "main.ts",
+    "main.tsx",
     "compose.ts",
     "link/bind.ts",
     "link/client.ts",

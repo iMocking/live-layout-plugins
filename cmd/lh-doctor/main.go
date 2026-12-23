@@ -48,11 +48,11 @@ var workspaceExpected = []struct{ name, dir string }{
 var tooling = []struct{ name, note string }{
 	{"typescript", "npm run build / npm run typecheck"},
 	{"prettier", "npm run lint:format"},
-	{"vite", "npm run build:overlay / npm run dev:overlay"},
+	{"vite", "npm run build:live / npm run dev:overlay"},
 }
 
 // writableOuts 是产物落点（2026-12-15 裁决：apps 侧集中在仓库根 dist/，shared 原地不动）。
-var writableOuts = []string{"packages/shared/dist", "dist/gateway", "dist/overlay", "config"}
+var writableOuts = []string{"packages/shared/dist", "dist/gateway", "dist/live", "config"}
 
 type result struct {
 	status string
@@ -337,7 +337,7 @@ func (d *doctor) checkWritable() {
 		d.pass(rel+"/ 可产出", "目录可写，构建产物能落盘")
 	}
 	artifacts := []string{"packages/shared/dist/index.js",
-		filepath.ToSlash(launch.GatewayArtifact()) + gatewayExeSuffix(), "dist/overlay/index.html"}
+		filepath.ToSlash(launch.GatewayArtifact()) + gatewayExeSuffix(), "dist/live/index.html"}
 	for _, rel := range artifacts {
 		if d.exists(rel) {
 			d.info(rel, "已存在（npm run build 的产物）")

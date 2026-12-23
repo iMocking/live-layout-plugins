@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 const APP = fileURLToPath(new URL("../", import.meta.url));
 const SRC = join(APP, "src");
 const REPO_ROOT = join(APP, "..", "..");
-const DIST = join(REPO_ROOT, "dist", "overlay");
+const DIST = join(REPO_ROOT, "dist", "live");
 const norm = (p) => p.split(sep).join("/");
 
 const STAGE_SRC = join(REPO_ROOT, "packages", "stage", "src");
@@ -675,7 +675,7 @@ test("弹幕面板字面在观众可见层源码面与上屏渲染结果都 0 �
 test("弹幕面板字面在上屏产物实际装载的 chunk 里 0 命中（ops 产物命中作对照）", () => {
   assert.ok(
     existsSync(join(DIST, "index.html")),
-    "dist/overlay 不在：先跑 npm run build（产物面不能因为没有产物而静默绿）",
+    "dist/live 不在：先跑 npm run build（产物面不能因为没有产物而静默绿）",
   );
   const offenders = [];
   let scanned = 0;
@@ -693,12 +693,22 @@ test("弹幕面板字面在上屏产物实际装载的 chunk 里 0 命中（ops 
   }
   assert.ok(scanned >= 8, `产物面只扫了 ${scanned} 个 asset，覆盖面不对`);
   assert.deepEqual(offenders, [], `上屏产物里出现本机层弹幕面：${JSON.stringify(offenders)}`);
+  // 旧判据（五入口时代）：`referencedAssets("ops.html")` 必须 ≥3 命中弹幕字面。DEC-83 起 live 只有
+  // index / probe 两枚产物，ops 入口随 console-react 批迁往 apps/console —— 这里先断它不在 live
+  // 产物里，正臂改在仍属本仓的 ops 源码面 ≥3 命中（谓词与真码不脱钩）；产物正臂归 console 批。
+  assert.ok(
+    !existsSync(join(DIST, "ops.html")),
+    "dist/live 不应再产出 ops.html（ops 归 apps/console，console-react 批）",
+  );
   const opsHits = [];
-  for (const abs of referencedAssets("ops.html")) {
-    const text = readFileSync(abs, "utf8");
-    for (const probe of FEED_TEXTS) {
-      if (text.includes(probe)) opsHits.push(probe);
-    }
+  const opsSource = walkFiles(join(SRC, "ops"))
+    .map((abs) => readFileSync(abs, "utf8"))
+    .join("\n");
+  for (const probe of FEED_TEXTS) {
+    if (opsSource.includes(probe)) opsHits.push(probe);
   }
-  assert.ok(opsHits.length >= 3, `ops 产物只命中 ${opsHits.length} 枚弹幕字面：谓词已与产物脱钩`);
+  assert.ok(
+    opsHits.length >= 3,
+    `ops 源码只命中 ${opsHits.length} 枚弹幕字面：谓词已与 ops 真码脱钩`,
+  );
 });

@@ -176,12 +176,12 @@ test("构建产物的排除是真的排除了，不是碰巧没产物", () => {
  * 改回去」时静默漏扫，不是为了兼容。新落点的口径由下面这条锁住。
  * ------------------------------------------------------------------ */
 
-test("根 dist 落点判为产物：dist/overlay 与 dist/gateway 被 scanRepo 排除，源码目录不受影响", () => {
+test("根 dist 落点判为产物：dist/live 与 dist/gateway 被 scanRepo 排除，源码目录不受影响", () => {
   // 文件名不带 vite 的 content hash：那种形制连路径一起会凑出 28 个以上
   // [A-Za-z0-9+/=_-] 且含数字的一整段，正好落进本仓 high-entropy-token 的谓词——
   // 本文件属于源码面，写进来就是自己把闸门顶红（判定形制不受文件名影响，见下面的 `x.js`）。
-  assert.equal(isBuildOutput("dist/overlay/assets/x.js"), true);
-  assert.equal(isBuildOutput("dist/overlay/index.html"), true);
+  assert.equal(isBuildOutput("dist/live/assets/x.js"), true);
+  assert.equal(isBuildOutput("dist/live/index.html"), true);
   assert.equal(isBuildOutput("dist/gateway/main.js"), true);
   assert.equal(isBuildOutput("dist/gateway/index.d.ts"), true);
   // shared 按现口径：编译产物一律算产物面（它自己的 dist 原地不动，见裁决）
@@ -189,21 +189,21 @@ test("根 dist 落点判为产物：dist/overlay 与 dist/gateway 被 scanRepo �
   assert.equal(isBuildOutput("packages/shared/dist/index.js"), true);
   // 反向：集中落点不许顺手把「名字里带 dist 的源码」也吞成产物（排除变宽 = 闸门变哑）
   assert.equal(isBuildOutput("apps/live/src/dist-kit.ts"), false);
-  assert.equal(isBuildOutput("test/overlay-dist.test.mjs"), false);
+  assert.equal(isBuildOutput("test/live-dist.test.mjs"), false);
 
   const root = tempDir("llp-rootdist-");
-  mkdirSync(join(root, "dist", "overlay", "assets"), { recursive: true });
+  mkdirSync(join(root, "dist", "live", "assets"), { recursive: true });
   mkdirSync(join(root, "dist", "gateway"), { recursive: true });
   mkdirSync(join(root, "src"), { recursive: true });
   const line = `export const stageNumber = ${FAKE_ROOM_ID};\n`;
-  writeFileSync(join(root, "dist", "overlay", "assets", "index-x.js"), line, "utf8");
+  writeFileSync(join(root, "dist", "live", "assets", "index-x.js"), line, "utf8");
   writeFileSync(join(root, "dist", "gateway", "main.js"), line, "utf8");
   writeFileSync(join(root, "src", "main.ts"), line, "utf8");
 
   const { findings, scanned, excluded } = scanRepo({ root });
   assert.deepEqual(
     [...excluded].sort(),
-    ["dist/gateway/main.js", "dist/overlay/assets/index-x.js"],
+    ["dist/gateway/main.js", "dist/live/assets/index-x.js"],
     "根 dist 的文件要进 excluded —— 排除发生在扫描之前，否则产物里的裸数字会把源码面闸门顶红",
   );
   assert.deepEqual(

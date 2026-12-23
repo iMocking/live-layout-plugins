@@ -1,8 +1,8 @@
 /**
- * M1 · overlay 产物闸门（docs/03 T-1.3 验收「产物无位图」；docs/04 B-1 / AC-A-05）
+ * M1 · live 产物闸门（docs/03 T-1.3 验收「产物无位图」；docs/04 B-1 / AC-A-05）
  *
- * 对 `dist/overlay`（build:overlay 的 outDir，2026-12-15 起产物集中在仓库根）做逐字节检查：
- *  - 只断两枚上屏 / 探针入口的挂载点：index.html（画面）+ probe.html（B-1 探针）；ops.html 的产物断言在 ops-entry 那件；
+ * 对 `dist/live`（build:live 的 outDir，2026-12-15 起产物集中在仓库根；DEC-81/82 起由 overlay 更名 live）做逐字节检查：
+ *  - 只断两枚上屏 / 探针入口的挂载点：index.html（React 壳 root）+ probe.html（B-1 探针）；ops / preview / editor 产物断言随 console-react 批迁到 dist/console；
  *  - 零位图：既按扩展名判，也按魔数判（防止被改名的位图蒙混过关）；
  *  - 无内联位图（data:image/…）；
  *  - CSS 令牌完整落地（--lh-safe-inset 5% 与槽位变量随产物走）；
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 
 const REPO_ROOT = fileURLToPath(new URL("../", import.meta.url));
-const DIST = join(REPO_ROOT, "dist", "overlay");
+const DIST = join(REPO_ROOT, "dist", "live");
 
 /** dist 逐文件读字节（不存在则空表，交由具体断言报「先跑构建」） */
 function walk(dir) {
@@ -105,15 +105,25 @@ function bitmapExtensionHits(list) {
 
 // ---------------------------------------------------------------- 真实产物
 
-test("build:overlay 产物存在且含画面 / 探针两枚入口的挂载点（ops.html 由 ops-entry 断）", () => {
+test("build:live 产物存在且含 React 壳 root / 探针两枚入口的挂载点", () => {
   assert.ok(
     files.length >= 4,
-    `dist/overlay 里只有 ${files.length} 个文件 —— 先跑 npm run build:overlay`,
+    `dist/live 里只有 ${files.length} 个文件 —— 先跑 npm run build:live`,
   );
   const idx = readFileSync(join(DIST, "index.html"), "utf8");
   const probe = readFileSync(join(DIST, "probe.html"), "utf8");
-  assert.match(idx, /id="stage"/, "index.html 缺 #stage 挂载点");
+  assert.match(idx, /id="root"/, "index.html 缺 React 壳 #root 挂载点");
+  assert.ok(
+    !/id="stage"/.test(idx),
+    "index.html 不应再静态带 #stage（由 src/main.tsx 的 React 壳渲染）",
+  );
   assert.match(probe, /lh-probe-stage/, "probe.html 缺探针挂载点（B-1 步骤②要求可直接加载）");
+  const jsText = bySuffix(".js").map(textOf).join("\n");
+  assert.match(
+    jsText,
+    /data-layer["']?\s*:\s*["']stage["']/,
+    "产物 JS 缺 data-layer 字面锚（React 壳渲染 #stage 容器的结构锚）",
+  );
 });
 
 test("产物零位图：扩展名、魔数、内联 data:image 三层全干净（T-1.3 / REQ-4 / DEC-5）", () => {
@@ -124,7 +134,7 @@ test("产物零位图：扩展名、魔数、内联 data:image 三层全干净�
 
 test("产物 CSS 携带完整令牌面：安全区比例与槽位坐标随构建落地", () => {
   const css = bySuffix(".css").map(textOf).join("\n");
-  assert.ok(css.length > 0, "dist/overlay 中没有 CSS？");
+  assert.ok(css.length > 0, "dist/live 中没有 CSS？");
   assert.match(css, /--lh-safe-inset:\s*5%/);
   assert.match(css, /--lh-slot-frame-x:\s*2px/);
   assert.match(css, /--lh-slot-frame-w:\s*1916px/);
@@ -155,7 +165,7 @@ test("默认产物不含调试线框标记（REQ-6：安全区线框只在开关
   const html = bySuffix(".html").map(textOf).join("\n");
   // 调试层的 data 标记不应以静态文本出现在产物 HTML 里（运行时注入除外，见源码测试）
   assert.ok(!/data-layer="debug-safe"/.test(html), "index.html 静态包含安全区线框层");
-  // 源码侧真正的「默认关」证明在 apps/live/test/frame-static.test.mjs
+  // 源码侧真正的「默认关」证明在 packages/stage/test/frame-static.test.mjs
 });
 
 test("产物 JS 无直播凭据形态的密钥赋值（AC-A-09 口径在 overlay 侧的前哨）", () => {

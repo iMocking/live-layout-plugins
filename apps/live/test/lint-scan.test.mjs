@@ -29,7 +29,7 @@ const OVERLAY = fileURLToPath(new URL("../", import.meta.url));
 const STAGE = join(OVERLAY, "..", "..", "packages", "stage");
 /** 仓库颜色豁免名单里浏览器实现侧唯一的那份生成物 */
 const TOKENS_REL = "packages/stage/src/tokens/tokens.css";
-const TEXT_EXT = new Set([".ts", ".css", ".mjs", ".html", ".json"]);
+const TEXT_EXT = new Set([".ts", ".tsx", ".css", ".mjs", ".html", ".json"]);
 
 /**
  * 入口清单取自 vite.config.ts 的 `build.rollupOptions.input`（唯一的装配面），不再手写第二份。

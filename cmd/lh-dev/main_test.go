@@ -31,7 +31,7 @@ const miniViteConfig = `export default {
     rollupOptions: {
       input: {
         index: "index.html",
-        ops: "ops.html",
+        probe: "probe.html",
       },
     },
   },
@@ -337,7 +337,7 @@ func TestDevHappyPathWritesLedgerAndCopyArea(t *testing.T) {
 		"· 网关已就绪：" + env.wsURL,
 		"──── 照抄区（直播姬「素材 → 添加素材 → 浏览器」逐字抄，别手拼路径） ────",
 		"✓ http://127.0.0.1:5199/index.html   观众可见层画面（200 · 1234 B）",
-		"✓ http://127.0.0.1:5199/ops.html   本机运营面（200 · 1234 B）",
+		"✓ http://127.0.0.1:5199/probe.html   B-1 alpha 探针（200 · 1234 B）",
 		"✓ " + env.wsURL + "   网关事件流 ws（逐字取自下方网关横幅；握手成功",
 		"✓ " + env.statusURL + "   状态端点（configOrigins http://127.0.0.1:5173 / http://localhost:5173）",
 		"网关自带横幅原文（ws: / status: / logs: / source: 就是照抄区的出处）：",
@@ -639,14 +639,18 @@ func TestDevRealRunWithStop(t *testing.T) {
 			copyLines = append(copyLines, l)
 		}
 	}
-	if len(copyLines) < 5 {
+	// DEC-83 换形制：旧五枚入口（index / probe / ops / preview / editor）+ ws + status = 7 行；
+	// 现 live 只留 index / probe 两枚 + ws + status = **4 行**（ops / preview / editor 迁 console 批）。
+	if len(copyLines) < 4 {
 		t.Errorf("照抄区只有 %d 行可抄地址：\n%s", len(copyLines), strings.Join(copyLines, "\n"))
 	}
 	portAlt := strconv.Itoa(devPort) + "|" + strconv.Itoa(gatewayPort)
 	stopClass := `[^\s（）)"'，,]*`
 	httpRe := regexp.MustCompile(`https?://127\.0\.0\.1:(?:` + portAlt + `)/` + stopClass)
 	httpUrls := uniqueStrings(httpRe.FindAllString(out, -1))
-	if len(httpUrls) < 4 {
+	// 旧下限 4（五入口时 index / probe / ops / preview / editor 同在 devPort 之外还有 status 等）；
+	// 现盘 2 枚入口 + status = 3 枚。
+	if len(httpUrls) < 3 {
 		t.Errorf("只提取到 %d 枚本端口对上的 http 地址：%v", len(httpUrls), httpUrls)
 	}
 	client := &http.Client{Timeout: 10 * time.Second}

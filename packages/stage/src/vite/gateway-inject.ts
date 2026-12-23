@@ -2,7 +2,7 @@
  * 第三棒 · 网关端点注入（**vite 配置侧**的纯函数，不进任何运行产物）
  *
  * 页面自己推不出网关在哪（`src/link/endpoint.ts` 文件头那三条理由），但**装页面的这台机器**知道：
- * `npm run dev` 与 `npm run build:overlay` 都在本机跑，端口表在 `packages/shared/src/ports.ts`
+ * `npm run dev` 与 `npm run build:live` 都在本机跑，端口表在 `packages/shared/src/ports.ts`
  * 已经有一份。所以这里由宿主（vite）在 HTML 上写注入位，运行时代码仍然一个端口字面都不写 ——
  * `apps/live/test/link.test.mjs` 那条「overlay 运行面不含写死的开发端口常量」扫的是
  * `src/` 剥注释后的字面，本文件在 `src/` 之外，且端口取自共享表。

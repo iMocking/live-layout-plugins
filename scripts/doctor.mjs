@@ -215,7 +215,7 @@ async function checkTooling() {
   for (const [name, note] of [
     ["typescript", "npm run build / npm run typecheck"],
     ["prettier", "npm run lint:format"],
-    ["vite", "npm run build:overlay / npm run dev:overlay"],
+    ["vite", "npm run build:live / npm run dev:overlay"],
   ]) {
     const dir = join(ROOT, "node_modules", name);
     if (!existsSync(dir)) {
@@ -233,7 +233,7 @@ async function checkTooling() {
 
 async function checkDistWritable() {
   // 产物落点（2026-12-15 裁决）：apps 侧集中在仓库根 dist/，packages/shared 原地不动
-  const outs = ["packages/shared/dist", "dist/gateway", "dist/overlay", "config"];
+  const outs = ["packages/shared/dist", "dist/gateway", "dist/live", "config"];
   for (const rel of outs) {
     const abs = join(ROOT, rel);
     const probe = join(abs, ".doctor-probe.txt");
@@ -253,7 +253,7 @@ async function checkDistWritable() {
   for (const rel of [
     "packages/shared/dist/index.js",
     "dist/gateway/main.js",
-    "dist/overlay/index.html",
+    "dist/live/index.html",
   ]) {
     if (existsSync(join(ROOT, rel))) info(`${rel}`, "已存在（npm run build 的产物）");
     else info(`${rel}`, "尚不存在 —— 跑 npm run build 之后应出现");

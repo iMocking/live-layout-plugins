@@ -10,7 +10,7 @@
  * 修法是把 `@soforge/live-layout-shared` 的主入口收窄成**浏览器入口**，Node 侧走 `/server`、
  * 扫描规则走 `/dev`（同一份源码，不做第二份）。这里把结果钉成断言：
  *   - 先确保产物是**新鲜的**（任何手写源比产物新就重跑 vite build），
- *   - 用 Node 逐字节读 `dist/overlay` 下每个文件（Git Bash 的文本管道会把 CRLF / BOM
+ *   - 用 Node 逐字节读 `dist/live` 下每个文件（Git Bash 的文本管道会把 CRLF / BOM
  *     吃掉，字节级判定只能在 Node 侧做），
  *   - 禁止 token 集**从规则表自己推导**（每条规则的 id / 标题 / 提示都在禁止之列），
  *     再加显式清单与模块指纹；规则表越长，这个闸门自动跟着变严。
@@ -29,9 +29,9 @@ import { SCAN_RULES, lineMatches, looksLikeRealValue } from "@soforge/live-layou
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OVERLAY_DIR = join(REPO_ROOT, "apps", "live");
 const STAGE_DIR = join(REPO_ROOT, "packages", "stage");
-// 产物落点（2026-12-15 裁决「仅构建产物集中到仓库根 dist/」）：overlay 在 dist/overlay，
+// 产物落点（2026-12-15 裁决「仅构建产物集中到仓库根 dist/」；DEC-81/82 起 live 产物落 dist/live，
 // gateway 在 dist/gateway；packages/shared/dist 原地不动（它的 exports 目标不能写 ../）。
-const DIST_DIR = join(REPO_ROOT, "dist", "overlay");
+const DIST_DIR = join(REPO_ROOT, "dist", "live");
 const SHARED_DIST = join(REPO_ROOT, "packages", "shared", "dist");
 
 /**
@@ -104,6 +104,24 @@ function artifacts() {
   });
 }
 
+/**
+ * vendor 分块（DEC-83）：manualChunks 拆出的 `vendor-*.js` 是第三方运行时（react / react-dom /
+ * scheduler），不是仓库手写面。仓内「禁 token / 值形制」谓词按自有源码推导，跑进 minified
+ * 第三方产物会量到纯噪声（实测 vendor-react 里出现 `node:` 字段名、179 处 room-id-literal
+ * 形制数字与 2 处 high-entropy 形制标识符），所以这两条门只扫非 vendor 产物；vendor 面改由
+ * 分组下限、结构根因与「dist/live 无 router 字面」前哨兜底（见文末各条）。
+ */
+const VENDOR_JS = /\/vendor-[^/]+\.js$/;
+function isVendorChunk(rel) {
+  return VENDOR_JS.test(rel);
+}
+function auditedArtifacts() {
+  return artifacts().filter((a) => !isVendorChunk(a.rel));
+}
+function vendorArtifacts(list = artifacts()) {
+  return list.filter((a) => isVendorChunk(a.rel));
+}
+
 /** 作者手写面（决定产物应当长什么样） */
 function sourceSurfaces() {
   const dirs = [
@@ -172,9 +190,9 @@ before(() => {
 
 test("产物存在、非空、且不比手写源旧（空目录不能算通过纯净性）", () => {
   const built = artifacts();
-  assert.ok(built.length >= 2, `dist/overlay 只有 ${built.length} 个文件，先跑 npm run build`);
+  assert.ok(built.length >= 2, `dist/live 只有 ${built.length} 个文件，先跑 npm run build`);
   const js = built.filter((a) => a.rel.endsWith(".js"));
-  assert.ok(js.length >= 1, "dist/overlay/assets 里没有 JS 产物可判");
+  assert.ok(js.length >= 1, "dist/live/assets 里没有 JS 产物可判");
   for (const artifact of js) {
     assert.ok(artifact.bytes > 400, `${artifact.rel} 小得可疑（${artifact.bytes} 字节）`);
   }
@@ -242,14 +260,25 @@ test("正例锚点在位：令牌 / 槽位 / 指标契约确实被打进来了",
   }
 });
 
+/**
+ * DEC-83 换形制后的扫描面（旧 → 新）：旧版扫 `dist/overlay` 全部产物（当时零第三方运行时，
+ * 整棵树都是自有码）；P2 起 `dist/live/assets/vendor-react-*.js` 由 manualChunks 拆出，是
+ * minified 第三方运行时，不是仓库手写面 —— 仓内谓词跑进去量到的全是噪声，所以本条只扫
+ * 非 vendor 产物，并显式要求 vendor 分块在场（排除不能变成「扫了个空」）。
+ */
 test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥模块的痕迹（DEFECT 1 + DEFECT 2）", () => {
   const tokens = forbiddenTokens();
   assert.ok(
     tokens.length >= SCAN_RULES.length * 3 + EXPLICIT_FORBIDDEN.length,
     "禁止集应当由规则表推导出来；条数变少说明推导被绕过了",
   );
+  const vendor = vendorArtifacts();
+  assert.ok(
+    vendor.length >= 1,
+    "dist/live 里没有 vendor-*.js —— vendor 面缺失让「非 vendor 扫描面」失去意义，先跑 npm run build",
+  );
   const offenders = [];
-  for (const artifact of artifacts()) {
+  for (const artifact of auditedArtifacts()) {
     for (const token of tokens) {
       if (artifact.text.includes(token)) offenders.push({ file: artifact.rel, token });
     }
@@ -265,7 +294,7 @@ test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥�
  * F-2 · **值形制**审计（房间号 / 密钥字段 / 高熵串三族）——把源面那套形制判据搬到产物字节上。
  *
  * 补的正是上面那条禁集判据读不到的那一维：它按**具名 token** 扫产物，形制值一句都咬不住——往
- * `dist/overlay` 注一枚七位数字或一串 32 字符的随机串，本文件其余判据全绿、`node scripts/lint.mjs`
+ * `dist/live` 注一枚七位数字或一串 32 字符的随机串，本文件其余判据全绿、`node scripts/lint.mjs`
  * 10 条检查也全过。成因不在 lint 的谓词，而在扫描面：`scripts/lib/repo.mjs` 的 `isBuildOutput`
  * 把 `dist/` 整片排除在规则面外（那是防「规则扫到自己被内联进产物」的自污染，不是给产物开的口子），
  * 于是即便 `room-id-literal` / `secret-shaped-literal` 声明了 `dist` 档，仓库级 lint 也跑不到产物；
@@ -283,7 +312,9 @@ test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥�
  *  3. 偏移用**等长掩码**算：`strip` 掉的色值按同长度填空格，报出来的偏移才等于产物里的真实偏移
  *     （源面 `lineMatches` 替换成一个空格、只取文本不取位置，所以两者取值必须一致——见第 1 条）。
  *
- * 覆盖边界（现读，别把这条审计读成「产物面都扫到了」）：本审计只扫根 `dist/overlay`。AC-A-01 要求
+ * 覆盖边界（现读，别把这条审计读成「产物面都扫到了」）：本审计只扫根 `dist/live` 的**非 vendor**
+ * 产物（`vendor-*.js` 是第三方运行时，按手写源码推导的形制谓词量进去全是噪声，见 `isVendorChunk`）。
+ * AC-A-01 要求
  * 的产物面有**三处**（另有 `dist/gateway`、`packages/shared/dist` 原地未搬），那两面今日未接进来——
  * 接的时候要把 `.map` 摘出去：2026-12-16 现读同一套谓词跑 `dist/gateway` 64 件 / `packages/shared/dist`
  * 60 件都是 0 命中，但那 60 件里有 30 份 source map，其 `mappings` 是长串 base64 VLQ，字符类与
@@ -333,45 +364,60 @@ function shapeHitsInText(rule, text, rel) {
   return out;
 }
 
+/**
+ * 值形制扫描的输入面：HTML 里指向构建产物的 `/assets/<name>.<ext>` 引用是 vite 生成的
+ * 内容寻址文件名（DEC-83 后 `/assets/vendor-react-<hash>.js` 长度跨过 28 字符即撞
+ * `high-entropy-token`，但它不是密钥也不是手写面）。按**等长空格**遮掉这类 URL，偏移
+ * 仍与产物原文一致；只遮 HTML，JS / CSS 的源码字节原样进扫描。
+ */
+const BUILD_ASSET_URL = /\/assets\/[A-Za-z0-9._-]+\.(?:js|css)/g;
+function shapeScanText(artifact) {
+  if (!artifact.rel.endsWith(".html")) return artifact.text;
+  return artifact.text.replace(BUILD_ASSET_URL, (m) => " ".repeat(m.length));
+}
+
 function shapeHits(list) {
   const rules = valueShapeRules();
   const hits = [];
   for (const artifact of list) {
-    for (const rule of rules) hits.push(...shapeHitsInText(rule, artifact.text, artifact.rel));
+    for (const rule of rules)
+      hits.push(...shapeHitsInText(rule, shapeScanText(artifact), artifact.rel));
   }
   return hits;
 }
 
 test("产物面按值形制扫描三族（房间号 / 密钥字段 / 高熵串）：现盘零命中，覆盖面与新鲜度带下限", () => {
-  const built = artifacts();
+  const built = auditedArtifacts();
   const count = (re) => built.filter((a) => re.test(a.rel)).length;
-  // 「产物缺失 / 空目录不算绿」沿用上面那条下限手法：五枚 HTML 入口与 assets 的 JS / CSS 都要在场。
-  // 数目掉下来是审计面被换掉，不是产物变干净了。
+  // 「产物缺失 / 空目录不算绿」沿用下面那条下限手法：两枚 HTML 入口（index / probe）与非 vendor
+  // JS / CSS 都要在场。数目掉下来是审计面被换掉，不是产物变干净了。
   assert.ok(
-    count(/\.html$/) >= 5,
-    `dist/overlay 只有 ${count(/\.html$/)} 枚 HTML 入口，先跑 npm run build`,
+    count(/\.html$/) >= 2,
+    `dist/live 只有 ${count(/\.html$/)} 枚 HTML 入口，先跑 npm run build`,
   );
-  // JS / CSS 的下限取**结构最小值**（五枚入口各一块），不取现盘读数 9 / 5：vite 怎么拆 chunk
-  // 是构建图细节，把它钉成下限会让一次合法的 chunk 合并变成假红。现盘是 9 块 JS + 5 块 CSS +
-  // 5 枚 HTML（2026-12-22 现读，共 19 件、无 .map），总量由下面的字节下限兜住。
-  assert.ok(count(/\.js$/) >= 5, `产物 JS 只有 ${count(/\.js$/)} 块，少于五枚入口`);
+  // 旧下限（DEC-61 五枚入口气）：`count(/\.js$/) >= 5`；DEC-83 后 live 只剩两枚入口，现盘非 vendor
+  // JS 3 块（index / geometry / probe），下限随之取结构值 3。现盘另有 1 块 vendor-react 不参与
+  // 本审计（见 isVendorChunk）；vite 怎么合并自有 chunk 是构建图细节，但只少到 2 块以下说明
+  // 产物缺面或入口丢了。
+  assert.ok(count(/\.js$/) >= 3, `产物非 vendor JS 只有 ${count(/\.js$/)} 块`);
   assert.ok(
     count(/\.css$/) >= 3,
     `产物 CSS 只有 ${count(/\.css$/)} 块：色值面（strip 的输入）没进审计，零命中就没有意义`,
   );
-  const bytes = built.reduce((n, a) => n + a.bytes, 0);
+  const bytes = artifacts().reduce((n, a) => n + a.bytes, 0);
   assert.ok(bytes >= 20000, `产物总量 ${bytes} 字节，不像一次完整构建`);
   assert.ok(
-    Math.min(...built.map((a) => a.mtime)) >= buildInfo.newestSource,
+    Math.min(...artifacts().map((a) => a.mtime)) >= buildInfo.newestSource,
     "有源码比产物新 —— 值形制审计必须在重新构建之后判定",
   );
   // 同源锁：掩码扫描取到的值必须与源面谓词逐条相等（两侧都跑，分叉就红）
   for (const rule of valueShapeRules()) {
     for (const artifact of built) {
+      const scanned = shapeScanText(artifact);
       const viaLine = [];
-      for (const line of artifact.text.split("\n")) viaLine.push(...lineMatches(rule, line));
+      for (const line of scanned.split("\n")) viaLine.push(...lineMatches(rule, line));
       assert.deepEqual(
-        shapeHitsInText(rule, artifact.text, artifact.rel).map((h) => h.value),
+        shapeHitsInText(rule, scanned, artifact.rel).map((h) => h.value),
         viaLine,
         `${rule.id} 在 ${artifact.rel} 上与 lineMatches 取值分叉：这条产物审计自己换了判据`,
       );
@@ -388,7 +434,8 @@ test("产物面按值形制扫描三族（房间号 / 密钥字段 / 高熵串�
 });
 
 test("值形制审计的尺子是准的：三族各注一枚形制值都咬得住，红句指得到产物与偏移", () => {
-  const host = artifacts()
+  // 夹具必须选非 vendor JS：vendor-react 底本就有形制命中（对照臂过不了，且不属于手写面审计）
+  const host = auditedArtifacts()
     .filter((a) => a.rel.endsWith(".js"))
     .sort((x, y) => y.bytes - x.bytes)[0];
   assert.ok(host && host.bytes > 1000, "找不到可当夹具的 JS 产物，这条判据就成了空断言");
@@ -432,35 +479,33 @@ test("值形制审计的尺子是准的：三族各注一枚形制值都咬得�
 /**
  * 产物 JS 的入口分组（三条预算的口径都从这里出）。
  *
- * 自 DEC-61 起产物有**五枚** HTML 入口（index / probe / ops / preview / editor），vite 的拆包
- * 也不再是「一个入口一块同名 chunk」：共享 chunk 会被多枚入口同时引用。因此分组按**产物引用图**
- * 算，不按文件名猜 —— 文件名既有 content hash 轮换，前缀也可能撞名（比如一块被主页引用的 chunk
- * 恰好叫 ops-*），按前缀归类会静默错账。
+ * DEC-83 起 `dist/live` 只有**两枚** HTML 入口（index / probe）：ops / preview / editor 随
+ * console-react 批迁往 `dist/console`，不再进 live 产物。vite 的拆包也不是「一个入口一块同名
+ * chunk」：共享 chunk 会被两枚入口同时引用（现盘 `geometry-*.js`），React 运行时由 manualChunks
+ * 拆成 `vendor-react-*.js`。因此分组按**产物引用图**算，不按文件名猜归属 —— 文件名既有 content
+ * hash 轮换，前缀也只用来在「index 引用的 chunk」里区分自有面与第三方面。
  *
  * 口径（写死在这里，免得下次读数时对不上）：
- * - 从 `dist/overlay/*.html` 现读每枚入口实际引用的 `/assets/*.js`（script 标签引用）；
- * - **播出面（onAir）** = 出现在主页 `index.html` 引用集里的一切 JS：主页入口 chunk 加上它必然
- *   加载的共享 chunk（现读盘**五块**：`index` + `client` + `metrics` + `geometry` + `letterbox`）。
- *   哪怕某块也被别的入口引用，只要主页加载就整块计入播出面，判定偏保守；
- * - **探针页（probe）** = 被 `probe.html` 引用且不在主页引用集里的 chunk（现读盘只有其入口
- *   `probe-*.js`）。它是调试工具、**不上屏**，单独一条预算（4096），不与播出面互相占用额度；
- * - **本机层（ops）** = 只被 `ops.html` 引用的 chunk（现读盘 `ops-*.js` 一块）。同样**不上屏**、
- *   不占播出面预算（T-2.1 / DEC-44）；本组**只记录读数、不设上限**——预算数值只能由用户拍板
- *   并附实测（见下面两条注释里的裁决记录），这里不预抬也不新立；
- * - **预览页（preview）与编辑器（editor）** = 各自只被其 HTML 引用的 chunk。预览 iframe 与编辑器
- *   同属本机工具面、不上屏（DEC-61），同样只记录不设上限；它们与上屏面共用的 chunk 已按第 2 条
- *   归入播出面；
+ * - 从 `dist/live/*.html` 现读每枚入口实际引用的 `/assets/*.js`（script / modulepreload 引用）；
+ * - **自有面（onAirOwn）** = 出现在主页 `index.html` 引用集里、且文件名**不**匹配 `vendor-*`
+ *   的 JS：主页入口 chunk 加上它加载的共享 chunk（现盘 `index-*.js` + `geometry-*.js`）。
+ *   它是 **`ON_AIR_LIMIT = 40960` 的判定对象**（自 DEC-83 起上限只量自有面，vendor 另计）；
+ * - **vendor 组** = 被 `index.html` 引用且文件名匹配 `vendor-*` 的 chunk（现盘只有
+ *   `vendor-react-*.js` 一块），按名分 `vendor-react` / `vendor-router` / `vendor` 三行记录；
+ *   `vendor-router` 必须为空（live 不引路由器）。**上限不预设**（`VENDOR_LIMIT` 待用户拍板），
+ *   本批只做下限（≥1 块且含 `vendor-react-*`）与结构根因；
+ * - **onAirTotal** = onAirOwn + vendor，只记录读数、不作判定依据（传输全量口径）；
+ * - **探针页（probe）** = 只被 `probe.html` 引用的 chunk（现盘只有其入口 `probe-*.js`）。它是
+ *   调试工具、**不上屏**，单独一条预算（PROBE_LIMIT = 4096），不与播出面互相占用额度；其引用
+ *   集**不得**出现任何 `vendor-*`（探针不许被 React 污染）；
  * - 被多枚非主页入口共同引用且主页不引用的 chunk 记 `sharedOffscreen`，没有入口引用的记
  *   `orphan` —— 两者都要求现盘为空（出现就说明拆包口径变了，要重新定分组）。
- * 分组谓词 `classifyJs` 单独成函数，反例臂在夹具引用图上逐条验证；三组预算都要求**分组非空**，
+ * 分组谓词 `classifyJs` 单独成函数，反例臂在夹具引用图上逐条验证；各组预算都要求**分组非空**，
  * 否则「0 字节」会伪装成通过。
  */
 const ENTRY_FACES = {
   index: "onAir",
   probe: "probe",
-  ops: "ops",
-  preview: "preview",
-  editor: "editor",
 };
 const ENTRY_NAMES = Object.keys(ENTRY_FACES);
 
@@ -486,9 +531,11 @@ function entryRefs(list = artifacts()) {
 /** 分组谓词单独成函数：反例臂要能在不碰产物的前提下证明「归属跟着引用图走」 */
 function classifyJs(rel, refs) {
   const name = artifactName({ rel });
-  const owners = ENTRY_NAMES.filter((entry) => refs[entry]?.has(name));
-  if (owners.includes("index")) return "onAir";
-  if (owners.length === 1) return ENTRY_FACES[owners[0]];
+  const owners = Object.keys(refs).filter((entry) => refs[entry]?.has(name));
+  if (owners.includes("index")) {
+    return /^vendor-/.test(name) ? "vendor" : "onAirOwn";
+  }
+  if (owners.length === 1) return ENTRY_FACES[owners[0]] ?? "orphan";
   if (owners.length === 0) return "orphan";
   return "sharedOffscreen";
 }
@@ -498,11 +545,9 @@ function jsChunks() {
   const refs = entryRefs(list);
   const js = list.filter((a) => a.rel.endsWith(".js"));
   const groups = {
-    onAir: [],
+    onAirOwn: [],
+    vendor: [],
     probe: [],
-    ops: [],
-    preview: [],
-    editor: [],
     sharedOffscreen: [],
     orphan: [],
   };
@@ -510,27 +555,49 @@ function jsChunks() {
     groups[classifyJs(chunk.rel, refs)].push(chunk);
   }
   const sum = (items) => items.reduce((acc, a) => acc + a.bytes, 0);
+  const vendorReact = groups.vendor.filter((a) => artifactName(a).startsWith("vendor-react-"));
+  const vendorRouter = groups.vendor.filter((a) => artifactName(a).startsWith("vendor-router-"));
+  const vendorOther = groups.vendor.filter(
+    (a) =>
+      !artifactName(a).startsWith("vendor-react-") && !artifactName(a).startsWith("vendor-router-"),
+  );
+  const onAirOwnBytes = sum(groups.onAirOwn);
+  const vendorBytes = sum(groups.vendor);
   return {
     refs,
     ...groups,
-    onAirBytes: sum(groups.onAir),
+    vendorReact,
+    vendorRouter,
+    vendorOther,
+    onAirOwnBytes,
+    vendorBytes,
+    vendorReactBytes: sum(vendorReact),
+    vendorRouterBytes: sum(vendorRouter),
+    vendorOtherBytes: sum(vendorOther),
+    onAirTotalBytes: onAirOwnBytes + vendorBytes,
     probeBytes: sum(groups.probe),
-    opsBytes: sum(groups.ops),
-    previewBytes: sum(groups.preview),
-    editorBytes: sum(groups.editor),
     sharedOffscreenBytes: sum(groups.sharedOffscreen),
     orphanBytes: sum(groups.orphan),
   };
 }
 
-/** 两条上限的单位都是**未压缩磁盘字节**（`statSync().size`），gzip 只作记录、不作判定依据。 */
+/**
+ * 两条上限的单位都是**未压缩磁盘字节**（`statSync().size`），gzip 只作记录、不作判定依据。
+ * DEC-83 起 `ON_AIR_LIMIT` 只判自有面（onAirOwn）；vendor 组拍板前只记录 + 下限，不设上限。
+ */
 // 20480 → 40960：**2026-12-16 用户裁决**（DEC-52），证据与 canary 代价写在下面那条测试的注释里。
 const ON_AIR_LIMIT = 40960;
 const PROBE_LIMIT = 4096;
 
-test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖而膨胀", () => {
-  const { onAir, onAirBytes } = jsChunks();
-  assert.ok(onAir.length >= 1, "播出面分组为空 —— 入口命名变了，这条闸门已经失效");
+test("尺寸闸门（播出面·自有面）：上屏自有 JS 不该因为网关 / 开发依赖而膨胀（vendor 另计）", () => {
+  const { onAirOwn, onAirOwnBytes } = jsChunks();
+  assert.ok(onAirOwn.length >= 1, "自有面分组为空 —— 入口命名变了，这条闸门已经失效");
+  assert.ok(
+    onAirOwn.some((a) => /^index-.*\.js$/.test(artifactName(a))),
+    `自有面里没有 index.html 的入口 chunk（index-*.js）：${JSON.stringify(
+      onAirOwn.map((a) => a.rel),
+    )}`,
+  );
   // 实测基线（2026-12-15 现读，`npm run build` 后 Node 逐字节读 dist/overlay/assets）：
   //   主页入口 chunk **10711**（gzip 3661）+ vite 拆出的共享 chunk **5399**（gzip 2540）= **16110**
   //   （gzip 合计 6201）。文件名带 vite 的 content hash，逐构建轮换（实测过 index-ChJ81O9S /
@@ -727,24 +794,49 @@ test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖�
   //   preview 1156（gzip 651）、probe 3258（gzip 1238）。
   //   **canary 仍咬住**：基线 40876 高于 38280（= 40960 − 2680），+2680 ⇒ 43556 > 40960。
   //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
+  // ── 2026-12-23 DEC-83 live React 壳落地后的现读（换形制：上限只量自有面，未抬 ON_AIR_LIMIT）──
+  //   分组换形制：ENTRY_FACES 两键（index / probe），index 引用集再按文件名拆「自有面 onAirOwn」
+  //   与「vendor 组」；本测试的断言对象从旧「主页全部 JS」收窄为自有面（旧口径会把 React 运行时
+  //   算进播出面，221,699 的 vendor-react 对 40960 当场爆）。
+  //   `npm run build` 现读（`dist/live` 产物）：
+  //     onAirOwn **40668** = `index-BIdWTuiz.js` 30692（gzip 11048）+ `geometry-DTCLW9sy.js` 9976
+  //       （gzip 3983）；gzip 合计 15031。
+  //     vendor **221,699** = `vendor-react-CrowJ5J7.js` 221,699（gzip 68959）；合计 221,699。
+  //     onAirTotal（自有 + vendor，只记录）**262,367**（gzip 83990）。
+  //     余量 40960 − 40668 = **292 字节**（0.71%，严格小于上限）。
+  //   probe 入口 chunk `probe-pWqZEUu5.js` **3223**（gzip 1219），余量 4096 − 3223 = 873 字节
+  //   （21.3%）；probe.html 引用集 = probe + 共享 geometry，无 vendor-*。
+  //   vendor 上限 **不设**（VENDOR_LIMIT 待用户拍板）：本批只设下限（vendor ≥ 1 块且含
+  //   vendor-react-*），上限拍板后再落判据。
+  //   canary 口径未变：上限数值未抬，仍是 2026-12-16 用户裁决（DEC-52）的 40960。
   assert.ok(
-    onAirBytes < ON_AIR_LIMIT,
-    `播出面 JS（index + 共享 chunk）合计 ${onAirBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(
-      onAir.map((a) => [a.rel, a.bytes]),
+    onAirOwnBytes < ON_AIR_LIMIT,
+    `播出面自有 JS（index + 共享 chunk，不含 vendor-*）合计 ${onAirOwnBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(
+      onAirOwn.map((a) => [a.rel, a.bytes]),
     )}`,
   );
 });
 
 test("尺寸闸门（探针页）：B-1 探针 JS 单独预算 —— 它是调试工具、不上屏", () => {
-  const { probe, probeBytes } = jsChunks();
+  const { refs, probe, probeBytes } = jsChunks();
   assert.ok(
     probe.length >= 1,
     `探针分组为空（没找到 probe-*.js）—— 入口命名变了，这条预算就成了空断言`,
+  );
+  // DEC-83 前哨（2026-12-23 现读）：probe.html 的引用集不得出现任何 vendor-* —— 探针不许被
+  // React 污染；现盘 probe 引用集 = probe-pWqZEUu5.js + 共享 geometry-DTCLW9sy.js，无 vendor-*。
+  const probeVendors = [...refs.probe].filter((name) => /^vendor-/.test(name));
+  assert.deepEqual(
+    probeVendors,
+    [],
+    `probe.html 引用了 vendor-* chunk（探针不许被 React 污染）：${probeVendors.join(",")}`,
   );
   // 实测基线（与上面同一次 `npm run build`，同一口径：未压缩磁盘字节）：
   //   探针入口 chunk **3258** 字节（gzip 1235）。上限 4096 = 4 KiB，余量 838 字节（20.5%）。
   //   文件名 hash 变过（共享 chunk 变了，如 probe-sEbNiIIn 只是当时那一代的注记），字节数随
   //   源码小改动变动（现读 3258）：T-1.3 的图标与偏移令牌都不进探针。
+  //   ── 2026-12-23 DEC-83 live React 壳后的现读：探针入口 chunk `probe-*.js` **3223**
+  //   （gzip 1219），余量 4096 − 3223 = 873 字节（21.3%）；未抬 PROBE_LIMIT。
   // 为什么单列：探针页不参与播出，把它和上屏面加在一起考核，会让「探针多测一项」与
   //   「上屏面膨胀」两种完全不同的回归共用一个数字。单列后各自的 canary 反而更灵：
   //   开发期模块一旦被内联进探针（+2680 字节量级）就立刻越线。
@@ -778,30 +870,30 @@ test("产物 CSS 不依赖 color-mix，半透明色统一走令牌 RGB 通道（
 });
 
 /**
- * 非播出入口分组：口径修正，不是新预算。
+ * 分组口径（DEC-83 换形制）：live 两枚入口（index / probe）+ vendor 拆分。
  *
- * 2026-12-16 的 T-2.1 加了第三枚实体入口后，旧的「probe 单列、其余都算播出面」会把
- * `ops-*.js` 计入上屏 JS——那是**语义错**（ops 不上屏），后果比多几字节更糟：播出面余量
- * 被运营面板吃掉，下一棒为了跑绿要么删 ops 功能要么抬上限，而两条都不该由构建产物逼出来。
- * DEC-61 又加了 `preview.html`（实时预览）与 `editor.html`（主题编辑器）两枚不上屏入口；
- * 它们的入口 chunk 同样单列、只记录不设上限（预算数值只能由用户拍板并附实测，见上面注释）。
- *
- * 本条的判据分两层：产物的**真实引用图**（五枚入口都有引用、分组两两不相交、无游离 chunk）
- * 与**分类器夹具**（引用图定归属，文件名前缀不参与判定）。
+ * 旧形制（五枚入口）的 ops / preview / editor 分组随入口迁往 `dist/console` 一并退场；
+ * live 侧改为：index 引用集拆「自有面 onAirOwn」与「vendor 组（vendor-react / vendor-router /
+ * vendor 三行）」，probe 单列且禁止引用 vendor-*。本条的判据分两层：产物的**真实引用图**
+ * （两枚入口都有引用、分组两两不相交、无游离 chunk、vendor-router 为空）与**分类器夹具**
+ * （引用图定归属，vendor 前缀只在 index 引用集内区分自有面与第三方面）。
  */
-test("分组口径：不上屏入口（probe / ops / preview / editor）单独成组、不占播出面预算", () => {
+test("分组口径：index 引用集拆自有面与 vendor 组，probe 单独成组且引用集无 vendor-*", () => {
   const {
     refs,
-    onAir,
+    onAirOwn,
+    vendor,
+    vendorReact,
+    vendorRouter,
+    vendorOther,
     probe,
-    ops,
-    preview,
-    editor,
     sharedOffscreen,
     orphan,
-    opsBytes,
-    previewBytes,
-    editorBytes,
+    onAirOwnBytes,
+    vendorBytes,
+    vendorReactBytes,
+    onAirTotalBytes,
+    probeBytes,
   } = jsChunks();
   for (const entry of ENTRY_NAMES) {
     assert.ok(
@@ -809,17 +901,53 @@ test("分组口径：不上屏入口（probe / ops / preview / editor）单独�
       `产物 ${entry}.html 没有引用任何 JS chunk —— 入口或引用提取失效（分组口径会静默变空）`,
     );
   }
-  assert.ok(onAir.length >= 1, "播出面分组为空 —— 入口引用图变了，闸门已失效");
-  assert.ok(probe.length >= 1, "产物里没有只被 probe.html 引用的 chunk —— probe 分组变成了空断言");
-  assert.ok(ops.length >= 1, "产物里没有只被 ops.html 引用的 chunk —— 本机层不再与播出面同图");
-  assert.ok(preview.length >= 1, "产物里没有只被 preview.html 引用的 chunk —— 预览入口失联");
-  assert.ok(editor.length >= 1, "产物里没有只被 editor.html 引用的 chunk —— 编辑器入口失联");
-  assert.ok(opsBytes > 0, `ops 分组字节为 0（${JSON.stringify(ops.map((a) => a.rel))}）`);
+  assert.ok(onAirOwn.length >= 1, "自有面分组为空 —— 入口引用图变了，闸门已失效");
   assert.ok(
-    previewBytes > 0,
-    `preview 分组字节为 0（${JSON.stringify(preview.map((a) => a.rel))}）`,
+    onAirOwn.some((a) => /^index-.*\.js$/.test(artifactName(a))),
+    "自有面里没有 index.html 的入口 chunk（index-*.js）",
   );
-  assert.ok(editorBytes > 0, `editor 分组字节为 0（${JSON.stringify(editor.map((a) => a.rel))}）`);
+  // 防假绿下限（DEC-83）：vendor 组非空且含 vendor-react-* —— manualChunks 若静默失效，
+  // React 代码会混进 onAirOwn，自有面 40960 当场红（第一道防线）。
+  assert.ok(
+    vendor.length >= 1,
+    "vendor 组为空 —— manualChunks 若失效，第三方面会被并进自有面（下限拦住空分组）",
+  );
+  assert.ok(
+    vendorReact.length >= 1,
+    `vendor 组里没有 vendor-react-* chunk（manualChunks 没接上？实得 ${JSON.stringify(
+      vendor.map((a) => a.rel),
+    )}）`,
+  );
+  assert.ok(vendorBytes > 0, `vendor 组字节为 0（${JSON.stringify(vendor.map((a) => a.rel))}）`);
+  assert.ok(vendorReactBytes > 0, "vendor-react 字节为 0");
+  assert.deepEqual(
+    vendorRouter,
+    [],
+    `live 产物出现 vendor-router-* chunk（live 引了路由器）：${JSON.stringify(
+      vendorRouter.map((a) => a.rel),
+    )}`,
+  );
+  assert.deepEqual(
+    vendorOther,
+    [],
+    `vendor 组出现既非 react 也非 router 的第三方 chunk（须登记后再评估）：${JSON.stringify(
+      vendorOther.map((a) => a.rel),
+    )}`,
+  );
+  assert.ok(probe.length >= 1, "产物里没有只被 probe.html 引用的 chunk —— probe 分组变成了空断言");
+  assert.ok(probeBytes > 0, `probe 分组字节为 0（${JSON.stringify(probe.map((a) => a.rel))}）`);
+  assert.ok(onAirOwnBytes > 0, "自有面字节为 0");
+  assert.equal(
+    onAirTotalBytes,
+    onAirOwnBytes + vendorBytes,
+    "onAirTotal 应恒等于 onAirOwn + vendor",
+  );
+  const probeVendors = [...refs.probe].filter((name) => /^vendor-/.test(name));
+  assert.deepEqual(
+    probeVendors,
+    [],
+    `probe.html 的引用集含 vendor-* chunk（探针不许被 React 污染）：${probeVendors.join(",")}`,
+  );
   assert.deepEqual(
     orphan.map((a) => a.rel),
     [],
@@ -832,36 +960,30 @@ test("分组口径：不上屏入口（probe / ops / preview / editor）单独�
       sharedOffscreen.map((a) => a.rel),
     )}`,
   );
-  // 两两不相交：同一块 chunk 不会同时落在播出面与任一不上屏组（按构造即真，仍锁住口径）
-  const onAirNames = new Set(onAir.map(artifactName));
+  // 两两不相交：同一块 chunk 不会同时落在自有面与 vendor / probe 组（按构造即真，仍锁住口径）
+  const onAirNames = new Set(onAirOwn.map(artifactName));
   for (const [label, list] of [
+    ["vendor", vendor],
     ["probe", probe],
-    ["ops", ops],
-    ["preview", preview],
-    ["editor", editor],
   ]) {
     const overlap = list.map(artifactName).filter((name) => onAirNames.has(name));
-    assert.deepEqual(overlap, [], `${label} 分组与播出面重叠：${overlap.join(",")}`);
+    assert.deepEqual(overlap, [], `${label} 分组与自有面重叠：${overlap.join(",")}`);
   }
 
   // 反证臂（谓词不恒真）：引用图夹具逐条喂给分类器。名字刻意短（原因同前：本文件在仓库
   // source 扫描面里，长 hash 名会撞 high-entropy-token）。
-  // 关键一条是 `assets/ops-1.js` 被 index.html 引用 ⇒ 必须归播出面：归属跟着引用图走，
-  // 文件名前缀（ops-/probe-/editor-）不参与判定。
+  // 关键一条是 `assets/vendor-react-1.js` 被 index.html 引用 ⇒ 归 vendor（按前缀分账），
+  // 而 `assets/shared.js` 同为 index 引用但无 vendor 前缀 ⇒ 归自有面；归属先看引用图再看前缀。
   const fixture = {
-    index: new Set(["shared.js", "ops-1.js", "entry-1.js"]),
-    probe: new Set(["shared.js", "probe-1.js"]),
-    ops: new Set(["shared.js", "ops-2.js"]),
-    preview: new Set(["shared.js", "preview-1.js", "common-1.js"]),
-    editor: new Set(["shared.js", "editor-1.js", "common-1.js"]),
+    index: new Set(["shared.js", "vendor-react-1.js", "index-1.js"]),
+    probe: new Set(["shared.js", "probe-1.js", "common-1.js"]),
+    mirror: new Set(["common-1.js"]),
   };
   const cases = [
-    ["assets/shared.js", "onAir"],
-    ["assets/ops-1.js", "onAir"],
+    ["assets/shared.js", "onAirOwn"],
+    ["assets/index-1.js", "onAirOwn"],
+    ["assets/vendor-react-1.js", "vendor"],
     ["assets/probe-1.js", "probe"],
-    ["assets/ops-2.js", "ops"],
-    ["assets/preview-1.js", "preview"],
-    ["assets/editor-1.js", "editor"],
     ["assets/common-1.js", "sharedOffscreen"],
     ["assets/stray-1.js", "orphan"],
   ];
@@ -870,6 +992,70 @@ test("分组口径：不上屏入口（probe / ops / preview / editor）单独�
       classifyJs(name, fixture),
       face,
       `分类器把 ${name} 归到了 ${classifyJs(name, fixture)}，应为 ${face}`,
+    );
+  }
+});
+
+/**
+ * 结构根因（DEC-83）：vendor 拆分靠 live 的 vite 配置挂同一份 stage `vendorChunks` 助手。
+ * 配置文本删掉 `manualChunks` 声明后同一谓词必须不再命中（反例臂），否则「vendor 组 ≥ 1」
+ * 只能靠产物巧合，下面的谓词会退化成恒真绿。
+ */
+test("结构根因：live vite 配置从 stage 助手导入 vendorChunks 并挂进 rollupOptions", () => {
+  const config = readFileSync(join(OVERLAY_DIR, "vite.config.ts"), "utf8");
+  const importRe =
+    /import\s*\{\s*vendorChunks\s*\}\s*from\s*["']@soforge\/live-layout-stage\/vite\/vendor-chunks\.ts["']/;
+  const rollupRe = /rollupOptions\s*:\s*\{[\s\S]*?manualChunks\s*:\s*vendorChunks/;
+  assert.match(config, importRe, "apps/live/vite.config.ts 没从 stage 助手导入 vendorChunks");
+  assert.match(
+    config,
+    rollupRe,
+    "apps/live/vite.config.ts 的 rollupOptions 没挂 manualChunks: vendorChunks",
+  );
+  const stripped = config.replace(/manualChunks\s*:\s*vendorChunks,?/, "");
+  assert.equal(rollupRe.test(stripped), false, "manualChunks 谓词是恒真的：删掉声明后仍然命中");
+});
+
+/**
+ * 「dist/live 无 router 字面」前哨（DEC-83 / §4.6 live-react 批只落两条前哨之一）：
+ * live 产物（HTML + JS + CSS，**含 vendor**）里不得出现 console 路由器与页面特征字面。
+ * 完整 AC-A-44 runner 归 console-react 批（届时有 dist/console 命中下限臂）；本批只立
+ * 「live 侧不出现」这条前哨 + 谓词反例臂。不新增「React 产物特征串」禁 token（DEC-29 被拒②）。
+ */
+const ROUTER_LITERALS = ["#/ops", "#/editor", "#/preview", "createHashRouter", "react-router"];
+function routerLiteralHits(list) {
+  const hits = [];
+  for (const artifact of list) {
+    for (const literal of ROUTER_LITERALS) {
+      if (artifact.text.includes(literal)) hits.push([artifact.rel, literal]);
+    }
+  }
+  return hits;
+}
+
+test("dist/live 无 router 字面前哨：live 产物（含 vendor）不出现 console 路由器痕迹", () => {
+  const scanned = artifacts().filter((a) => /\.(html|js|css)$/.test(a.rel));
+  const count = (ext) => scanned.filter((a) => a.rel.endsWith(ext)).length;
+  assert.ok(count(".html") >= 2, `dist/live HTML 只有 ${count(".html")} 枚，前哨扫了个空`);
+  assert.ok(count(".js") >= 3, `dist/live JS 只有 ${count(".js")} 块（含 vendor），前哨扫了个空`);
+  assert.ok(count(".css") >= 1, `dist/live CSS 只有 ${count(".css")} 块，前哨扫了个空`);
+  assert.deepEqual(
+    routerLiteralHits(scanned),
+    [],
+    `dist/live 出现 router / console 字面：${JSON.stringify(routerLiteralHits(scanned))}`,
+  );
+  // 反例臂：干净的对照文本 0 命中；五个字面逐一注入都必须被同一谓词咬住
+  assert.deepEqual(
+    routerLiteralHits([{ rel: "fixture.js", text: "const view = 'overlay';" }]),
+    [],
+    "对照臂本应为空——谓词写宽了",
+  );
+  for (const literal of ROUTER_LITERALS) {
+    const hits = routerLiteralHits([{ rel: "fixture.js", text: `const r = "${literal}";` }]);
+    assert.deepEqual(
+      hits.map((h) => h[1]),
+      [literal],
+      `字面前哨漏掉注入的 ${literal}`,
     );
   }
 });

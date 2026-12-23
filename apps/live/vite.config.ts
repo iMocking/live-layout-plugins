@@ -1,8 +1,10 @@
 import { defineConfig, type Plugin } from "vite";
+import react from "@vitejs/plugin-react";
 import { DEFAULT_PORTS, LOOPBACK_HOST } from "@soforge/live-layout-shared";
 import { gatewayInjection } from "@soforge/live-layout-stage/vite/gateway-inject.ts";
+import { vendorChunks } from "@soforge/live-layout-stage/vite/vendor-chunks.ts";
 
-// base 构建期可配（REQ-30 / DEC-23）：npm run build:overlay -- --base=/overlay/ 或 OVERLAY_BASE=/overlay/
+// base 构建期可配（REQ-30 / DEC-23）：npm run build:live -- --base=/overlay/ 或 OVERLAY_BASE=/overlay/
 const base = process.env.OVERLAY_BASE ?? "/";
 
 /**
@@ -10,7 +12,7 @@ const base = process.env.OVERLAY_BASE ?? "/";
  * `transformIndexHtml` 同一条钩子覆盖 dev 响应与 build 产物，所以两条路拿到的是**同一形制**的
  * 一行 `<script>`；值随**当时的构建环境** `LH_GATEWAY_PORT`，端口本身取自 packages/shared/ports.ts。
  * 覆盖通道只在 dev 侧自动接上：`--gateway-port` 由 scripts/dev.mjs 转成该环境变量，而
- * `npm run build:overlay` 不带它——静态托管要指向别的端口，得在构建时显式给 env，否则注入的是默认值
+ * `npm run build:live` 不带它——静态托管要指向别的端口，得在构建时显式给 env，否则注入的是默认值
  * （两侧通道是否分叉由 packages/stage/test/gateway-inject.test.mjs 按现状锁住；形制与优先级见
  *  packages/stage/src/vite/gateway-inject.ts）。
  * 注入的是**默认值**：`resolveGatewayUrl` 里查询参数 `?gw=` 压过它，运维手写不会被静默忽略。
@@ -43,30 +45,29 @@ function injectGatewayEndpoint(): Plugin {
 
 export default defineConfig({
   base,
-  plugins: [injectGatewayEndpoint()],
+  plugins: [react(), injectGatewayEndpoint()],
   build: {
     // 产物集中到仓库根 dist/（2026-12-15 裁决：仅构建产物集中，不是 copy-and-run 交付包）。
-    // 必须带 `/overlay` 这一段：emptyOutDir 会把 outDir 整个清空，写 `../../dist` 会让
-    // 一次 build:overlay 连带删掉 dist/gateway —— 两个应用互删产物。
-    outDir: "../../dist/overlay",
+    // DEC-81/82 起 live 产物落 dist/live（budget 闸门见 test/bundle-purity.test.mjs）。
+    // 必须带 `/live` 这一段：emptyOutDir 会把 outDir 整个清空，写 `../../dist` 会让
+    // 一次 build:live 连带删掉 dist/gateway —— 两个应用互删产物。
+    outDir: "../../dist/live",
     emptyOutDir: true,
     target: "es2023",
     sourcemap: false,
     rollupOptions: {
-      // 五入口（docs/04 B-1 步骤② / T-2.1 / DEC-44 / DEC-61）：index.html = 观众可见层主页；
-      // probe.html = alpha 探针（/probe.html，dev server 无需构建即可开，build 后进 dist/overlay/probe.html）；
-      // ops.html = 本机层运营视图（第三枚**实体入口**，不是主页的查询参数开关，也不新开端口）；
-      // preview.html = 主题实时预览（编辑器 iframe 与独立打开共用，只在本地渲染草稿）；
-      // editor.html = 主题编辑器（可视化改主题并经网关 theme.save 保存广播）。
-      // 探针 / ops / 预览 / 编辑器都按「物理分离」而非「参数分流」：与 DEC-2 同纪律——靠入口分离
-      // 防「参数填错」，也让上屏产物在结构上就不可能带进本机层与编辑器 DOM（分区判据见
-      // apps/live/test/ops-entry.test.mjs 与 test/bundle-purity.test.mjs 的产物引用图分组）。
+      // 两入口（DEC-81/82 / DEC-83）：index.html = 观众可见层（React 壳只包 #stage 容器）；
+      // probe.html = alpha 探针（/probe.html，纯 TS 无 React，入口 chunk < 4096）。
+      // ops / preview / editor 的 live 入口已从 live 产物收走，待 console-react 批迁到 apps/console；
+      // 分区按「物理分离」而非「参数分流」（DEC-2），live 产物不得带 router / console 字面。
       input: {
         index: "index.html",
         probe: "probe.html",
-        ops: "ops.html",
-        preview: "preview.html",
-        editor: "editor.html",
+      },
+      output: {
+        // DEC-83：第三方运行时按包名归入 vendor-*（规则单源在 packages/stage/src/vite/vendor-chunks.ts）；
+        // live 只会有 vendor-react（若出现 vendor-router 说明 live 引了路由器 → 红，见 bundle-purity 前哨）。
+        manualChunks: vendorChunks,
       },
     },
   },

@@ -92,12 +92,12 @@ test("根脚本表：五枚启动器键指向仓内薄壳（run-go.mjs），stub
 
 // ---------------------------------------------------------------- ② 入口清单
 
-test("入口清单与 launchers 族同源：五枚 overlay 入口从 vite input 现算，不带 /apps/live 前缀（DEC-44 / DEC-61）", () => {
+test("入口清单与 launchers 族同源：两枚 live 入口从 vite input 现算，不带 /apps/live 前缀（DEC-83）", () => {
   const entries = parseOverlayEntries(runnerText("apps/live/vite.config.ts"));
   assert.deepEqual(
     entries.map((e) => e.key),
-    ["index", "probe", "ops", "preview", "editor"],
-    "入口表键集变了：横幅会少一行，用户照抄就抄不到（ops 是第三枚实体入口，DEC-44；preview/editor 是 DEC-61 的主题预览与编辑器）",
+    ["index", "probe"],
+    "入口表键集变了：横幅会少一行，用户照抄就抄不到（DEC-83 起 live 只有 index / probe；ops / preview / editor 随 console-react 批迁至 apps/console）",
   );
   // 契约件 launchers 族里的那份必须与现读逐项相等（Go 侧同一提取谓词已在 internal/launch 对账）
   assert.deepEqual(
@@ -120,7 +120,7 @@ test("入口清单与 launchers 族同源：五枚 overlay 入口从 vite input 
     assert.ok(r.role && r.role.length > 0, `${r.file} 的角色名是空的`);
   }
   const urls = overlayUrls({ host: "127.0.0.1", port: 5173, entries });
-  assert.ok(urls.length >= 5, `只算出 ${urls.length} 条入口地址`);
+  assert.ok(urls.length >= 2, `只算出 ${urls.length} 条入口地址`);
   for (const u of urls) {
     assert.equal(
       u.url,

@@ -111,7 +111,7 @@ async function loadShared() {
 /**
  * 缺网关产物就自己 build 一次。AC-A-02 要「干净克隆两条命令内起起来」= `npm install` +
  * `npm run dev`，所以 dev 不能假定用户先跑过 build；但产物已在时**不重建**
- * （dev 用 vite dev server，不需要 dist/overlay，重建只会白等）。
+ * （dev 用 vite dev server，不需要 dist/live，重建只会白等）。
  */
 function ensureGatewayEntry() {
   if (existsSync(GATEWAY_ENTRY)) return true;

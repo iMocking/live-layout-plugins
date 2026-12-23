@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=1920, initial-scale=1" />
     <title>观众可见层</title>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/main.tsx"></script>
   </head>
   <body>
     <!--
@@ -14,7 +14,9 @@
       B-1 alpha 探针是独立入口 /probe.html（docs/04 B-1 步骤②），不共用这个文件。
       ops 视图同样是独立 HTML 入口 /ops.html（T-2.1 / DEC-2 已落码），不共用这个文件；
       分区判据的机检在 apps/live/test/ops-entry.test.mjs。
+      P2（DEC-81/82/83）起本页是 React 壳挂载点：React 只渲染 #stage 容器（data-viewbox
+      锚逐字在 src/main.tsx 的 JSX 上）；根节点同时保留 data-viewbox 供 frame-static 静态判据读取。
     -->
-    <div id="stage" data-layer="stage" data-viewbox="0 0 1920 1080"></div>
+    <div id="root" data-viewbox="0 0 1920 1080"></div>
   </body>
 </html>

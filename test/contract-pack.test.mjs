@@ -121,7 +121,9 @@ const FAMILY_FLOORS = [
   ["metrics", (f) => f.definitions.length, 10],
   ["configFields", (f) => f.rows.length, 20],
   ["ports", (f) => Object.keys(f.defaults).length + 2, 4],
-  ["launchers", (f) => f.names.length + f.overlayEntries.length, 8],
+  // launchers 条目下限：旧 8（五命令名 + 五入口…旧实值 8）随 DEC-83 live 收成两入口改为 5
+  // （命令名 3 + overlayEntries 2）；下限只是防漏装配的量级闸，不是快照数。
+  ["launchers", (f) => f.names.length + f.overlayEntries.length, 5],
   ["transport", (f) => f.statusShape.top.length, 10],
   ["persist", (f) => Object.keys(f.files).length + Object.keys(f.reasonCodes).length, 8],
   ["redact", (f) => f.vectors.length + f.maskVectors.length, 12],
@@ -165,7 +167,7 @@ test("契约件在盘、可解析，族序就是 §6.2 的那把尺，每族条�
   assert.ok(pack.ports.defaults.gateway > 0, "ports 族没带默认端口——§9.6 项 1 的三值对账失去靶");
   assert.ok(
     pack.launchers.overlayEntries.length >= pack.launchers.entryCountFloor,
-    "overlay 入口清单少于下限——五枚 HTML 的名单源不见了",
+    "overlay 入口清单少于下限——两枚 HTML（index / probe）的名单源不见了",
   );
   // 夹具卫生：产物自己必须在 source 扫描面里，否则 §6.2 末那条约束是空话
   assert.ok(

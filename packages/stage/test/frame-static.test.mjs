@@ -29,7 +29,7 @@ import { DEFAULT_THEME_TEXTS, resolveTheme } from "@soforge/live-layout-shared/t
 
 const SRC = new URL("../src/", import.meta.url);
 const LIVE_SRC = new URL("../../../apps/live/src/", import.meta.url);
-/** P1：运行面分住 stage 与 live 两处，按相对路径查两棵树（live-only 文件：main.ts / probe / ops / preview / editor） */
+/** P1：运行面分住 stage 与 live 两处，按相对路径查两棵树（live-only 文件：main.tsx / probe / ops / preview / editor） */
 const srcPath = (rel) => {
   const stage = fileURLToPath(new URL(rel, SRC));
   return existsSync(stage) ? stage : fileURLToPath(new URL(rel, LIVE_SRC));
@@ -435,7 +435,7 @@ test("src 下（除 link/transport.ts）不存在 WS/fetch/RAF/setInterval —�
     "compose.ts",
     "geometry.ts",
     "letterbox.ts",
-    "main.ts",
+    "main.tsx",
     "frame/frame.ts",
     "hud/hud.ts",
     "hud/icons.ts",

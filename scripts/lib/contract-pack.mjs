@@ -639,7 +639,8 @@ function launchersFamily() {
     },
     overlayEntries: entries.map((e) => ({ ...e })),
     entryRoles: roleKeys.map((f) => ({ file: f, role: roleOf(goDev, f) })),
-    entryCountFloor: 4,
+    // 旧下限 4（DEC-61 五入口时代）→ DEC-83 起 live 只剩 index / probe 两枚入口，取结构值 2。
+    entryCountFloor: 2,
   };
 }
 

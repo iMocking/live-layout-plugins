@@ -11,7 +11,7 @@
 //
 // 与 JS 侧的**有意差异**（都写在回报里，不是静默漂移）：
 //   - 网关产物缺失时这里跑一次 `npm run build`（§9.7 项 e：AC-A-02 要「干净克隆两条命令起得来」），
-//     产物已在则不重建——dev 用 vite dev server，不需要 dist/overlay。
+//     产物已在则不重建——dev 用 vite dev server，不需要 dist/live。
 //   - 旗标解析失败退 2、预检失败退 1，与 JS 的 process.exitCode 同值。
 package main
 
@@ -65,12 +65,10 @@ var usageLines = []string{
 }
 
 // roleByFile 是入口 → 角色的对照（播报用）。清单仍只从 vite 的 input 表现读，这里不另写名单。
+// DEC-83（P2）起 live 只有 index / probe 两枚入口；ops / preview / editor 随 console-react 批迁走。
 var roleByFile = map[string]string{
-	"index.html":   "观众可见层画面",
-	"probe.html":   "B-1 alpha 探针",
-	"ops.html":     "本机运营面",
-	"preview.html": "主题实时预览（编辑器 iframe / 独立打开）",
-	"editor.html":  "主题编辑器（所见即所得）",
+	"index.html": "观众可见层画面",
+	"probe.html": "B-1 alpha 探针",
 }
 
 // child 是一条被托管的子进程：输出进缓冲（横幅要从里面逐字取），退出被记账。
@@ -356,7 +354,7 @@ func run(d deps, argv []string, out io.Writer) int {
 	}
 
 	p.log("本机一键启动（npm run dev · " + filepath.ToSlash(d.root) + "）")
-	p.log(fmt.Sprintf("· dev server 绑 %s:%d——%d 枚入口共用它，ops 不新开端口（DEC-44）", host, devPort, len(urls)))
+	p.log(fmt.Sprintf("· dev server 绑 %s:%d——%d 枚入口共用它（DEC-83 起 index / probe）", host, devPort, len(urls)))
 
 	children := []*child{}
 	defer func() {

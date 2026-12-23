@@ -1,7 +1,7 @@
 /**
  * 构建产物落点的**形制**机检（评审 F-outDir，2026-12-16；switch-3 改判据来源）
  *
- * 要防的事故：一次 `npm run build:overlay` 把整个仓库根 `dist/` 连锅端。vite 的
+ * 要防的事故：一次 `npm run build:live` 把整个仓库根 `dist/` 连锅端。vite 的
  * `emptyOutDir: true` 清的是 `outDir` 指向的那**一整棵**子树，所以 outDir 少写一段应用名
  * 不是「产物换了个位置」，而是「构建 overlay 顺手删掉 dist/gateway」——两个应用互删产物，
  * 且现场看起来只是「另一个应用没构建」。2026-12-15 的落点集中改动（apps 侧产物迁到仓库根）
@@ -16,7 +16,7 @@
  *
  * 判据只读**配置源文件文本**，绝不读 `dist/` 产物：`dist/` 在 .gitignore 里，换一台没跑过
  * 构建的机器上产物面是空的，按产物断言会得到「找不到落点 = 全绿」的假绿。这与
- * `test/overlay-dist.test.mjs` 的分工是有意不对称的：那一条断**产物内容**（本就依附于
+ * `test/live-dist.test.mjs` 的分工是有意不对称的：那一条断**产物内容**（本就依附于
  * `npm test` 里的 `npm run build`），本条断**为什么会落到那里**，所以它在干净克隆上也得跑。
  *
  * 提取用「行首（可缩进）+ 键 + 字符串字面量」的声明形制，**不做整文件子串禁令**。理由：
@@ -26,7 +26,7 @@
  * 代价说清楚：若将来把 outDir 写成同一行里的对象字面量，行首锚会 0 命中，而 0 命中由
  * 「恰有一条」下限断言**主动报红**，不会静默放行。
  *
- * 结构刻意是「一个应用一条用例」：形制与清空杠杆成对都落在同一条里，这样只改 overlay 或只改
+ * 结构刻意是「一个应用一条用例」：形制与清空杠杆成对都落在同一条里，这样只改 live 或只改
  * gateway 的注入各只翻红**一条**用例，红数能直接归因到被注入的那个应用。最后一条只读内存里
  * 现造的夹具、不碰仓库文件，所以两臂都不牵连它。
  */
@@ -52,10 +52,10 @@ const OUTDIR_DECL = /^[ \t]*"?outDir"?[ \t]*:[ \t]*"([^"]+)"/gm;
 const EMPTY_OUTDIR_DECL = /^[ \t]*"?emptyOutDir"?[ \t]*:[ \t]*(true|false)/gm;
 
 /**
- * 落点集中改动涉及的 overlay。`packages/shared` 按裁决原地出 `packages/shared/dist`，
- * 不在本条口径内；gateway 的落点改由第二条用例按 Go `-o` 声明对账。
+ * 落点集中改动涉及的 live（DEC-81/82 起产物落 dist/live）。`packages/shared` 按裁决原地出
+ * `packages/shared/dist`，不在本条口径内；gateway 的落点改由第二条用例按 Go `-o` 声明对账。
  */
-const APPS = [{ name: "overlay", config: "apps/live/vite.config.ts" }];
+const APPS = [{ name: "live", config: "apps/live/vite.config.ts" }];
 
 /** 剥掉 JS 注释（块注释 + 行注释）：docstring 里提到的 `-o` / `dist/gateway` 不是代码声明 */
 function stripJsComments(text) {
@@ -121,10 +121,10 @@ function assertShape(app) {
 }
 
 /* ------------------------------------------------------------------ *
- * 1. overlay / gateway 各一条：outDir 形制（overlay 连带清空杠杆成对）
+ * 1. live / gateway 各一条：outDir 形制（live 连带清空杠杆成对）
  * ------------------------------------------------------------------ */
 
-test("overlay 的 outDir = 仓库根 dist/overlay，且 emptyOutDir 杠杆不得架在 dist 根上", () => {
+test("live 的 outDir = 仓库根 dist/live，且 emptyOutDir 杠杆不得架在 dist 根上", () => {
   const shape = assertShape(APPS[0]);
   assert.equal(
     shape.emptyOutDir && shape.segmentless,
@@ -205,8 +205,8 @@ test("提取谓词不吃解释性注释；无声明时按 0 条报红；清空�
   const trap = [
     "export default defineConfig({",
     "  build: {",
-    "    // 必须带 `/overlay` 这一段：emptyOutDir 会把 outDir 整个清空，写 `../../dist` 会让",
-    '    outDir: "../../dist/overlay",',
+    "    // 必须带 `/live` 这一段：emptyOutDir 会把 outDir 整个清空，写 `../../dist` 会让",
+    '    outDir: "../../dist/live",',
     "    emptyOutDir: true,",
     "  },",
     "});",
@@ -216,13 +216,13 @@ test("提取谓词不吃解释性注释；无声明时按 0 条报红；清空�
   // 整文件子串禁令会被这句注释假红——夹具必须真的复刻该形制，否则本条要防的陷阱已经失效
   assert.equal(trap.includes("`../../dist`"), true, "夹具里那句陷阱注释没拼出来");
   const good = readShape(trap, "夹具（带陷阱注释）", CONFIG);
-  assert.equal(good.declared, "../../dist/overlay", "提取到的应是声明值，不是注释里的字面");
+  assert.equal(good.declared, "../../dist/live", "提取到的应是声明值，不是注释里的字面");
   assert.equal(good.segmentless, false, "带应用名段的夹具不该被判成落在 dist 根");
   assert.equal(good.emptyOutDir, true, "emptyOutDir 只该被声明那行命中");
 
   // 少一段（臂 A 的内存等价形制）：段没了 + 杠杆在 → 组合判定必须为真
   const hazard = readShape(
-    trap.replace('outDir: "../../dist/overlay"', 'outDir: "../../dist"'),
+    trap.replace('outDir: "../../dist/live"', 'outDir: "../../dist"'),
     "夹具（少一段）",
     CONFIG,
   );
@@ -237,7 +237,7 @@ test("提取谓词不吃解释性注释；无声明时按 0 条报红；清空�
   // 杠杆关掉：落点判定不变，但组合不再报危险 → 证明 emptyOutDir 真参与了判定
   const noLever = readShape(
     trap
-      .replace('outDir: "../../dist/overlay"', 'outDir: "../../dist"')
+      .replace('outDir: "../../dist/live"', 'outDir: "../../dist"')
       .replace("emptyOutDir: true", "emptyOutDir: false"),
     "夹具（杠杆关）",
     CONFIG,

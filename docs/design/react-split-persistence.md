@@ -508,12 +508,14 @@ docs/04 B-1 现读：「B-1f 至 B-1h 是 M2b 播出面搬迁的前置读数：�
 
 | 问题 | v1 裁决 |
 | --- | --- |
-| 谁改 | 用户手改 `config/overlay.config.local.json` 的 `persist` 段（文档给示例）；无 console 开关按钮、无新 WS 写帧（`config.apply` 不接受 `persist.*`，回「该字段不支持热改」） |
-| 何时生效 | **重启网关**（`loadBootstrap` 时读 → 决定是否 `Open`） |
+| 谁改 | 用户手改 `config/overlay.config.local.json` 的 `persist` 段，或 console 里的开关（**2026-12-23 用户拍板「console 加开关」**，persist-gorm 批落码；写路径选新写帧还是扩 `config.apply` 由该批选型并补 DEC）；live 产物仍不含 persist 字面 |
+| 何时生效 | **重启网关**（`loadBootstrap` 时读 → 决定是否 `Open`；console 开关同样只改配置；若要热启停另立 DEC） |
 | 开启时 | `Open` → 连接（5s 超时）→ 迁移 → `ready`；只写之后的新事件；`sessions` 写一行 |
 | 关闭时 | 不打开、不建目录、不读驱动；`/status.storage` 为 disabled 快照；`/api/*` → 503 `storage-disabled`；**已有数据原样在盘**，再次开启后可查（新 session 追加，旧数据仍可查） |
 | 是否外显 | `persist` 在 overlay 配置里 → 随 `bootstrap.config` 出现在 `/status`；`dsnRef` 是引用名不是密钥，可外显（同 `room.idRef`）；**DSN 原文永不外显** |
 | 产物 | 无（console / live 产物不含 persist 字面） |
+
+> 2026-12-23 用户拍板修订（本表按此生效）：原裁决「重启生效、无 console 开关按钮」改为**console 加开关**（用户明确选择）；「重启生效」与「产物不含 persist 字面」维持；开关写路径与落码归 persist-gorm 批。
 
 ### 5.7 写入路径与背压（不阻塞播出面是硬约束）
 
@@ -595,6 +597,8 @@ PG 实机自动化测试、WS / SSE 推送、查询 UI、DELETE、全文搜索�
 ## §6 文档面与编号
 
 ### 6.1 预留编号（写时现算；若 DEC-80 先签核整体 +1）
+
+**落地号注（2026-12-23，live-react P2）**：本表是设计草稿预留号，落地按 `docs/` 现读最大号 +1 取号——本批实际用 **DEC-82**（双工程边界，对应本表 DEC-81 行）与 **DEC-83**（体积门禁换形制，对应本表 DEC-83 行），另新增 **AC-A-65**（现读最大号 AC-A-64 + 1）；两枚 DEC 已写入 `docs/02-技术方案.md`，AC-A-65 已写入 `docs/04-验收清单.md`。后续 console / persist 批的 DEC / REQ / AC 号以开工时 `docs/` 现读最大号 +1 为准，不照抄本表（本表预留号自 DEC-82 起已整体错位）。
 
 | 预留 | 归属批 | 标题（一句话） |
 | --- | --- | --- |
@@ -704,6 +708,14 @@ PG 实机自动化测试、WS / SSE 推送、查询 UI、DELETE、全文搜索�
 | 4 | **console 端口 5174 确认**（三处单一来源 + 白名单 + AC-A-54 的 5174 样本加注） | 确认 5174 | 换号则 §1.6 五处 + docs 文本同步换（须在 console-react 动工前定） |
 | 5 | **PG 本批是否真机验证**（现读本机无 Docker） | 本批只 sqlite 真集成；PG 登记「未实测」欠账 + §5.12 配方 | 若要求本批实测：需先有 Docker 或可连 PG 实例，否则 persist-gorm 棒停在欠账 |
 | 6 | **开关默认集合与 v1「重启生效、无 console 开关按钮」** | 默认集合 chat / gift / superchat / guard / follow / pin 开，enter / metrics 关（`persist.enabled` 默认 false）；改开关 ＝ 改配置 + 重启；不加写帧与按钮 | 若要 console 里可切换：得加新写帧（破「不混进 Go 迁移批」）或扩 `config.apply`（重审热改语义），工期 +1 批 |
+
+**2026-12-23 用户拍板结果（已生效；本表 6 条逐项落定）**：
+1. **vendor 上限数值**：待用户拍板。live-react P2 已实测并回报 `vendor-react` 合计 **221,699** 字节（gzip 68,959；`dist/live` 构建现读，2026-12-23），闸门在拍板前只记录 + 下限（`onAirOwn` 40,668 仍硬判 40,960），不设 `VENDOR_LIMIT`。
+2. **修订 DEC-44（ops / preview 归 console 5174，5173 只留 live）**：同意。
+3. **live React 壳与 B-1 阻塞**：放行 live React 壳——React 只包 `#stage` 容器，compose 等字符串拼装层零改动、结构锚逐字不变（DEC-29 加注修订）；B-1f / B-1g 真机探针读数仍待补（本机未装直播姬，未伪造读数）。
+4. **console 端口 5174**：确认。
+5. **PG 本批是否真机验证**：本批只 sqlite 真集成，PG 登记「未实测」欠账 + §5.12 配方。
+6. **开关默认集合与 v1 开关形态**：用户选 **console 加开关** → 上文 §5.6 已按此修订（回调「重启生效无开关」句）；默认集合按推荐（chat / gift / superchat / guard / follow / pin 开，enter / metrics 关，`persist.enabled` 默认 false）；console 开关的写路径与落码归 persist-gorm 批。
 
 ### 8.3 风险登记
 

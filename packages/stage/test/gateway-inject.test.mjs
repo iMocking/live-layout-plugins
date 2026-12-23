@@ -24,7 +24,7 @@ import { DEFAULT_PORTS, gatewayWsUrl } from "@soforge/live-layout-shared";
 const STAGE = fileURLToPath(new URL("../", import.meta.url));
 const REPO_ROOT = resolve(STAGE, "..", "..");
 const APP = join(REPO_ROOT, "apps", "live");
-const DIST = join(REPO_ROOT, "dist", "overlay");
+const DIST = join(REPO_ROOT, "dist", "live");
 const INJECT_PATH = join(STAGE, "src", "vite", "gateway-inject.ts");
 
 const inject = await import(new URL("../src/vite/gateway-inject.ts", import.meta.url).href);
@@ -45,7 +45,7 @@ function entryHtmlNames() {
   );
   const names = [...decls[0][1].matchAll(/:\s*"([^"]+\.html)"/g)].map((m) => m[1]);
   assert.ok(
-    names.length >= 3,
+    names.length >= 2,
     `从 input 只提取到 ${names.length} 枚入口：${JSON.stringify(names)}`,
   );
   return names;
@@ -141,7 +141,8 @@ test("注入位与运行期解析闭环：同一个串经 resolveGatewayUrl 原�
 test("vite 配置与 dev 转发确实接线（钩子在 plugins 里、端口键名经契约件与 lh-dev 同源）", () => {
   const config = read(CONFIG_PATH);
   const needles = [
-    "plugins: [injectGatewayEndpoint()]",
+    // P2（DEC-81/82/83）起 live 入口是 React 壳：react() 与注入钩子同挂 plugins，顺序固定
+    "plugins: [react(), injectGatewayEndpoint()]",
     "gatewayInjection(process.env)",
     "transformIndexHtml: (html: string) =>",
     "html.indexOf(HEAD_ANCHOR)",
@@ -252,21 +253,17 @@ test("env 缺省时注入指默认端口；构建脚本自己从不转发端口�
 
 test("产物面：各入口 HTML 都带上注入行，且排在模块脚本之前（dev 与 build 同一条钩子）", () => {
   const missing = entryHtmlNames().filter((name) => !existsSync(join(DIST, name)));
-  assert.deepEqual(
-    missing,
-    [],
-    `dist/overlay 缺 ${missing.join(", ")}——先跑 npm run build:overlay`,
-  );
+  assert.deepEqual(missing, [], `dist/live 缺 ${missing.join(", ")}——先跑 npm run build:live`);
   const expected = inject.gatewayInjection(process.env).tag;
   // 新鲜度的分母必须含**全部入口源**：只比 vite.config.ts / gateway-inject.ts 时，单改
-  // `ops.html` 不会让下面的「注入位次早于模块脚本」「CR=0」响——它们会拿旧产物判绿。
+  // `probe.html` 不会让下面的「注入位次早于模块脚本」「CR=0」响——它们会拿旧产物判绿。
   const sources = [CONFIG_PATH, INJECT_PATH, ...entryHtmlNames().map((n) => join(APP, n))];
   const newestSource = Math.max(...sources.map((f) => statSync(f).mtimeMs));
   for (const name of entryHtmlNames()) {
     const abs = join(DIST, name);
     assert.ok(
       statSync(abs).mtimeMs >= newestSource,
-      `${name} 比配置源旧（产物过期），这条判据在测旧构建——先跑 npm run build:overlay`,
+      `${name} 比配置源旧（产物过期），这条判据在测旧构建——先跑 npm run build:live`,
     );
     const html = read(abs);
     const at = html.indexOf(expected);

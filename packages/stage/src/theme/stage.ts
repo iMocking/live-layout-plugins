@@ -12,6 +12,11 @@
  *     分区开关只有 classic 消费，仍只在 classic 分支入键。
  *  3. **重画 = 先停旧绑定器再挂新绑定器**：`createBinder().start()` 会立刻按当前 store
  *     刷新一遍，所以模板切换后已收到的数据不丢、不靠「接下来恰好来一帧」。
+ *  4. **与 live React 壳的边界（DEC-83 / §3.3）**：React 只到 `#stage` 节点本身为止（live 的
+ *     `<OnAirStage/>` 渲染无 children 的 `<div id="stage" data-layer="stage" data-viewbox=…ref>`），
+ *     `#stage` 的子树归本文件的 `StageRenderer`（`innerHTML`）所有；React 侧不写 children、不把
+ *     state 映射成容器属性（props 常量），字符串层（compose / hud / frame / classic）不越出 `#stage`
+ *     改 React 管的节点，两边也不在同一文本节点上写（`lh-cell-value` 的文本归 binder）。
  */
 import type { ResolvedTheme } from "@soforge/live-layout-shared/theme";
 import { createBinder } from "../link/bind.ts";

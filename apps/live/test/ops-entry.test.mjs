@@ -9,7 +9,7 @@
  *
  * 判据落在**入库面**（入口 HTML + 从入口可达的模块图 + vite 的 input 声明），产物面另开一条：
  * `dist/` 在 .gitignore 里，一台没跑过构建的机器上产物是空的 —— 所以产物那条用例**先断文件数下限**
- * 再断内容，缺产物时报红而不是静默绿（口径同 test/overlay-dist.test.mjs）。
+ * 再断内容，缺产物时报红而不是静默绿（口径同 test/live-dist.test.mjs）。
  *
  * 每条负向断言都配「谓词能命中」的反证（gate that cannot go red is not a gate）：
  *  - ops 标记谓词：在本机层真实文件上 ≥1 命中 + 内存炸弹命中 + 上屏真实文本 0 命中（对照臂）；
@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 
 const APP = fileURLToPath(new URL("../", import.meta.url));
 const REPO_ROOT = resolve(APP, "..", "..");
-const DIST = join(REPO_ROOT, "dist", "overlay");
+const DIST = join(REPO_ROOT, "dist", "live");
 
 /** 上屏与主题可视面入口（观众可见层主页 + B-1 探针 + 实时预览）；本机层与编辑器入口单独列 */
 const VIEWER_ENTRIES = ["index.html", "probe.html", "preview.html"];
@@ -194,28 +194,39 @@ function mountIds(text) {
 
 // ---------------------------------------------------------------- 用例
 
-test("入口装配：ops / preview / editor 都是 vite input 表里的实体入口（DEC-44 / DEC-61）", () => {
+/**
+ * 旧判据（DEC-61 五枚输入）：input 表必须含 index / probe / ops / preview / editor 五键。
+ * DEC-83（P2）起 live 的 vite input 只留 index / probe 两键：ops / preview / editor 的入口与产物
+ * 正臂随 console-react 批迁往 apps/console；三枚 HTML 源文件仍暂留 apps/live 盘上（本批不搬）。
+ */
+test("入口装配（DEC-83 换形制）：live 的 vite input 只留 index / probe 两键，ops 孤岛源仍留盘上", () => {
   const inputs = declaredInputs();
-  const missing = ["index", "probe", "ops", "preview", "editor"].filter(
-    (k) => !Object.hasOwn(inputs, k),
-  );
   assert.deepEqual(
-    missing,
-    [],
-    `input 表缺入口键：${missing.join(",")}（现读键=${Object.keys(inputs).join(",")}）`,
+    Object.keys(inputs).sort(),
+    ["index", "probe"],
+    `live input 只应有 index / probe 两键（现读键=${Object.keys(inputs).join(",")}）`,
   );
-  assert.equal(inputs.ops, OPS_ENTRY, "ops 入口没指向独立 HTML 文件，分区就退化成了同页逻辑");
-  assert.equal(inputs.preview, "preview.html", "preview 入口没指向独立 HTML 文件");
-  assert.equal(inputs.editor, EDITOR_ENTRY, "editor 入口没指向独立 HTML 文件");
+  assert.equal(inputs.index, "index.html", "index 入口没指向独立 HTML 文件");
+  assert.equal(inputs.probe, "probe.html", "probe 入口没指向独立 HTML 文件");
   for (const [key, file] of Object.entries(inputs)) {
     assert.ok(isFile(join(APP, file)), `input.${key} 指向的 ${file} 不在盘上`);
     assert.match(file, /\.html$/, `input.${key} 不是 HTML 入口：${file}`);
   }
-  // 反证（谓词不恒真）：同一收集器在「少一枚 ops」的夹具上必须报缺失
+  for (const legacy of [OPS_ENTRY, "preview.html", EDITOR_ENTRY]) {
+    assert.ok(
+      isFile(join(APP, legacy)),
+      `${legacy} 源文件不应在 P2 前被删（console-react 批才搬）`,
+    );
+  }
+  // 反证（谓词不恒真）：同一收集器在「缺 probe」的夹具上必须报出来
   const fixture = { index: "index.html", probe: "probe.html" };
   assert.deepEqual(
-    ["index", "probe", "ops"].filter((k) => !Object.hasOwn(fixture, k)),
-    ["ops"],
+    ["index", "probe"].filter((k) => !Object.hasOwn(fixture, k)),
+    [],
+  );
+  assert.deepEqual(
+    ["index", "probe"].filter((k) => !Object.hasOwn({ index: "index.html" }, k)),
+    ["probe"],
   );
 });
 
@@ -285,7 +296,7 @@ test("本机层不引用观众可见层的渲染模块：共享令牌、不共�
     "ops 没走生成的令牌面（颜色就会找第二个来源）",
   );
   const leak = forbiddenModules(graph.files, [
-    "src/main.ts",
+    "src/main.tsx",
     "src/hud/",
     "src/frame/",
     "src/debug/",
@@ -315,7 +326,7 @@ test("路由面不存在同页切换开关：?mode=ops 一族在源码与产物�
   // 产物面同样不许有（运行时拼出来的开关也算）；缺产物时报红，不静默放行
   assert.ok(
     distFiles.length >= 4,
-    `dist/overlay 只有 ${distFiles.length} 个文件 —— 先跑 npm run build:overlay`,
+    `dist/live 只有 ${distFiles.length} 个文件 —— 先跑 npm run build:live`,
   );
   const badDist = [];
   for (const f of distFiles) {
@@ -341,18 +352,21 @@ test("路由面不存在同页切换开关：?mode=ops 一族在源码与产物�
   }
 });
 
-test("产物分区：ops.html 单独成页，上屏 / 预览 / 编辑器入口引用的资源里没有 ops 节点", () => {
+test("产物分区（DEC-83 换形制）：dist/live 只有 index / probe 两枚产物，装载资源里无 ops 节点", () => {
   assert.ok(
     distFiles.length >= 4,
-    `dist/overlay 只有 ${distFiles.length} 个文件 —— 先跑 npm run build:overlay`,
+    `dist/live 只有 ${distFiles.length} 个文件 —— 先跑 npm run build:live`,
   );
-  const opsOut = join(DIST, OPS_ENTRY);
-  assert.ok(isFile(opsOut), "产物里没有 ops.html —— input 加了但构建面没落地");
-  assert.ok(
-    opsMarkHits(read(opsOut)).length >= 1,
-    "产物 ops.html 不带本机层标记（入口内容被换了？）",
-  );
-  for (const name of [...VIEWER_ENTRIES, EDITOR_ENTRY]) {
+  // 旧判据（五入口时代）：产物里断言 ops.html 单独成页、五枚 HTML 都在场。DEC-83 起 live 只构建
+  // index / probe；ops / preview / editor 的产物正臂随 console-react 批迁往 dist/console ——
+  // 本仓当前不产出它们，这里**显式断言缺席**（而不是跳过），ops 标记正臂在上一条源码用例里保持。
+  for (const legacy of [OPS_ENTRY, "preview.html", EDITOR_ENTRY]) {
+    assert.ok(
+      !existsSync(join(DIST, legacy)),
+      `dist/live 不应再产出 ${legacy}（归 apps/console，console-react 批）`,
+    );
+  }
+  for (const name of ["index.html", "probe.html"]) {
     const abs = join(DIST, name);
     assert.ok(isFile(abs), `产物缺 ${name}`);
     assert.deepEqual(
