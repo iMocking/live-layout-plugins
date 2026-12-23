@@ -18,7 +18,9 @@ import {
 import {
   DEFAULT_THEME_TEXTS,
   STYLE_PRESET_KEYS,
+  THEME_ASSET_MAX_CHARS,
   THEME_ASSET_PREFIX,
+  THEME_ASSET_TOTAL_MAX_CHARS,
   THEME_TICKER_ITEM_MAX,
   THEME_TICKER_MAX,
   isValidThemeAsset,
@@ -1232,6 +1234,84 @@ test("DEC-75 编辑器派生纯函数：基线 / 归一化 / 摊平差异 / 覆�
     { path: "texts.rankTitle", msg: "周榜标题不能为空" },
     { path: "texts.labels", item: 1, msg: "第 2 枚标签为空" },
   ]);
+});
+
+test("位图池额度（DEC-78）：与校验器同一把尺、classic 的形象站位占池但不渲染、分组串不靠 locale", () => {
+  const base = draftMod.draftFromConfig(null);
+  const empty = draftMod.assetQuota(base);
+  assert.deepEqual(
+    empty.rows.map((row) => row.path),
+    ["background.image", "decor.left", "decor.right", "decor.figure"],
+    "额度行清单必须与四张贴图同集同序",
+  );
+  assert.equal(empty.total, 0);
+  assert.equal(empty.limit, THEME_ASSET_TOTAL_MAX_CHARS);
+  assert.equal(empty.singleLimit, THEME_ASSET_MAX_CHARS);
+  assert.equal(empty.remaining, THEME_ASSET_TOTAL_MAX_CHARS);
+  assert.equal(empty.over, false);
+  assert.equal(empty.orphan, 0);
+  assert.equal(
+    empty.rows.every((row) => row.chars === 0 && row.consumed === true),
+    true,
+    "cyber 下四张都可渲染",
+  );
+
+  const filled = draftMod.setOverride(
+    draftMod.setOverride(base, "decor.figure", asset()),
+    "background.image",
+    asset("webp", "QUJD"),
+  );
+  const q = draftMod.assetQuota(filled);
+  assert.equal(q.total, asset("webp", "QUJD").length + asset().length);
+  assert.equal(
+    q.rows.find((row) => row.path === "background.image").chars,
+    asset("webp", "QUJD").length,
+  );
+  assert.equal(q.rows.find((row) => row.path === "decor.figure").consumed, true);
+  assert.equal(q.remaining, THEME_ASSET_TOTAL_MAX_CHARS - q.total);
+  assert.equal(q.over, false);
+  assert.equal(q.orphan, 0);
+
+  // 换版式不改占用，但形象站位在 classic 不渲染：占池字符要如实标成 orphan
+  const qc = draftMod.assetQuota(draftMod.withTemplate(filled, "classic"));
+  assert.equal(qc.total, q.total, "位图池与版式无关");
+  assert.equal(
+    qc.rows.find((row) => row.path === "decor.figure").consumed,
+    false,
+    "classic 不消费形象站位",
+  );
+  assert.equal(qc.orphan, asset().length, "不渲染的那张仍计入池");
+
+  // 超池：四张各自都合法，被破的只有池 ⇒ over 为真、余量为负，且校验器报的就是同一个数
+  const head = `${THEME_ASSET_PREFIX}png;base64,`;
+  const room = THEME_ASSET_MAX_CHARS - head.length;
+  const big = `${head}${"A".repeat(room - (room % 4))}`;
+  let over = base;
+  for (const path of ["background.image", "decor.left", "decor.right", "decor.figure"]) {
+    over = draftMod.setOverride(over, path, big);
+  }
+  const qo = draftMod.assetQuota(over);
+  assert.equal(qo.total, big.length * 4);
+  assert.equal(qo.over, true);
+  assert.ok(qo.remaining < 0, "超池时余量报负数而不是 0");
+  const issues = validateThemeConfig(draftMod.draftConfig(over));
+  assert.equal(
+    issues.length,
+    1,
+    `四张都在单张上限内，只该剩总账那一条：${issues.map((i) => `${i.code}@${i.path}`).join(",")}`,
+  );
+  assert.equal(issues[0].code, "max");
+  assert.equal(issues[0].path, "theme.overrides");
+  assert.ok(
+    issues[0].message.includes(`总长 ${qo.total}`),
+    "额度条显示的合计与校验器报的数不同源 ⇒ 界面是假账",
+  );
+
+  // 池上限写成裸六位数会被 room-id-literal 扫描咬（与房间号同形制），一律从常量派生
+  assert.equal(draftMod.groupChars(THEME_ASSET_TOTAL_MAX_CHARS), "180,000");
+  assert.equal(draftMod.groupChars(-1234), "-1,234");
+  assert.equal(draftMod.groupChars(5), "5");
+  assert.equal(draftMod.groupChars(0), "0");
 });
 
 /* ------------------------------------------------------------------ *

@@ -52,6 +52,7 @@ import {
   isTemplateKey,
   isValidThemeAsset,
   resolveTheme,
+  themeAssetLengths,
   toThemeConfig,
   validateThemeConfig,
 } from "../dist/theme.js";
@@ -543,6 +544,31 @@ test("validateThemeConfig：位图总长上限（背景 + 三张贴图共用一�
   assert.match(issue.message, new RegExp(String(THEME_ASSET_TOTAL_MAX_CHARS)));
   // 解析面同样咬住：超池时三张贴图整体清空（形象站位不能靠挤掉左右立绘活下来）
   assert.deepEqual(resolveTheme(over).decor, { left: "", right: "", figure: "" });
+  // 额度尺（DEC-78）：编辑器池条与校验器读同一份 themeAssetLengths，报的必须是同一个数
+  const lens = themeAssetLengths(over.overrides);
+  assert.deepEqual(lens, {
+    background: big.length,
+    decor: { left: big.length, right: big.length, figure: head.length + B64.length },
+    total: big.length * 3 + head.length + B64.length,
+  });
+  assert.ok(
+    issue.message.includes(`总长 ${lens.total}`),
+    "总长 max 报的数与额度尺不同源 ⇒ 界面显示的是假账（`received` 走 describe，字符串只剩形制名）",
+  );
+  // 尺子只看内嵌前缀、不看子类：非 data: 串不计，svg 虽另报 pattern 但照样占池
+  const svgLens = themeAssetLengths({ decor: { left: "nope", figure: asset("svg+xml") } });
+  assert.equal(svgLens.decor.left, 0, "非内嵌位图前缀不进池");
+  assert.equal(
+    svgLens.total,
+    asset("svg+xml").length,
+    "形制非法的贴图仍占额度（拒它的是 pattern，不是总账）",
+  );
+  assert.deepEqual(themeAssetLengths(null), {
+    background: 0,
+    decor: { left: 0, right: 0, figure: 0 },
+    total: 0,
+  });
+  assert.deepEqual(themeAssetLengths([]).decor, { left: 0, right: 0, figure: 0 });
 });
 
 /* ------------------------------------------------------------------ *

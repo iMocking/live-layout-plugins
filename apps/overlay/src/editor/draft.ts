@@ -14,6 +14,8 @@ import {
   THEME_ALPHA_KEYS,
   THEME_ALPHA_MAX,
   THEME_ALPHA_MIN,
+  THEME_ASSET_MAX_CHARS,
+  THEME_ASSET_TOTAL_MAX_CHARS,
   THEME_COLOR_KEYS,
   THEME_DECOR_KEYS,
   THEME_FONT_KEYS,
@@ -34,6 +36,7 @@ import {
   isBackgroundKind,
   isValidThemeAsset,
   resolveTheme,
+  themeAssetLengths,
   toThemeConfig,
 } from "@soforge/live-layout-shared/theme";
 import type {
@@ -467,4 +470,95 @@ export function validateDraft(draft: ThemeDraft): DraftIssue[] {
     }
   }
   return issues;
+}
+
+/* ------------------------------------------------------------------ *
+ * 位图池额度（DEC-78）
+ * ------------------------------------------------------------------ */
+
+/** 四张位图的路径：背景一枚 + 立绘分组按契约键集派生，不在此另列一份清单 */
+export type AssetSlotPath = "background.image" | `decor.${ThemeDecorKey}`;
+
+/** 池里一张位图的投影 */
+export interface AssetQuotaRow {
+  path: AssetSlotPath;
+  label: string;
+  chars: number;
+  /** 当前版式是否真会渲染这一张。`classic` 不消费形象站位，但它照样占池 —— 二者必须分开说 */
+  consumed: boolean;
+}
+
+/** 「背景 + 左右立绘 + 形象站位」共用那只未抬高的池（`THEME_ASSET_TOTAL_MAX_CHARS`） */
+export interface AssetQuota {
+  rows: AssetQuotaRow[];
+  /** 四张合计，与 `validateThemeConfig` 总长 `max` 里那个数同一份来源 */
+  total: number;
+  limit: number;
+  singleLimit: number;
+  /** 还能写多少字符；已超为负数 */
+  remaining: number;
+  over: boolean;
+  /** 占了池却不被当前版式渲染的字符数 */
+  orphan: number;
+}
+
+const ASSET_LABELS: Readonly<Record<AssetSlotPath, string>> = {
+  "background.image": "位图背景",
+  "decor.left": "左侧立绘",
+  "decor.right": "右侧立绘",
+  "decor.figure": "虚拟形象",
+};
+
+/**
+ * 把草稿的位图占用摊成界面可读的额度：上传前先看见「池还剩多少」，而不是等保存报一条
+ * 总长 `max`、或更糟——保存成功却因超池被 `resolveTheme` 把三张贴图整体清空。
+ * 读数走共享包的 `themeAssetLengths`（校验器用的同一把尺），编辑器不得自己另算一遍。
+ */
+export function assetQuota(draft: ThemeDraft): AssetQuota {
+  const lens = themeAssetLengths(draft.overrides);
+  const rows: AssetQuotaRow[] = [
+    {
+      path: "background.image",
+      label: ASSET_LABELS["background.image"],
+      chars: lens.background,
+      consumed: true,
+    },
+    {
+      path: "decor.left",
+      label: ASSET_LABELS["decor.left"],
+      chars: lens.decor.left,
+      consumed: true,
+    },
+    {
+      path: "decor.right",
+      label: ASSET_LABELS["decor.right"],
+      chars: lens.decor.right,
+      consumed: true,
+    },
+    {
+      path: "decor.figure",
+      label: ASSET_LABELS["decor.figure"],
+      chars: lens.decor.figure,
+      consumed: draft.template !== "classic",
+    },
+  ];
+  return {
+    rows,
+    total: lens.total,
+    limit: THEME_ASSET_TOTAL_MAX_CHARS,
+    singleLimit: THEME_ASSET_MAX_CHARS,
+    remaining: THEME_ASSET_TOTAL_MAX_CHARS - lens.total,
+    over: lens.total > THEME_ASSET_TOTAL_MAX_CHARS,
+    orphan: rows.reduce((sum, row) => (row.consumed ? sum : sum + row.chars), 0),
+  };
+}
+
+/** 千分位分组：不用 `toLocaleString`，区域设置会随浏览器变，界面与测试要的是同一串 */
+export function groupChars(value: number): string {
+  const digits = String(Math.abs(Math.trunc(value)));
+  const groups: string[] = [];
+  for (let i = 0; i < digits.length; i += 3) {
+    groups.push(digits.slice(Math.max(0, digits.length - 3 - i), digits.length - i));
+  }
+  return (value < 0 ? "-" : "") + groups.reverse().join(",");
 }

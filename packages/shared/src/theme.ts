@@ -589,6 +589,27 @@ function assetLength(section: unknown, key: string): number {
   return typeof v === "string" && v.startsWith(THEME_ASSET_PREFIX) ? v.length : 0;
 }
 
+/** 四张位图各自计入位图池的长度与合计（键与界面一一对应，便于原样投影给作者看） */
+export interface ThemeAssetLengths {
+  background: number;
+  decor: Record<ThemeDecorKey, number>;
+  total: number;
+}
+
+/**
+ * 量位图池的**唯一一把尺**：只有带内嵌位图前缀的字符串才计入（形制非法另有 `pattern` 报，
+ * 不在此处重复计数），校验侧的总长 `max` 与编辑器额度显示都读这一份 —— 界面算一套、
+ * 闸门算一套的话，配额条就成了假账。
+ */
+export function themeAssetLengths(overrides: unknown): ThemeAssetLengths {
+  const obj = sectionObjectLike(overrides) ?? {};
+  const background = assetLength(obj.background, "image");
+  const decor = {} as Record<ThemeDecorKey, number>;
+  for (const key of THEME_DECOR_KEYS) decor[key] = assetLength(obj.decor, key);
+  const total = decor.left + decor.right + decor.figure + background;
+  return { background, decor, total };
+}
+
 function checkOverrides(path: string, value: unknown, issues: ThemeIssue[]): void {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     pushIssue(issues, path, "type", `${path} 必须是对象`, "object", value);
@@ -630,13 +651,7 @@ function checkOverrides(path: string, value: unknown, issues: ThemeIssue[]): voi
   if (obj.regions !== undefined) checkRegions(`${path}.regions`, obj.regions, issues);
   if (obj.texts !== undefined) checkTexts(`${path}.texts`, obj.texts, issues);
 
-  const bg = obj.background as Record<string, unknown> | undefined;
-  const decor = obj.decor as Record<string, unknown> | undefined;
-  const total =
-    assetLength(bg, "image") +
-    assetLength(decor, "left") +
-    assetLength(decor, "right") +
-    assetLength(decor, "figure");
+  const total = themeAssetLengths(obj).total;
   if (total > THEME_ASSET_TOTAL_MAX_CHARS) {
     pushIssue(
       issues,

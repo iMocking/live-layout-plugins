@@ -69,6 +69,7 @@ import { MAIN_RECT, SAFE } from "../geometry.ts";
 import { resolveGatewayUrl } from "../link/endpoint.ts";
 import { createLinkClient, type LinkClient } from "../link/client.ts";
 import {
+  assetQuota,
   baseResolved,
   clearOverride,
   diffPaths,
@@ -76,11 +77,13 @@ import {
   draftFromConfig,
   draftResolved,
   flattenResolved,
+  groupChars,
   isVisiblePath,
   normalizeDraft,
   sectionOfPath,
   setOverride,
   validateDraft,
+  type AssetSlotPath,
   type DraftIssue,
   type DraftSection,
   type FontKey,
@@ -95,7 +98,8 @@ type RadiusKey = (typeof THEME_RADIUS_KEYS)[number];
 type LineKey = (typeof THEME_LINE_KEYS)[number];
 type ListKey = "labels" | "tickerMessages";
 type SectionId = "template" | "preset" | DraftSection;
-type MediaTarget = "background.image" | "decor.left" | "decor.right" | "decor.figure";
+/** 可上传位图的路径；与草稿层的池额度行同源，避免界面与额度各写一份清单 */
+type MediaTarget = AssetSlotPath;
 type NumberPathSection = "alpha" | "radius" | "lineWidth";
 
 const COLOR_LABELS: Readonly<Record<ColorKey, string>> = {
@@ -852,6 +856,41 @@ function mediaCard(target: MediaTarget, name: string, hint: string): string {
   );
 }
 
+function poolStrip(): string {
+  const q = assetQuota(state.draft);
+  const share = (n: number) => String(Math.round((n / q.limit) * 1000) / 10);
+  const segs = q.rows
+    .map(
+      (row) =>
+        `<span class="pool-seg${row.consumed ? "" : " is-orphan"}"` +
+        ` style="width:${share(row.chars)}%"` +
+        ` title="${escAttr(`${row.label} ${groupChars(row.chars)} 字符${row.consumed ? "" : "（当前版式不渲染，仍占池）"}`)}"` +
+        `></span>`,
+    )
+    .join("");
+  const legend = q.rows
+    .map(
+      (row) =>
+        `<span class="pool-li${row.chars === 0 ? " is-zero" : ""}${row.consumed ? "" : " is-orphan"}">` +
+        `<i class="pool-dot" aria-hidden="true"></i>${esc(row.label)}<b>${groupChars(row.chars)}</b></span>`,
+    )
+    .join("");
+  const note = q.over
+    ? `<span class="pool-warn">超出 ${groupChars(-q.remaining)} 字符：保存会被契约拒（总长 <code>max</code>），且解析时三张贴图整体清空</span>`
+    : q.orphan > 0
+      ? `<span class="pool-warn">其中 ${groupChars(q.orphan)} 字符是当前版式不渲染的贴图（classic 不消费形象站位），清掉可回额度</span>`
+      : "";
+  return (
+    `<div class="pool-strip${q.over ? " is-over" : ""}">` +
+    `<div class="pool-head"><span class="pool-title">位图池</span>` +
+    `<b class="pool-num">${groupChars(q.total)}</b>` +
+    `<span class="pool-dim">/ ${groupChars(q.limit)} 字符 · 余 ${groupChars(q.remaining)} · 单张 ≤ ${groupChars(q.singleLimit)}</span>${note}</div>` +
+    `<div class="pool-bar" role="img" aria-label="${escAttr(`位图池已用 ${groupChars(q.total)} / ${groupChars(q.limit)} 字符`)}">${segs}</div>` +
+    `<div class="pool-legend">${legend}</div>` +
+    `</div>`
+  );
+}
+
 function tplCard(key: TemplateKey, r: ResolvedTheme): string {
   const m = TEMPLATE_META[key];
   const on = r.template === key;
@@ -984,6 +1023,7 @@ function renderPanel(): void {
           `<button type="button" class="${r.background.kind === k ? "is-on" : ""}" data-act="bg-kind" data-kind="${k}" aria-pressed="${String(r.background.kind === k)}">${BG_LABELS[k]}</button>`,
       ).join("");
       html =
+        poolStrip() +
         '<div class="group-label"><h3>底景</h3><span>整屏底景类型（cyber 主视窗镂空处不画底景）</span></div>' +
         '<div class="row" data-path="background.kind">' +
         '<div class="row-head"><span class="row-name"><i class="mdot" aria-hidden="true"></i>背景类型</span><code class="row-path">background.kind</code></div>' +

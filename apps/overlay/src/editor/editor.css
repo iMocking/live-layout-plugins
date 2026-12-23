@@ -1167,6 +1167,97 @@ button {
   font-size: 11px;
 }
 
+/* 位图池额度条（DEC-78）：四张贴图共用那只未抬高的池，上传前先看见余量与去向 */
+.pool-strip {
+  padding: 10px 16px 12px;
+  border-bottom: 1px solid var(--ed-line-soft);
+}
+.pool-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ed-dim);
+}
+.pool-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--lh-color-ink);
+}
+.pool-num {
+  font-family: var(--ed-mono);
+  font-size: 12.5px;
+}
+.pool-dim {
+  font-family: var(--ed-mono);
+  font-size: 10.5px;
+  color: var(--ed-faint);
+}
+.pool-warn {
+  font-size: 10.5px;
+  color: var(--lh-color-alert);
+}
+.pool-warn code {
+  font-family: var(--ed-mono);
+}
+.pool-bar {
+  display: flex;
+  height: 6px;
+  margin-top: 7px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--ed-panel);
+}
+.pool-seg {
+  display: block;
+  height: 100%;
+  border-right: 1px solid var(--ed-bg);
+  background: rgba(var(--lh-color-primary-rgb), 0.62);
+}
+.pool-seg.is-orphan {
+  background: rgba(var(--lh-color-alert-rgb), 0.5);
+}
+.pool-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: var(--ed-dim);
+}
+.pool-li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pool-li b {
+  font-family: var(--ed-mono);
+  font-weight: 600;
+}
+.pool-li .pool-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(var(--lh-color-primary-rgb), 0.62);
+}
+.pool-li.is-zero {
+  color: var(--ed-faint);
+}
+.pool-li.is-zero .pool-dot {
+  background: var(--ed-line-strong);
+}
+.pool-li.is-orphan .pool-dot {
+  background: rgba(var(--lh-color-alert-rgb), 0.7);
+}
+.pool-strip.is-over .pool-bar {
+  box-shadow: inset 0 0 0 1px rgba(var(--lh-color-alert-rgb), 0.5);
+}
+.pool-strip.is-over .pool-seg {
+  background: rgba(var(--lh-color-alert-rgb), 0.55);
+}
+
 /* 开关（分区显隐） */
 .switch {
   width: 34px;
