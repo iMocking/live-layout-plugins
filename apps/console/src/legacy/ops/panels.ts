@@ -1,5 +1,5 @@
 /**
- * T-2.2 / T-2.3 · 本机层两块面板的挂载与事件接线 —— 唯一读写 DOM 的一层
+ * T-2.2 / T-2.3 / DEC-88 · 本机层面板的挂载与事件接线 —— 唯一读写 DOM 的一层
  *
  * 分工（决定了为什么这一层可以这么薄）：
  *  - `rundown.ts` / `feedlist.ts` 是**纯模型 + markup 字符串**：能在 Node 里直接断言，不需要假 DOM；
@@ -53,9 +53,19 @@ import {
   type RundownField,
   type RundownModel,
 } from "./rundown.ts";
+import {
+  STORAGE_SAVE_TYPE,
+  renderStorageRead,
+  renderStorageShell,
+  storageToggleLabel,
+  storageTogglePayload,
+} from "./storage.ts";
 
 /** 保存帧型：整表替换的唯一写通道（DEC-51），载荷键 `rev` / `items` 由网关 `hub.ts` 定义 */
 export const RUNDOWN_SAVE_TYPE = "rundown.save";
+
+/** 落库开关写帧型（DEC-88）：载荷键 `enabled`，只写本机配置、重启生效 */
+export const STORAGE_SAVE_FRAME = STORAGE_SAVE_TYPE;
 
 /**
  * 面板内部的锚点表（壳由本仓 `render*Shell()` 产出）。
@@ -71,6 +81,8 @@ export const PANEL_ANCHORS = Object.freeze({
   feedCount: '[data-lh-ops-value="feed-count"]',
   feedDropped: '[data-lh-ops-value="feed-dropped"]',
   feedPause: '[data-lh-ops-act="pause"]',
+  storageRead: '[data-lh-ops="storage-read"]',
+  storageToggle: '[data-lh-ops-act="storage-toggle"]',
 });
 
 /** 滚动区「本来就在底部」的判定余量（亚像素与滚动条宽度不让它刚好等于 0） */
@@ -128,13 +140,17 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
 
   const rdMount = opts.root.querySelector(OPS_ANCHORS.mountFor("rundown"));
   const feedMount = opts.root.querySelector(OPS_ANCHORS.mountFor("feed"));
+  const storageMount = opts.root.querySelector(OPS_ANCHORS.mountFor("storage"));
 
   if (rdMount === null) missing.push("mount:rundown");
   else rdMount.innerHTML = renderRundownShell();
   if (feedMount === null) missing.push("mount:feed");
   else feedMount.innerHTML = renderFeedShell();
+  if (storageMount === null) missing.push("mount:storage");
+  else storageMount.innerHTML = renderStorageShell();
   if (rdMount) adoptMount(rdMount);
   if (feedMount) adoptMount(feedMount);
+  if (storageMount) adoptMount(storageMount);
 
   const pick = (scope: OpsElement | null, sel: string, name: string): OpsElement | null => {
     if (scope === null) return null;
@@ -150,6 +166,8 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   const feedCount = pick(feedMount, PANEL_ANCHORS.feedCount, "feed-count");
   const feedDropped = pick(feedMount, PANEL_ANCHORS.feedDropped, "feed-dropped");
   const feedPause = pick(feedMount, PANEL_ANCHORS.feedPause, "feed-pause");
+  const storageRead = pick(storageMount, PANEL_ANCHORS.storageRead, "storage-read");
+  const storageToggle = pick(storageMount, PANEL_ANCHORS.storageToggle, "storage-toggle");
 
   /** 顶栏 chip 的接线状态：missing 时在本面板读数里点名 */
   let chipMissing = false;
@@ -157,6 +175,8 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   let lastRdSig = "";
   let lastFeedSig = "";
   let lastRundownStates = -1;
+  let lastStorageStates = -1;
+  let storageNotice = "";
   /** 上一次重画时看到的链路相位：相位单独变化也要刷新读数，否则读数会停在旧相位 */
   let lastPhase = "";
 
@@ -223,6 +243,31 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     // 但停留在「暂停」字面上的按钮会让人以为按下去是继续暂停。
     if (feedPause !== null) feedPause.textContent = feed.paused() ? "继续" : "暂停";
     if (feedRead !== null) feedRead.innerHTML = renderFeedRead(feed, copyNote, readPhase());
+  }
+
+  function paintStorage(): void {
+    const view = collector.storage();
+    if (storageToggle !== null) storageToggle.textContent = storageToggleLabel(view);
+    if (storageRead !== null) storageRead.innerHTML = renderStorageRead(view, storageNotice);
+  }
+
+  function onStorageEvent(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    if (el.dataset.lhOpsAct !== "storage-toggle") return;
+    const view = collector.storage();
+    const payload = storageTogglePayload(view);
+    if (payload === null) {
+      storageNotice = "尚未收到存储状态，未发送（等待网关推送 storage.state）";
+      paintStorage();
+      return;
+    }
+    if (opts.send(STORAGE_SAVE_FRAME, payload)) {
+      storageNotice = `已发送 storage.save（enabled=${String(payload.enabled)}），等待网关回执`;
+    } else {
+      storageNotice = "未发送：链路未就绪（存储开关未改动）";
+    }
+    paintStorage();
   }
 
   function saveRundown(): void {
@@ -337,6 +382,12 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       paintRundown(false);
     }
     lastPhase = phase;
+    const storageStates = collector.counters().storageStates;
+    if (storageStates !== lastStorageStates) {
+      lastStorageStates = storageStates;
+      storageNotice = "";
+      paintStorage();
+    }
     paintFeed();
   }
 
@@ -348,6 +399,7 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     feedMount.addEventListener("click", onFeedEvent);
     feedMount.addEventListener("change", onFeedChange);
   }
+  if (storageMount !== null) storageMount.addEventListener("click", onStorageEvent);
 
   const unsubscribe = collector.subscribe(syncFromCollector);
   // 挂载即对齐一次：握手补发的 rundown.state 可能已经躺在内存态里
@@ -366,6 +418,7 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
         feedMount.removeEventListener("click", onFeedEvent);
         feedMount.removeEventListener("change", onFeedChange);
       }
+      if (storageMount !== null) storageMount.removeEventListener("click", onStorageEvent);
     },
     rundownModel: () => rd,
     feedModel: () => feed,

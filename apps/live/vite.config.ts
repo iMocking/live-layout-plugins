@@ -43,9 +43,35 @@ function injectGatewayEndpoint(): Plugin {
   };
 }
 
+/**
+ * 观众可见层不消费落库控制帧：`storage.save` 只由 ops/editor 发出，`storage.state` 只单播给
+ * 发过 hello 的 ops/editor 连接（DEC-88），overlay 连接永远不会收到这两型。共享的
+ * `CONTROL_TYPES` 为线协议加入它们后会被 `classifyEnvelope` 带进 live 自有面（+31 B），
+ * 越过 DEC-83 的播出面字节基线；这里在 live 构建时把两型从共享编译产物的事件表里剔掉。
+ * 找不到预期字面就报错，避免共享产物形制变化后静默把两型带回 live 产物。
+ */
+function excludeOpsOnlyControlFrames(): Plugin {
+  const NEEDLE = '"storage.save",\n    "storage.state",\n';
+  return {
+    name: "lh-live-exclude-ops-control-frames",
+    enforce: "pre",
+    transform(code, id) {
+      const normalized = id.split("\\").join("/");
+      if (!normalized.endsWith("/packages/shared/dist/events.js")) return null;
+      const at = code.indexOf(NEEDLE);
+      if (at === -1) {
+        throw new Error(
+          "lh-live-exclude-ops-control-frames: shared events.js 未找到落库控制帧字面",
+        );
+      }
+      return { code: code.slice(0, at) + code.slice(at + NEEDLE.length), map: null };
+    },
+  };
+}
+
 export default defineConfig({
   base,
-  plugins: [react(), injectGatewayEndpoint()],
+  plugins: [react(), excludeOpsOnlyControlFrames(), injectGatewayEndpoint()],
   build: {
     // 产物集中到仓库根 dist/（2026-12-15 裁决：仅构建产物集中，不是 copy-and-run 交付包）。
     // DEC-81/82 起 live 产物落 dist/live（budget 闸门见 test/bundle-purity.test.mjs）。

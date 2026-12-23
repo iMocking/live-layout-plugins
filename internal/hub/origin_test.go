@@ -1,9 +1,10 @@
-// 四枚上行写帧的来源门槛（REQ-47 / AC-A-54 / DEC-51 第 4 项 / DEC-37 更新段）
+// 五枚上行写帧的来源门槛（REQ-47 / AC-A-54 / DEC-51 第 4 项 / DEC-37 更新段 / DEC-88）
 //
 // 本文件只钉两件事：
 //  1. **门槛在派发之前**：被拒的帧一次都不碰 api（写通道未接线时也一样，看不出差别就失职了）；
-//  2. **四枚计数分列**：`configRejectedOrigin` / `rundownRejectedOrigin` /
-//     `filterRejectedOrigin` / `themeRejectedOrigin` 互不串门，共用一把尺正是 DEC-51 驳回的形制。
+//  2. **五枚计数分列**：`configRejectedOrigin` / `rundownRejectedOrigin` /
+//     `filterRejectedOrigin` / `themeRejectedOrigin` / `storageRejectedOrigin` 互不串门，
+//     共用一把尺正是 DEC-51 驳回的形制。
 //
 // 判定面覆盖四种来源态：名单未接线、白名单外的 Origin、白名单内的 Origin、没有 Origin 头。
 package hub
@@ -66,6 +67,12 @@ func writeFrames() []writeFrameCase {
 			originKey: "themeRejectedOrigin", okKey: "themeSaved", apiMethod: "saveTheme",
 			wantReasonCode: "origin",
 		},
+		{
+			kind: FrameStorage, typeName: "storage.save",
+			payload:   contract.ObjectOf("enabled", true),
+			originKey: "storageRejectedOrigin", okKey: "storageSaved", apiMethod: "saveStorage",
+			wantReasonCode: "origin",
+		},
 	}
 }
 
@@ -77,7 +84,7 @@ func originCountersOf(view *contract.Object) map[string]float64 {
 	return out
 }
 
-// 四种来源态 × 四枚帧种：只有「白名单内」与「没有 Origin 头」两档放行。
+// 四种来源态 × 五枚帧种：只有「白名单内」与「没有 Origin 头」两档放行。
 func TestWriteOriginGateMatrix(t *testing.T) {
 	for _, c := range writeFrames() {
 		for _, state := range []struct {
@@ -169,18 +176,20 @@ func TestWriteOriginGateMatrix(t *testing.T) {
 	}
 }
 
-// 四枚帧种各配一条已声明视图的连接（视图预算是 1，四条写帧要四个互不替换的落点）。
+// 五枚帧种各配一条已声明视图的连接（视图预算是 1，四档视图用完后再加一条未声明连接兜底）。
 func originClients(fx *fixture, header string) {
 	fx.t.Helper()
-	for i, view := range contract.ViewKinds {
+	for i := range writeFrames() {
 		fx.add(i+1, header)
-		if out := fx.hello(i+1, view, nil); out.Kind != OutcomeSnapshotSent {
-			fx.t.Fatalf("夹具握手失败: %+v", out)
+		if i < len(contract.ViewKinds) {
+			if out := fx.hello(i+1, contract.ViewKinds[i], nil); out.Kind != OutcomeSnapshotSent {
+				fx.t.Fatalf("夹具握手失败: %+v", out)
+			}
 		}
 	}
 }
 
-// **分列判据**：同一 hub 上把四枚写帧各拒一次，四条 origin 计数各 +1，其余纹丝不动。
+// **分列判据**：同一 hub 上把五枚写帧各拒一次，五条 origin 计数各 +1，其余纹丝不动。
 func TestOriginCountersNeverCrossContaminate(t *testing.T) {
 	fx := newFixture(t)
 	fx.withOrigins(allowedOrigin)
@@ -193,14 +202,16 @@ func TestOriginCountersNeverCrossContaminate(t *testing.T) {
 		}
 	}
 	if fx.api.count("applyConfig")+fx.api.count("saveRundown")+
-		fx.api.count("appendFilterLine")+fx.api.count("saveTheme") != 0 {
-		t.Fatal("四枚写帧全被来源拒，api 却被动了")
+		fx.api.count("appendFilterLine")+fx.api.count("saveTheme")+
+		fx.api.count("saveStorage") != 0 {
+		t.Fatal("五枚写帧全被来源拒，api 却被动了")
 	}
 
 	counters := fx.hub.CountersView()
 	want := map[string]float64{
 		"configRejectedOrigin": 1, "rundownRejectedOrigin": 1,
 		"filterRejectedOrigin": 1, "themeRejectedOrigin": 1,
+		"storageRejectedOrigin": 1,
 	}
 	for key, value := range originCountersOf(counters) {
 		if value != want[key] {
@@ -224,8 +235,8 @@ func TestOriginCountersNeverCrossContaminate(t *testing.T) {
 	if got := fx.hub.CountersView().Get("rundownRejectedOrigin").Num; got != 1 {
 		t.Fatalf("rundownRejectedOrigin = %v, want 1（别把 config 的拒挪过来）", got)
 	}
-	fx.add(5, "")
-	if out := fx.send(5, "theme.save", writeFrames()[3].payload); !out.OK {
+	fx.add(6, "")
+	if out := fx.send(6, "theme.save", writeFrames()[3].payload); !out.OK {
 		t.Fatalf("空名单下无 Origin 头的写帧被拒: %+v", out)
 	}
 	if got := fx.hub.CountersView().Get("themeRejectedOrigin").Num; got != 1 {
@@ -234,7 +245,7 @@ func TestOriginCountersNeverCrossContaminate(t *testing.T) {
 }
 
 // 未接线的那档与「白名单为空」是两回事：前者给 `<kind>-origin-unwired` 独立原因码。
-func TestUnwiredOriginsRejectAllFourFrames(t *testing.T) {
+func TestUnwiredOriginsRejectAllFiveFrames(t *testing.T) {
 	fx := newFixture(t)
 	fx.withoutOrigins()
 	originClients(fx, "")
@@ -249,7 +260,8 @@ func TestUnwiredOriginsRejectAllFourFrames(t *testing.T) {
 		}
 	}
 	if got := fx.api.count("applyConfig") + fx.api.count("saveRundown") +
-		fx.api.count("appendFilterLine") + fx.api.count("saveTheme"); got != 0 {
+		fx.api.count("appendFilterLine") + fx.api.count("saveTheme") +
+		fx.api.count("saveStorage"); got != 0 {
 		t.Fatalf("api 调用总数 = %d, want 0", got)
 	}
 	counters := fx.hub.CountersView()
@@ -258,9 +270,9 @@ func TestUnwiredOriginsRejectAllFourFrames(t *testing.T) {
 			t.Fatalf("%s = %v, want 1", c.originKey, counters.Get(c.originKey).Num)
 		}
 	}
-	// 四条 lastError 的原因码各不相同（unwired 与被白名单拒不能混成一码）
-	if err := fx.hub.LastError(); err.Get("code").Str != "theme-origin-unwired" {
-		t.Fatalf("最后一条 lastError.code = %s, want theme-origin-unwired", err.Get("code").Str)
+	// 五条 lastError 的原因码各不相同（unwired 与被白名单拒不能混成一码）；最后一条是 storage
+	if err := fx.hub.LastError(); err.Get("code").Str != "storage-origin-unwired" {
+		t.Fatalf("最后一条 lastError.code = %s, want storage-origin-unwired", err.Get("code").Str)
 	}
 }
 

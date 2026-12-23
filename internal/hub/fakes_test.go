@@ -3,8 +3,8 @@
 // 「假得真」是这一组用例的前提：
 //   - 假连接像 TS 夹具那样**解析后再记账**（`JSON.parse` 失败等价于 send 抛错），于是帧的
 //     键序、类型、载荷形状都是线上真形制，顺序类断言不会因夹具而糊；
-//   - 假 API 默认「按 TS 夹具的接线状态」给值：`themeState` / `rundownDoc` 留空
-//     （现盘 InboundApi 把这两枚标成可选，旧夹具没接），其余三条写通道默认已接。
+//   - 假 API 默认「按 TS 夹具的接线状态」给值：`themeState` / `rundownDoc` / `storageState` 留空
+//     （现盘 InboundApi 把这三枚标成可选，旧夹具没接），其余五条写通道默认已接。
 //     需要它们的用例自己接线，因此「握手多补发一帧」不会污染 seq 断言。
 package hub
 
@@ -163,13 +163,15 @@ func (f *fakeSender) closeCalls() []closeCall {
 type fakeAPI struct {
 	calls map[string]int
 
-	applyConfigFn func(patch *contract.Value) *contract.Object
-	pinFn         func(refID string) *contract.Object
-	rundownDocFn  func() *contract.Object
-	saveRundownFn func(rev, items *contract.Value) *contract.Object
-	appendLineFn  func(line *contract.Value) *contract.Object
-	themeStateFn  func() *contract.Object
-	saveThemeFn   func(theme *contract.Value) *contract.Object
+	applyConfigFn  func(patch *contract.Value) *contract.Object
+	pinFn          func(refID string) *contract.Object
+	rundownDocFn   func() *contract.Object
+	saveRundownFn  func(rev, items *contract.Value) *contract.Object
+	appendLineFn   func(line *contract.Value) *contract.Object
+	themeStateFn   func() *contract.Object
+	saveThemeFn    func(theme *contract.Value) *contract.Object
+	storageStateFn func() *contract.Object
+	saveStorageFn  func(payload *contract.Value) *contract.Object
 
 	// 锁纪律靶：现盘 api.applyConfig 会经 restartSource 回头调 hub，
 	// Go 侧若持锁调用 api 就是自锁死，这条回调把那个形状钉住。
@@ -248,6 +250,22 @@ func (f *fakeAPI) SaveTheme(theme *contract.Value) *contract.Object {
 	return contract.ObjectOf("ok", true, "state", themeState(1))
 }
 
+func (f *fakeAPI) StorageState() *contract.Object {
+	f.bump("storageState")
+	if f.storageStateFn == nil {
+		return nil // 默认未接线：握手不补 storage.state，seq 断言才干净
+	}
+	return f.storageStateFn()
+}
+
+func (f *fakeAPI) SaveStorage(payload *contract.Value) *contract.Object {
+	f.bump("saveStorage")
+	if f.saveStorageFn != nil {
+		return f.saveStorageFn(payload)
+	}
+	return contract.ObjectOf("ok", true, "state", storageStateFixture(true))
+}
+
 /* ---------------- 形状夹具 ---------------- */
 
 // rundownDoc 用在盘清单文档（TS persist 的写盘键序 {rev, savedTs, items}，
@@ -273,6 +291,27 @@ func themeState(rev int) *contract.Value {
 		"rev", rev,
 		"theme", contract.ObjectOf("accent", "#0af"),
 		"config", contract.ObjectOf("accent", "#0af"),
+	))
+}
+
+// storageStateFixture 复刻 transport.StorageState 的三键载荷：enabled 是配置目标值，
+// storage 是与 /status.storage 同形制的十键运行期快照，restartRequired 恒 true。
+func storageStateFixture(enabled bool) *contract.Value {
+	return contract.ObjectValue(contract.ObjectOf(
+		"enabled", enabled,
+		"storage", contract.ObjectOf(
+			"enabled", false,
+			"state", "disabled",
+			"driver", "",
+			"reasonCode", contract.Null(),
+			"written", 0,
+			"dropped", 0,
+			"writeErrors", 0,
+			"lastErrorCode", contract.Null(),
+			"lastWriteTs", contract.Null(),
+			"schemaVersion", 0,
+		),
+		"restartRequired", true,
 	))
 }
 

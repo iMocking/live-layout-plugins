@@ -858,6 +858,114 @@ func TestThemeRejectWithoutStateIsSilent(t *testing.T) {
 	}
 }
 
+// storage.save：成功/被拒都只单播回发起方；ops/editor 握手补 storage.state，overlay/preview 不补。
+func TestStorageSaveUnicastAndHelloPush(t *testing.T) {
+	fx := newFixture(t)
+	enabled := false
+	fx.api.storageStateFn = func() *contract.Object { return storageStateFixture(enabled).Obj }
+	fx.api.saveStorageFn = func(payload *contract.Value) *contract.Object {
+		if !payload.Get("enabled").IsBool() {
+			return contract.ObjectOf("ok", false, "reasonCode", "invalid-payload",
+				"issues", contract.Array(contract.ObjectValue(contract.ObjectOf(
+					"path", "enabled", "message", "enabled 必须是布尔值"))))
+		}
+		enabled = payload.Get("enabled").Bool
+		return contract.ObjectOf("ok", true, "state", storageStateFixture(enabled))
+	}
+	fx.add(1, "")
+	fx.hello(1, "ops", nil)
+	fx.add(2, "")
+	fx.hello(2, "editor", nil)
+	fx.add(3, "")
+	fx.hello(3, "overlay", nil)
+	fx.add(4, "")
+	fx.hello(4, "preview", nil)
+
+	// 握手补发：ops / editor 各一条，payload 三键，且不是广播（不进环）
+	opsFrame := fx.senders[1].last("storage.state")
+	editorFrame := fx.senders[2].last("storage.state")
+	if opsFrame == nil || editorFrame == nil {
+		t.Fatal("ops/editor 握手缺 storage.state")
+	}
+	wantKeys(t, opsFrame.Get("payload").Obj, "enabled,storage,restartRequired")
+	if fx.senders[3].countOf("storage.state") != 0 || fx.senders[4].countOf("storage.state") != 0 {
+		t.Fatal("overlay/preview 握手不该收到 storage.state")
+	}
+	if got := fx.hub.CountersView().Get("storageStatesSent").Num; got != 2 {
+		t.Fatalf("storageStatesSent = %v, want 2", got)
+	}
+	buffered := fx.hub.Buffered()
+
+	out := fx.send(1, "storage.save", contract.ObjectOf("enabled", true))
+	if !out.OK {
+		t.Fatalf("落库开关保存结局 = %+v", out)
+	}
+	counters := fx.hub.CountersView()
+	if counters.Get("storageSaved").Num != 1 || counters.Get("storageStatesSent").Num != 3 {
+		t.Fatalf("storage 计数 = saved %v sent %v",
+			counters.Get("storageSaved").Num, counters.Get("storageStatesSent").Num)
+	}
+	if fx.hub.Buffered() != buffered {
+		t.Fatalf("storage.state 单播不该进环形缓冲: %d -> %d", buffered, fx.hub.Buffered())
+	}
+	if fx.senders[1].countOf("storage.state") != 2 {
+		t.Fatal("发起方没收到 storage.state 回执")
+	}
+	if fx.senders[2].countOf("storage.state") != 1 || fx.senders[3].countOf("storage.state") != 0 {
+		t.Fatal("回执串到了别的连接")
+	}
+	ack := fx.senders[1].last("storage.state").Get("payload").Obj
+	wantKeys(t, ack, "enabled,storage,restartRequired")
+	if !ack.Get("enabled").Bool || !ack.Get("restartRequired").Bool {
+		t.Fatalf("成功回执内容不对: %s", contract.Encode(ack))
+	}
+
+	// 被拒：只单播回发起方，带当前状态 + reasonCode + issues
+	out = fx.send(1, "storage.save", contract.NewObject())
+	if out.OK || out.ReasonCode != "invalid-payload" {
+		t.Fatalf("被拒结局 = %+v", out)
+	}
+	counters = fx.hub.CountersView()
+	if counters.Get("storageRejected").Num != 1 || counters.Get("storageStatesSent").Num != 4 {
+		t.Fatalf("被拒计数 = rejected %v sent %v",
+			counters.Get("storageRejected").Num, counters.Get("storageStatesSent").Num)
+	}
+	if fx.hub.Buffered() != buffered {
+		t.Fatal("被拒回执不该进环")
+	}
+	if fx.senders[1].countOf("storage.state") != 3 || fx.senders[2].countOf("storage.state") != 1 {
+		t.Fatal("被拒回执不该发给别人")
+	}
+	rejectAck := fx.senders[1].last("storage.state").Get("payload").Obj
+	wantKeys(t, rejectAck, "enabled,storage,restartRequired,reasonCode,issues")
+	issue := rejectAck.Get("issues").Arr[0].Obj
+	wantKeys(t, issue, "path,message")
+	if err := fx.hub.LastError(); err.Get("code").Str != "storage-invalid-payload" ||
+		err.Get("detail").Str != "enabled" {
+		t.Fatalf("lastError = %s, want code=storage-invalid-payload detail=enabled", contract.Encode(err))
+	}
+}
+
+// storage.save 未接线 api：计 storageRejected + storage-api-missing，不发回执帧。
+func TestStorageSaveAPIMissing(t *testing.T) {
+	fx := newFixture(t)
+	fx.add(1, "")
+	fx.hub.opts.API = nil
+	out := fx.send(1, "storage.save", contract.ObjectOf("enabled", true))
+	if out.OK || out.ReasonCode != "api-missing" {
+		t.Fatalf("结局 = %+v", out)
+	}
+	if fx.hub.CountersView().Get("storageRejected").Num != 1 {
+		t.Fatal("api 未接线未计 storageRejected")
+	}
+	if fx.senders[1].countOf("storage.state") != 0 {
+		t.Fatal("api 未接线却发了回执帧")
+	}
+	if err := fx.hub.LastError(); err.Get("code").Str != "storage-api-missing" {
+		t.Fatalf("lastError.code = %s", err.Get("code").Str)
+	}
+}
+
 // filter.append 没有回执帧：成败只看计数与 /status 的 filter 读数。
 func TestFilterAppendHasNoAckFrame(t *testing.T) {
 	fx := newFixture(t)
@@ -1078,9 +1186,10 @@ func TestStatusProjectionsKeyOrder(t *testing.T) {
 		"rundownSaved,rundownRejected,rundownRejectedOrigin,rundownStatesSent,"+
 		"filterAppended,filterRejected,filterRejectedOrigin,"+
 		"themeSaved,themeRejected,themeRejectedOrigin,themeStatesSent,"+
+		"storageSaved,storageRejected,storageRejectedOrigin,storageStatesSent,"+
 		"pinsApplied,pinsUnknownRef,heartbeatsSent,statusMessages")
-	if fx.hub.CountersView().Len() != 32 {
-		t.Fatalf("counters 键数 = %d, want 32", fx.hub.CountersView().Len())
+	if fx.hub.CountersView().Len() != 36 {
+		t.Fatalf("counters 键数 = %d, want 36", fx.hub.CountersView().Len())
 	}
 	events := fx.hub.CountersView().Get("eventsByType").Obj
 	wantKeys(t, events, "chat.cmd,link.status")

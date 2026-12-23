@@ -77,6 +77,29 @@ test("dist/console 产物：单入口 index.html 带 #root，vendor-router 与 v
   assert.equal(/^assets\/vendor-router-[^/]+\.js$/.test("assets/vendor-react-abc.js"), false);
 });
 
+test("dist/console 不含 persist 字面（设计稿 §5.6），且数据落库面板已进产物", () => {
+  assert.ok(
+    files.length >= 6,
+    `dist/console 只有 ${files.length} 个文件 —— 先跑 npm run build:console`,
+  );
+  const hits = [];
+  for (const abs of files) {
+    const text = readFileSync(abs, "utf8");
+    const count = text.split("persist").length - 1;
+    if (count > 0) hits.push(`${relOf(abs)} × ${count}`);
+  }
+  // 自证臂：谓词对带字面的夹具命中、对 Unicode 转义属性名不命中（React 空操作那枚的写法）
+  assert.equal("persist:function(){}".includes("persist"), true);
+  assert.equal("persis\\u0074:function(){}".includes("persist"), false);
+  assert.deepEqual(hits, [], `控制台产物出现 persist 字面：${hits.join(", ")}`);
+  const jsText = files
+    .filter((abs) => abs.endsWith(".js"))
+    .map((abs) => readFileSync(abs, "utf8"))
+    .join("\n");
+  assert.equal(jsText.includes("storage.save"), true, "dist/console 没有 storage.save 写帧型");
+  assert.equal(jsText.includes("数据落库"), true, "dist/console 没有「数据落库」面板字面");
+});
+
 test("dist/console 各块字节记录（只记录，不设上限）", () => {
   assert.ok(
     files.length >= 6,

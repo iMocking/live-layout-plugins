@@ -1098,7 +1098,7 @@ func drainUntilEOF(br *bufio.Reader) error {
 	return fmt.Errorf("两秒内流未结束")
 }
 
-/* =============================== 入站写面（inboundAPI 七条腿） =============================== */
+/* =============================== 入站写面（inboundAPI 九条腿） =============================== */
 
 func writeServerFile(t *testing.T, file, content string) {
 	t.Helper()
@@ -1365,6 +1365,446 @@ func TestThemeSaveRejectsWhenDiskConfigInvalid(t *testing.T) {
 			t.Error("被拒的写入不该产生备份")
 		}
 	})
+}
+
+// TestStorageSaveCreatesLocalYAMLWhenAbsent 断 DEC-88 主路径：模板在盘、本机覆盖原本不存在时，
+// SaveStorage 新建 config.local.yaml 且只写 persist.enabled 键；不热启停运行期存储。
+func TestStorageSaveCreatesLocalYAMLWhenAbsent(t *testing.T) {
+	s := startTestServer(t, nil, nil)
+	writeThemeBase(t, s)
+	baseBefore, err := os.ReadFile(s.paths.ConfigBaseFile)
+	if err != nil {
+		t.Fatalf("读模板失败：%v", err)
+	}
+	if _, err := os.Stat(s.paths.ConfigLocalFile); !os.IsNotExist(err) {
+		t.Fatalf("夹具前提：本机覆盖本应不存在（%v）", err)
+	}
+	api := inboundAPI{s: s}
+	before := api.StorageState()
+	wantObjKeys(t, before, "enabled,storage,restartRequired")
+	if before.Get("enabled").Bool || !before.Get("restartRequired").Bool {
+		t.Fatalf("初值不符：%s", contract.Encode(before))
+	}
+	if before.Get("storage").Get("state").Str != "disabled" {
+		t.Fatalf("未注入 sink 时应为 disabled：%s", contract.Encode(before.Get("storage")))
+	}
+	result := api.SaveStorage(contract.ObjectValue(contract.ObjectOf("enabled", true)))
+	if result == nil || !result.Get("ok").Bool {
+		t.Fatalf("落库开关保存未成功：%v", result)
+	}
+	state := result.Get("state").Obj
+	wantObjKeys(t, state, "enabled,storage,restartRequired")
+	if !state.Get("enabled").Bool || !state.Get("restartRequired").Bool {
+		t.Errorf("回执状态不符：%s", contract.Encode(state))
+	}
+	if state.Get("storage").Get("enabled").Bool || state.Get("storage").Get("state").Str != "disabled" {
+		t.Errorf("写配置不应热启停存储：%s", contract.Encode(state.Get("storage")))
+	}
+	if got := api.StorageState().Get("enabled").Bool; !got {
+		t.Error("保存后配置目标值未更新")
+	}
+	written, err := os.ReadFile(s.paths.ConfigLocalFile)
+	if err != nil {
+		t.Fatalf("本机覆盖未落盘：%v", err)
+	}
+	doc := readYAMLObject(t, s.paths.ConfigLocalFile)
+	if keys := doc.Keys(); len(keys) != 1 || keys[0] != "persist" {
+		t.Errorf("新建的覆盖文件应只含 persist 键，得到 %v", keys)
+	}
+	persist := doc.Get("persist").Obj
+	if pkeys := persist.Keys(); len(pkeys) != 1 || pkeys[0] != "enabled" {
+		t.Errorf("persist 应只含 enabled 键，得到 %v", pkeys)
+	}
+	if !persist.Get("enabled").Bool {
+		t.Error("落盘 persist.enabled 应为 true")
+	}
+	if !bytes.Contains(written, []byte("persist:")) || !bytes.Contains(written, []byte("enabled: true")) ||
+		doc.Has("secrets") {
+		t.Errorf("落盘正文形制不符：%s", head(string(written), 300))
+	}
+	if !bytes.HasSuffix(written, []byte("\n")) {
+		t.Error("YAML 应以换行结尾")
+	}
+	if backup := filepath.Join(s.paths.ConfigDir, "config.local.bak"); fileExists(backup) {
+		t.Error("本机覆盖原本不存在，不该凭空留下备份")
+	}
+	baseAfter, err := os.ReadFile(s.paths.ConfigBaseFile)
+	if err != nil || !bytes.Equal(baseBefore, baseAfter) {
+		t.Error("SaveStorage 动了入库模板 config.yaml")
+	}
+	// 非法载荷必须拒写，且不得覆盖既有本机覆盖
+	bad := []struct {
+		name    string
+		payload *contract.Value
+	}{
+		{"nil", nil},
+		{"非对象", contract.Num(42)},
+		{"数组", contract.Array(contract.Bool(true))},
+		{"缺 enabled", contract.ObjectValue(contract.NewObject())},
+		{"非布尔", contract.ObjectValue(contract.ObjectOf("enabled", "yes"))},
+		{"未知键", contract.ObjectValue(contract.ObjectOf("enabled", true, "extra", 1))},
+	}
+	for _, b := range bad {
+		out := api.SaveStorage(b.payload)
+		if out == nil || out.Get("ok").Bool || out.Get("reasonCode").Str != "invalid-payload" {
+			t.Errorf("%s 载荷应 invalid-payload：%s", b.name, contract.Encode(out))
+			continue
+		}
+		if issues := out.Get("issues"); !issues.IsArray() || len(issues.Arr) == 0 {
+			t.Errorf("%s 载荷被拒应带字段级 issues：%s", b.name, contract.Encode(out))
+		}
+	}
+	again, err := os.ReadFile(s.paths.ConfigLocalFile)
+	if err != nil {
+		t.Fatalf("复读本机覆盖失败：%v", err)
+	}
+	if string(again) != string(written) {
+		t.Error("被拒的写入动了本机覆盖")
+	}
+}
+
+// TestStorageSavePreservesLocalOverridesSecretsAndBackup 断 SaveStorage 只改 persist.enabled：
+// 其它覆盖键、secrets 段、键序与注释保留；原子写留下 config.local.bak。
+func TestStorageSavePreservesLocalOverridesSecretsAndBackup(t *testing.T) {
+	s := startTestServer(t, nil, nil)
+	writeThemeBase(t, s)
+	localBefore := "" +
+		"# 手写注释：阈值与密钥\n" +
+		"thresholds:\n" +
+		"  giftCoin: 123\n" +
+		"persist:\n" +
+		"  # 开关注释\n" +
+		"  enabled: false\n" +
+		"  retentionDays: 30\n" +
+		"theme:\n" +
+		"  template: cyber\n" +
+		"  style: cyber\n" +
+		"secrets:\n" +
+		"  rooms:\n" +
+		"    primary: \"<占位房间>\"\n" +
+		"  codes:\n" +
+		"    host: \"<占位身份码>\"\n" +
+		"  databases:\n" +
+		"    events:\n" +
+		"      dsn: \"<占位 DSN>\"\n"
+	writeServerFile(t, s.paths.ConfigLocalFile, localBefore)
+
+	api := inboundAPI{s: s}
+	result := api.SaveStorage(contract.ObjectValue(contract.ObjectOf("enabled", true)))
+	if result == nil || !result.Get("ok").Bool {
+		t.Fatalf("落库开关保存未成功：%s", contract.Encode(result))
+	}
+	doc := readYAMLObject(t, s.paths.ConfigLocalFile)
+	if keys := doc.Keys(); len(keys) != 4 || keys[0] != "thresholds" || keys[1] != "persist" ||
+		keys[2] != "theme" || keys[3] != "secrets" {
+		t.Errorf("键序或其它覆盖键未保留：%v", keys)
+	}
+	if got := doc.Get("thresholds").Get("giftCoin").Num; got != 123 {
+		t.Errorf("其它覆盖键被改动：%v", got)
+	}
+	persist := doc.Get("persist").Obj
+	if pkeys := persist.Keys(); len(pkeys) != 2 || pkeys[0] != "enabled" || pkeys[1] != "retentionDays" {
+		t.Errorf("persist 键序或其它键未保留：%v", pkeys)
+	}
+	if !persist.Get("enabled").Bool || persist.Get("retentionDays").Num != 30 {
+		t.Errorf("persist 内容不对：%s", contract.Encode(persist))
+	}
+	if got := doc.Get("secrets").Get("rooms").Get("primary").Str; got != "<占位房间>" {
+		t.Errorf("secrets 丢失：%s", contract.Encode(doc.Get("secrets")))
+	}
+	if got := doc.Get("secrets").Get("databases").Get("events").Get("dsn").Str; got != "<占位 DSN>" {
+		t.Errorf("secrets.databases 丢失：%s", contract.Encode(doc.Get("secrets")))
+	}
+	raw, err := os.ReadFile(s.paths.ConfigLocalFile)
+	if err != nil {
+		t.Fatalf("读本机覆盖失败：%v", err)
+	}
+	for _, comment := range []string{"# 手写注释：阈值与密钥", "# 开关注释"} {
+		if !strings.Contains(string(raw), comment) {
+			t.Errorf("注释 %q 被抹掉：%s", comment, head(string(raw), 300))
+		}
+	}
+	backupPath := filepath.Join(s.paths.ConfigDir, "config.local.bak")
+	backup, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatalf("未留下 config.local.bak 备份：%v", err)
+	}
+	if string(backup) != localBefore {
+		t.Error("备份不是写入前的原文")
+	}
+	// 再写回 false：只改值，保留结构
+	second := api.SaveStorage(contract.ObjectValue(contract.ObjectOf("enabled", false)))
+	if second == nil || !second.Get("ok").Bool {
+		t.Fatalf("落库开关写 false 未成功：%s", contract.Encode(second))
+	}
+	reloaded := readYAMLObject(t, s.paths.ConfigLocalFile)
+	if reloaded.Get("persist").Get("enabled").Bool || reloaded.Get("persist").Get("retentionDays").Num != 30 {
+		t.Errorf("写 false 后内容不对：%s", contract.Encode(reloaded.Get("persist")))
+	}
+
+	// 本机覆盖存在但无 persist 键：追加 persist 映射，保留既有键序
+	s2 := startTestServer(t, nil, nil)
+	writeThemeBase(t, s2)
+	writeServerFile(t, s2.paths.ConfigLocalFile, "thresholds:\n  giftCoin: 123\n")
+	out := inboundAPI{s: s2}.SaveStorage(contract.ObjectValue(contract.ObjectOf("enabled", true)))
+	if out == nil || !out.Get("ok").Bool {
+		t.Fatalf("无 persist 键时保存未成功：%s", contract.Encode(out))
+	}
+	doc2 := readYAMLObject(t, s2.paths.ConfigLocalFile)
+	if keys := doc2.Keys(); len(keys) != 2 || keys[0] != "thresholds" || keys[1] != "persist" {
+		t.Errorf("缺 persist 时应追加在末尾：%v", keys)
+	}
+	if !doc2.Get("persist").Get("enabled").Bool || doc2.Get("thresholds").Get("giftCoin").Num != 123 {
+		t.Errorf("追加后内容不对：%s", contract.Encode(doc2))
+	}
+
+	// persist 存在但缺 enabled：追加 enabled，保留同段其它键
+	s3 := startTestServer(t, nil, nil)
+	writeThemeBase(t, s3)
+	writeServerFile(t, s3.paths.ConfigLocalFile, "persist:\n  retentionDays: 30\n")
+	out = inboundAPI{s: s3}.SaveStorage(contract.ObjectValue(contract.ObjectOf("enabled", false)))
+	if out == nil || !out.Get("ok").Bool {
+		t.Fatalf("persist 缺 enabled 时保存未成功：%s", contract.Encode(out))
+	}
+	doc3 := readYAMLObject(t, s3.paths.ConfigLocalFile)
+	pkeys := doc3.Get("persist").Obj.Keys()
+	if len(pkeys) != 2 || pkeys[0] != "retentionDays" || pkeys[1] != "enabled" {
+		t.Errorf("persist 缺 enabled 时应追加在末尾：%v", pkeys)
+	}
+	if doc3.Get("persist").Get("enabled").Bool || doc3.Get("persist").Get("retentionDays").Num != 30 {
+		t.Errorf("追加 enabled 后内容不对：%s", contract.Encode(doc3))
+	}
+}
+
+// TestStorageSaveRejectsWhenDiskConfigInvalid 断拒绝面：模板缺失/坏 YAML/不可读/字段非法、
+// 本机覆盖坏 YAML/非映射 persist/合出字段非法都整帧拒（config-invalid），且不落盘、不备份。
+func TestStorageSaveRejectsWhenDiskConfigInvalid(t *testing.T) {
+	save := func() *contract.Value {
+		return contract.ObjectValue(contract.ObjectOf("enabled", true))
+	}
+	t.Run("模板缺失", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		result := inboundAPI{s: s}.SaveStorage(save())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("缺模板应 config-invalid：%s", contract.Encode(result))
+		}
+		if fileExists(s.paths.ConfigLocalFile) {
+			t.Error("模板缺失时不得创建本机覆盖")
+		}
+	})
+	t.Run("模板坏 YAML", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		writeServerFile(t, s.paths.ConfigBaseFile, "theme: [oops\n")
+		result := inboundAPI{s: s}.SaveStorage(save())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("模板坏 YAML 应 config-invalid：%s", contract.Encode(result))
+		}
+		if fileExists(s.paths.ConfigLocalFile) {
+			t.Error("模板坏 YAML 时不得创建本机覆盖")
+		}
+	})
+	t.Run("模板不可读", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		if err := os.MkdirAll(s.paths.ConfigBaseFile, 0o755); err != nil {
+			t.Fatalf("造模板目录夹具失败：%v", err)
+		}
+		result := inboundAPI{s: s}.SaveStorage(save())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("模板不可读应 config-invalid：%s", contract.Encode(result))
+		}
+	})
+	t.Run("模板字段非法", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		raw, err := contract.Parse(contract.Encode(contract.ExampleConfigDocument()))
+		if err != nil {
+			t.Fatalf("夹具解析失败：%v", err)
+		}
+		raw.Obj.Get("audio").Obj.Set("volume", contract.Num(42))
+		writeServerFile(t, s.paths.ConfigBaseFile, contract.Encode(raw.Obj))
+		result := inboundAPI{s: s}.SaveStorage(save())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("模板字段非法应 config-invalid：%s", contract.Encode(result))
+		}
+		if !strings.Contains(contract.Encode(result), "audio.volume") {
+			t.Errorf("拒因应带字段级 issue：%s", contract.Encode(result))
+		}
+		if fileExists(s.paths.ConfigLocalFile) {
+			t.Error("校验失败时不得创建本机覆盖")
+		}
+	})
+	t.Run("本机覆盖坏 YAML", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		writeThemeBase(t, s)
+		localBefore := "persist: [oops\n"
+		writeServerFile(t, s.paths.ConfigLocalFile, localBefore)
+		result := inboundAPI{s: s}.SaveStorage(save())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("本机覆盖坏 YAML 应 config-invalid：%s", contract.Encode(result))
+		}
+		if raw, _ := os.ReadFile(s.paths.ConfigLocalFile); string(raw) != localBefore {
+			t.Error("被拒的写入动了本机覆盖")
+		}
+		if fileExists(filepath.Join(s.paths.ConfigDir, "config.local.bak")) {
+			t.Error("被拒的写入不该产生备份")
+		}
+	})
+	t.Run("本机覆盖 persist 非映射", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		writeThemeBase(t, s)
+		localBefore := "persist: true\n"
+		writeServerFile(t, s.paths.ConfigLocalFile, localBefore)
+		result := inboundAPI{s: s}.SaveStorage(save())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("persist 非映射应 config-invalid：%s", contract.Encode(result))
+		}
+		if raw, _ := os.ReadFile(s.paths.ConfigLocalFile); string(raw) != localBefore {
+			t.Error("被拒的写入动了本机覆盖")
+		}
+		if fileExists(filepath.Join(s.paths.ConfigDir, "config.local.bak")) {
+			t.Error("被拒的写入不该产生备份")
+		}
+	})
+	t.Run("合出字段非法", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		writeThemeBase(t, s)
+		localBefore := "audio:\n  volume: 42\n"
+		writeServerFile(t, s.paths.ConfigLocalFile, localBefore)
+		result := inboundAPI{s: s}.SaveStorage(save())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("合并后字段非法应 config-invalid：%s", contract.Encode(result))
+		}
+		if !strings.Contains(contract.Encode(result), "audio.volume") {
+			t.Errorf("拒因应带字段级 issue：%s", contract.Encode(result))
+		}
+		if raw, _ := os.ReadFile(s.paths.ConfigLocalFile); string(raw) != localBefore {
+			t.Error("被拒的写入动了本机覆盖")
+		}
+		if fileExists(filepath.Join(s.paths.ConfigDir, "config.local.bak")) {
+			t.Error("被拒的写入不该产生备份")
+		}
+	})
+}
+
+// TestStorageStateSnapshots 断 disabled / ready / degraded / unavailable 四种运行期快照原样进
+// storage.state 的 storage 块；配置目标值与运行期状态分列。
+func TestStorageStateSnapshots(t *testing.T) {
+	s := startTestServer(t, nil, nil)
+	disabled := inboundAPI{s: s}.StorageState()
+	wantObjKeys(t, disabled, "enabled,storage,restartRequired")
+	wantObjKeys(t, disabled.Get("storage").Obj,
+		"enabled,state,driver,reasonCode,written,dropped,writeErrors,lastErrorCode,lastWriteTs,schemaVersion")
+	if disabled.Get("enabled").Bool || !disabled.Get("restartRequired").Bool {
+		t.Errorf("disabled 态顶层字段不符：%s", contract.Encode(disabled))
+	}
+	for _, state := range []string{"ready", "degraded", "unavailable"} {
+		reason := ""
+		if state != "ready" {
+			reason = state + "-probe"
+		}
+		status := apiStatus(state, reason)
+		s := startAPIServer(t, &apiStubSink{status: status}, nil)
+		writeThemeBase(t, s)
+		got := inboundAPI{s: s}.StorageState()
+		wantObjKeys(t, got, "enabled,storage,restartRequired")
+		if got.Get("enabled").Bool || got.Get("storage").Get("state").Str != state {
+			t.Errorf("%s 快照字段不符：%s", state, contract.Encode(got))
+		}
+		if contract.Encode(got.Get("storage")) != contract.Encode(status) {
+			t.Errorf("%s 快照未原样搬运：%s", state, contract.Encode(got.Get("storage")))
+		}
+		// 写配置不改运行期快照（顶层 enabled 变、storage 仍是 sink 现状）
+		result := inboundAPI{s: s}.SaveStorage(contract.ObjectValue(contract.ObjectOf("enabled", true)))
+		if result == nil || !result.Get("ok").Bool {
+			t.Fatalf("%s 态保存未成功：%s", state, contract.Encode(result))
+		}
+		after := result.Get("state").Obj
+		if !after.Get("enabled").Bool || after.Get("storage").Get("state").Str != state {
+			t.Errorf("%s 态保存后回执不符：%s", state, contract.Encode(after))
+		}
+	}
+}
+
+// TestStorageSaveOverSocketUnicastState 走真帧：ops 握手补 storage.state、保存单播回执、
+// 非法载荷被拒带回执、跨源 storage.save 只计 storageRejectedOrigin 且不改盘。
+func TestStorageSaveOverSocketUnicastState(t *testing.T) {
+	s := startTestServer(t, nil, nil)
+	writeThemeBase(t, s)
+	client, _ := dialGateway(t, s, WSPath, "a2V5LXN0b3JhZ2U=", originURL(s))
+	client.sendText(t, helloText(1, "ops"))
+	client.nextEnvelope(t, "session.snapshot")
+	initial := client.nextEnvelope(t, "storage.state")
+	payload := initial["payload"].(map[string]any)
+	if payload["enabled"].(bool) || payload["restartRequired"].(bool) != true {
+		t.Fatalf("握手 storage.state 初值不符：%v", payload)
+	}
+	if payload["storage"].(map[string]any)["state"].(string) != "disabled" {
+		t.Fatalf("握手 storage.state 运行期快照不符：%v", payload["storage"])
+	}
+	client.sendText(t, `{"v":1,"seq":2,"ts":2,"source":"gateway","type":"storage.save",`+
+		`"payload":{"enabled":true}}`)
+	saved := client.nextEnvelope(t, "storage.state")
+	sp := saved["payload"].(map[string]any)
+	if saved["payload"] == nil || sp["enabled"].(bool) != true {
+		t.Fatalf("保存回执不符：%v", saved)
+	}
+	if sp["storage"].(map[string]any)["enabled"].(bool) {
+		t.Fatal("保存后运行期 storage.enabled 应变（不热启停）")
+	}
+	doc := readYAMLObject(t, s.paths.ConfigLocalFile)
+	if !doc.Get("persist").Get("enabled").Bool {
+		t.Error("本机覆盖 persist.enabled 未写 true")
+	}
+	stored, _ := os.ReadFile(s.paths.ConfigLocalFile)
+	counters := s.Hub().Counters()
+	if counters.StorageSaved != 1 || counters.StorageStatesSent != 2 {
+		t.Fatalf("保存后计数 storageSaved=%d storageStatesSent=%d", counters.StorageSaved, counters.StorageStatesSent)
+	}
+
+	// 非法载荷：回执带 reasonCode + issues，盘不变
+	client.sendText(t, `{"v":1,"seq":3,"ts":3,"source":"gateway","type":"storage.save",`+
+		`"payload":{"enabled":"yes"}}`)
+	rejected := client.nextEnvelope(t, "storage.state")
+	rp := rejected["payload"].(map[string]any)
+	if rp["reasonCode"].(string) != "invalid-payload" {
+		t.Fatalf("非法载荷回执缺 reasonCode：%v", rp)
+	}
+	if issues, ok := rp["issues"].([]any); !ok || len(issues) == 0 {
+		t.Fatalf("非法载荷回执缺 issues：%v", rp)
+	}
+	if after, _ := os.ReadFile(s.paths.ConfigLocalFile); string(after) != string(stored) {
+		t.Error("被拒的载荷动了本机覆盖")
+	}
+	if counters = s.Hub().Counters(); counters.StorageRejected != 1 || counters.StorageStatesSent != 3 {
+		t.Fatalf("拒后计数 rejected=%d sent=%d", counters.StorageRejected, counters.StorageStatesSent)
+	}
+
+	// 跨源：帧级门槛拒，计数分列，盘不变
+	foreign, _ := dialGateway(t, s, WSPath, "a2V5LWZvcmVpZ24=", "http://127.0.0.1:9009")
+	foreign.sendText(t, helloText(1, "editor"))
+	foreign.nextEnvelope(t, "session.snapshot")
+	foreign.sendText(t, `{"v":1,"seq":2,"ts":2,"source":"gateway","type":"storage.save",`+
+		`"payload":{"enabled":false}}`)
+	waitFor(t, func() bool { return s.Hub().Counters().StorageRejectedOrigin >= 1 })
+	if got := s.Hub().Counters().StorageSaved; got != 1 {
+		t.Errorf("跨源被拒却计了 storageSaved=%d", got)
+	}
+	after, _ := os.ReadFile(s.paths.ConfigLocalFile)
+	if string(after) != string(stored) {
+		t.Error("跨源 storage.save 动了本机覆盖")
+	}
+	if s.Connections() != 2 {
+		t.Errorf("被拒后连接被关掉了：connections=%d", s.Connections())
+	}
+}
+
+func wantObjKeys(t *testing.T, obj *contract.Object, want string) {
+	t.Helper()
+	if obj == nil {
+		t.Fatalf("对象为 nil，want keys %s", want)
+	}
+	if got := strings.Join(obj.Keys(), ","); got != want {
+		t.Fatalf("键序不符\n got: %s\nwant: %s", got, want)
+	}
 }
 
 func fileExists(file string) bool {

@@ -528,7 +528,7 @@ func (s *Server) restartSource(reason string) {
 
 /* =============================== 入站 API =============================== */
 
-// inboundAPI 把 hub.InboundAPI 的七条腿接到 runtimecfg / persist / 主题状态上。
+// inboundAPI 把 hub.InboundAPI 的九条腿接到 runtimecfg / persist / 主题状态 / 落库配置上。
 // 写盘目标只来自 paths 与当前生效值，不接受请求体给路径（DEC-51）。
 type inboundAPI struct{ s *Server }
 
@@ -844,6 +844,157 @@ func (a inboundAPI) SaveTheme(theme *contract.Value) *contract.Object {
 		"rev", rev+1,
 		"template", normalized.Get("template"),
 		"style", normalized.Get("style"),
+		"bytes", wrote.Bytes,
+	))
+	return contract.ObjectOf("ok", true, "state", state)
+}
+
+// StorageState 返回配置目标值（configDoc 的 persist.enabled）+ 运行期快照（/status.storage）
+// + 恒 true 的 restartRequired（DEC-88：写配置不热启停存储）。
+func (a inboundAPI) StorageState() *contract.Object {
+	s := a.s
+	s.mu.Lock()
+	enabled := false
+	if s.configDoc != nil {
+		if v := s.configDoc.Get("persist").Get("enabled"); v.IsBool() && v.Bool {
+			enabled = true
+		}
+	}
+	s.mu.Unlock()
+	return contract.ObjectOf(
+		"enabled", enabled,
+		"storage", contract.ObjectValue(s.storageStatus()),
+		"restartRequired", true,
+	)
+}
+
+// SaveStorage 只写 config/config.local.yaml 的 persist.enabled（DEC-88）：严格校验载荷 →
+// 与 SaveTheme 同一条模板/覆盖合并校验链 → 仅改该键（保留其它覆盖键、secrets、键序与注释）
+// → 原子写 → 更新内存配置。不热启停 DB，重启网关后生效。
+func (a inboundAPI) SaveStorage(payload *contract.Value) *contract.Object {
+	s := a.s
+	issues := []contract.Issue{}
+	if payload == nil || !payload.IsObjectLike() || payload.IsArray() || payload.Obj == nil {
+		issues = append(issues, contract.Issue{
+			Path: "enabled", Code: "type", Message: "enabled 必须是布尔值",
+		})
+	} else {
+		for _, key := range payload.Obj.Keys() {
+			if key != "enabled" {
+				issues = append(issues, contract.Issue{
+					Path: key, Code: "unknown-key", Message: "未知字段 " + key,
+				})
+				continue
+			}
+			if !payload.Obj.Get(key).IsBool() {
+				issues = append(issues, contract.Issue{
+					Path: "enabled", Code: "type", Message: "enabled 必须是布尔值",
+				})
+			}
+		}
+		if !payload.Obj.Has("enabled") {
+			issues = append(issues, contract.Issue{
+				Path: "enabled", Code: "missing", Message: "缺少 enabled",
+			})
+		}
+	}
+	if len(issues) > 0 {
+		s.log.Warn("storage", "落库开关载荷校验未通过", logging.Fields("fields", joinIssuePaths(issues)))
+		return contract.ObjectOf(
+			"ok", false, "reasonCode", "invalid-payload", "issues", pathMessageValue(issues),
+		)
+	}
+	enabled := payload.Obj.Get("enabled").Bool
+
+	baseRead := paths.ReadYAMLFile(s.paths.ConfigBaseFile)
+	if !baseRead.OK {
+		s.log.Warn("storage", "在盘配置不可读，拒绝用落库开关写入覆盖",
+			logging.Fields("reason", baseRead.Reason))
+		return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+	}
+	if baseRead.Value == nil || baseRead.Value.Kind != contract.KindObject || baseRead.Value.Obj == nil {
+		checked := contract.ValidateOverlayConfig(baseRead.Value)
+		s.log.Warn("storage", "在盘配置字段非法，拒绝用落库开关写入覆盖",
+			logging.Fields("fields", joinIssuePaths(checked.Issues)))
+		return contract.ObjectOf(
+			"ok", false, "reasonCode", "config-invalid",
+			"issues", pathMessageValue(checked.Issues),
+		)
+	}
+
+	var doc *yaml.Node
+	data, err := os.ReadFile(s.paths.ConfigLocalFile)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) && !os.IsNotExist(err) {
+			s.log.Warn("storage", "本机覆盖配置不可读，拒绝用落库开关写入覆盖",
+				logging.Fields("reason", paths.ReasonUnreadable))
+			return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+		}
+		doc = newLocalConfigDocForStorage(enabled)
+	} else {
+		parsed, _, parseErr := paths.ParseYAMLNode(data)
+		if parseErr != nil {
+			s.log.Warn("storage", "本机覆盖配置非法，拒绝用落库开关写入覆盖",
+				logging.Fields("reason", paths.ReasonInvalidYAML))
+			return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+		}
+		if err := ensureYAMLDocumentMapping(parsed); err != nil {
+			s.log.Warn("storage", "本机覆盖配置非法，拒绝用落库开关写入覆盖",
+				logging.Fields("reason", paths.ReasonInvalidYAML))
+			return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+		}
+		if err := setYAMLStorageEnabled(parsed, enabled); err != nil {
+			s.log.Warn("storage", "本机覆盖配置非法，拒绝用落库开关写入覆盖",
+				logging.Fields("reason", paths.ReasonInvalidYAML))
+			return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+		}
+		doc = parsed
+	}
+	localValue, err := paths.YAMLNodeValue(doc)
+	if err != nil {
+		s.log.Warn("storage", "本机覆盖配置非法，拒绝用落库开关写入覆盖",
+			logging.Fields("reason", paths.ReasonInvalidYAML))
+		return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+	}
+
+	merged := runtimecfg.DeepMerge(baseRead.Value, localValue)
+	if merged == nil || merged.Kind != contract.KindObject || merged.Obj == nil {
+		verdict := contract.ValidateOverlayConfig(merged)
+		s.log.Warn("storage", "在盘配置字段非法，拒绝用落库开关写入覆盖",
+			logging.Fields("fields", joinIssuePaths(verdict.Issues)))
+		return contract.ObjectOf(
+			"ok", false, "reasonCode", "config-invalid",
+			"issues", pathMessageValue(verdict.Issues),
+		)
+	}
+	merged.Obj.Delete("secrets")
+	verdict := contract.ValidateOverlayConfig(merged)
+	if !verdict.OK {
+		s.log.Warn("storage", "在盘配置字段非法，拒绝用落库开关写入覆盖",
+			logging.Fields("fields", joinIssuePaths(verdict.Issues)))
+		return contract.ObjectOf(
+			"ok", false, "reasonCode", "config-invalid",
+			"issues", pathMessageValue(verdict.Issues),
+		)
+	}
+	yamlBytes, err := encodeYAMLDoc(doc)
+	if err != nil {
+		s.log.Warn("storage", "落库开关写盘失败",
+			logging.Fields("reasonCode", "config-invalid", "detail", err.Error()))
+		return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+	}
+	wrote := persist.WriteAtomic(s.paths.ConfigLocalFile, string(yamlBytes))
+	if !wrote.OK {
+		s.log.Warn("storage", "落库开关写盘失败",
+			logging.Fields("reasonCode", wrote.ReasonCode, "detail", wrote.Detail))
+		return contract.ObjectOf("ok", false, "reasonCode", wrote.ReasonCode)
+	}
+	s.mu.Lock()
+	s.configDoc = merged.Obj.Clone()
+	s.mu.Unlock()
+	state := a.StorageState()
+	s.log.Info("storage", "落库开关已写入本机配置（重启生效）", logging.Fields(
+		"enabled", enabled,
 		"bytes", wrote.Bytes,
 	))
 	return contract.ObjectOf("ok", true, "state", state)

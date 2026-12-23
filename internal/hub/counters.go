@@ -11,7 +11,7 @@ package hub
 
 import "github.com/iMocking/live-layout-plugins/internal/contract"
 
-// Counters 对应 HubCounters（现盘 hub.ts 的 `zeroCounters()`，共 32 项）。
+// Counters 对应 HubCounters（共 36 项；DEC-88 增 storage 四条腿）。
 // 字段声明顺序 = TS 对象字面量顺序 = `/status` 的键序。
 type Counters struct {
 	ReceivedFromSource   int
@@ -48,10 +48,15 @@ type Counters struct {
 	ThemeRejected        int
 	ThemeRejectedOrigin  int
 	ThemeStatesSent      int
-	PinsApplied          int
-	PinsUnknownRef       int
-	HeartbeatsSent       int
-	StatusMessages       int
+	// 数据落库开关（DEC-88）：SaveStorage 成功/被拒各一条，StatesSent 含单播回执与握手补发。
+	StorageSaved          int
+	StorageRejected       int
+	StorageRejectedOrigin int
+	StorageStatesSent     int
+	PinsApplied           int
+	PinsUnknownRef        int
+	HeartbeatsSent        int
+	StatusMessages        int
 }
 
 // ZeroCounters 是 zeroCounters() 的对应物（Hub 构造时的初值）。
@@ -59,7 +64,7 @@ func ZeroCounters() *Counters {
 	return &Counters{EventsByType: contract.NewObject()}
 }
 
-// View 产出有序 counters 对象（键序 = 上面 32 项的声明序）。
+// View 产出有序 counters 对象（键序 = 上面 36 项的声明序）。
 func (c *Counters) View() *contract.Object {
 	if c == nil {
 		c = ZeroCounters()
@@ -98,6 +103,10 @@ func (c *Counters) View() *contract.Object {
 		"themeRejected", c.ThemeRejected,
 		"themeRejectedOrigin", c.ThemeRejectedOrigin,
 		"themeStatesSent", c.ThemeStatesSent,
+		"storageSaved", c.StorageSaved,
+		"storageRejected", c.StorageRejected,
+		"storageRejectedOrigin", c.StorageRejectedOrigin,
+		"storageStatesSent", c.StorageStatesSent,
 		"pinsApplied", c.PinsApplied,
 		"pinsUnknownRef", c.PinsUnknownRef,
 		"heartbeatsSent", c.HeartbeatsSent,
@@ -117,6 +126,8 @@ func (c *Counters) bumpOrigin(kind string) {
 		c.FilterRejectedOrigin += 1
 	case FrameTheme:
 		c.ThemeRejectedOrigin += 1
+	case FrameStorage:
+		c.StorageRejectedOrigin += 1
 	}
 }
 

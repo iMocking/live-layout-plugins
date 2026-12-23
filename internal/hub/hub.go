@@ -9,7 +9,7 @@
 //   - **重连对齐**：`session.hello` 之后立刻补一条 `session.snapshot`，其 `payload.seq` 等于
 //     该快照 envelope 自己的 seq，客户端据此断言「下一条实时 envelope 的 seq === snapshot.seq + 1」。
 //   - **一切畸形都是计数，不是断线**（REQ-24 / REQ-13）。
-//   - **配置写入还要过来源门槛**（REQ-47 / AC-A-54）：四枚写帧在派发给入站 API 之前先看连接
+//   - **配置写入还要过来源门槛**（REQ-47 / AC-A-54）：五枚写帧在派发给入站 API 之前先看连接
 //     带的 `Origin`；不在本机白名单就整帧拒 + 计数，**连接照旧保留**。名单经**必填**的
 //     `Options.GetConfigOrigins` 注入（判定谓词在本包内复刻，规格 §1.2 禁边：hub 不 import 传输层）。
 //   - **清单文本不进广播**（DEC-51 第 2 项，硬判据）：`rundown.state` 只走 `SendDirect` 单播回
@@ -93,7 +93,7 @@ type Options struct {
 	// GetEffective = runtimecfg 的 `effectiveView(effective)`。nil 视为未接线。
 	GetEffective func() *contract.Object
 	// GetConfigOrigins = loopback 的 `configWriteOrigins(port, host)`。**必填语义**：
-	// nil ⇒ 四枚写帧走 `<kind>-origin-unwired` 整帧拒（不退回静默小名单）。
+	// nil ⇒ 五枚写帧走 `<kind>-origin-unwired` 整帧拒（不退回静默小名单）。
 	GetConfigOrigins func() []string
 	// GetSourceStatus / GetSourceMetrics 是数据源的现读投影（link 块与快照的 metrics）。
 	GetSourceStatus  func() *contract.Object
@@ -182,7 +182,7 @@ func (ci *candidateIndex) ids() []string {
 }
 
 // New 装配中枢。零值 Options 可用（时钟走真实时间、日志静默、容量取默认），
-// 但 `GetConfigOrigins` 缺失时四枚写帧一律整帧拒 —— 那是有意的失败方向。
+// 但 `GetConfigOrigins` 缺失时五枚写帧一律整帧拒 —— 那是有意的失败方向。
 func New(o Options) *Hub {
 	capacity := o.Capacity
 	if capacity <= 0 {

@@ -40,7 +40,7 @@ var NonOverlayEventTypes = []string{
 	"metric.extended",
 }
 
-// ControlTypes 是十一型控制类消息（docs/02 §3.1 + DEC-51 三型 + DEC-64 两型）。
+// ControlTypes 是十三型控制类消息（docs/02 §3.1 + DEC-51 三型 + DEC-64 两型 + DEC-88 两型）。
 var ControlTypes = []string{
 	"session.hello",
 	"session.snapshot",
@@ -53,9 +53,11 @@ var ControlTypes = []string{
 	"filter.append",
 	"theme.save",
 	"theme.state",
+	"storage.save",
+	"storage.state",
 }
 
-// WireTypes 是线上 type 全集（事件 + 控制 = 22）；未知 type 必须被静默忽略（REQ-13 / REQ-24）。
+// WireTypes 是线上 type 全集（事件 + 控制 = 24）；未知 type 必须被静默忽略（REQ-13 / REQ-24）。
 var WireTypes = append(append([]string{}, EventTypes...), ControlTypes...)
 
 // IsKnownWireType 判定 type 是否在线上全集内。

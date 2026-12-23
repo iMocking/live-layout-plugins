@@ -580,7 +580,8 @@ const OPS_MOUNTS = [
   "audio",
   "pin",
   "diag",
-  "persist",
+  "recovery",
+  "storage",
   "control",
   "log",
 ];
@@ -606,10 +607,10 @@ test("分区壳挂载点齐备：T-2.2 ～ T-2.8 各有一锚，脏计数与拒�
   // DEC-46 ②：脏态只在顶栏一处外显；T-2.9 的被拒来源计数也要在本机可见
   assert.match(text, /data-lh-ops="dirty"/, "顶栏没有「待提交 N 项」的脏计数位");
   assert.match(text, /data-lh-ops="rejected"/, "顶栏没有被拒来源计数位（REQ-47 的外显落点）");
-  // 反证（收集器不恒真）：缺 persist 的夹具必须报缺，散文里提到锚名不算挂上
-  const stripped = text.replace(/data-lh-ops-mount="persist"/, "data-lh-ops-mount");
+  // 反证（收集器不恒真）：缺 recovery 的夹具必须报缺，散文里提到锚名不算挂上
+  const stripped = text.replace(/data-lh-ops-mount="recovery"/, "data-lh-ops-mount");
   assert.deepEqual(
     OPS_MOUNTS.filter((id) => !mountIds(stripped).includes(id)),
-    ["persist"],
+    ["recovery"],
   );
 });

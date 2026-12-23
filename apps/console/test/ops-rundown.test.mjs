@@ -52,6 +52,7 @@ const panelsMod = await import(srcUrl("legacy/ops/panels.ts"));
 const collectMod = await import(srcUrl("legacy/ops/collect.ts"));
 const opsShellMod = await import(srcUrl("legacy/ops/ops.ts"));
 const feedlistMod = await import(srcUrl("legacy/ops/feedlist.ts"));
+const storageMod = await import(srcUrl("legacy/ops/storage.ts"));
 const composeMod = await import(stageUrl("compose.ts"));
 
 const PACK = JSON.parse(readRepo("contract/gateway-v1.json"));
@@ -353,7 +354,7 @@ test("转义副本与上屏原件逐字同源（dom.ts ↔ feed/feed.ts，一处
   assert.notEqual(dropped, ops, "函数体提取谓词失效（少一条规则也不响）");
 });
 
-test("锚点表与壳字面对得上：顶栏两枚 chip、两块挂载点、面板内每一位都有落点", () => {
+test("锚点表与壳字面对得上：顶栏两枚 chip、三块挂载点、面板内每一位都有落点", () => {
   const shell = opsShellMod.opsShell();
   assert.equal(shell.includes('data-lh-ops="dirty"'), true, "壳里没有脏计数挂载位");
   assert.equal(shell.includes('data-lh-ops-value="dirty"'), true, "脏计数的内层读数位换名了");
@@ -362,10 +363,11 @@ test("锚点表与壳字面对得上：顶栏两枚 chip、两块挂载点、面
     true,
     "被拒来源 chip 不再是壳里的 hidden 位（本棒不接它）",
   );
-  for (const id of ["rundown", "feed"]) {
+  for (const id of ["rundown", "feed", "storage"]) {
     assert.equal(shell.includes(`data-lh-ops-mount="${id}"`), true, `壳缺 ${id} 挂载点`);
   }
-  const shells = renderRundownShell() + feedlistMod.renderFeedShell() + shell;
+  const shells =
+    renderRundownShell() + feedlistMod.renderFeedShell() + storageMod.renderStorageShell() + shell;
   for (const [name, sel] of Object.entries(PANEL_ANCHORS)) {
     const m = /^\[([\w:-]+)="([^"]*)"\]$/.exec(sel);
     assert.ok(m, `PANEL_ANCHORS.${name} 不是 [attr="value"] 形制：${sel}`);

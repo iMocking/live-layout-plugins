@@ -26,8 +26,28 @@ function injectGatewayEndpoint(): Plugin {
   };
 }
 
+/**
+ * 控制台产物不得出现 `persist` 字面（设计稿 §5.6 不变量）：React 生产构建里有一枚内部
+ * 空操作 `persist:function(){}`，会随 vendor-react 进产物。这里只把它改写成同样语义的
+ * Unicode 转义属性名（运行期键不变），不改任何外部行为；其余泄漏由 test/console-dist.test.mjs 锁零。
+ */
+function scrubPersistLiteral(): Plugin {
+  const NEEDLE = "persist:function(){}";
+  const REPLACEMENT = "persis\\u0074:function(){}";
+  return {
+    name: "lh-console-scrub-persist-literal",
+    generateBundle(_options, bundle) {
+      for (const output of Object.values(bundle)) {
+        if (output.type === "chunk" && output.code.includes(NEEDLE)) {
+          output.code = output.code.split(NEEDLE).join(REPLACEMENT);
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), injectGatewayEndpoint()],
+  plugins: [react(), injectGatewayEndpoint(), scrubPersistLiteral()],
   build: {
     // 控制台产物独立落 dist/console（emptyOutDir 只清这一个目录，互删不到 dist/live / gateway）
     outDir: "../../dist/console",

@@ -77,6 +77,32 @@ export interface RundownView {
   receivedTs: number;
 }
 
+/** 运行期落库快照（与 `/status.storage` 同形制的十键投影） */
+export interface StorageRuntimeView {
+  enabled: boolean;
+  state: string;
+  driver: string;
+  reasonCode: string | null;
+  written: number;
+  dropped: number;
+  writeErrors: number;
+  lastErrorCode: string | null;
+  lastWriteTs: number | null;
+  schemaVersion: number;
+}
+
+/** `storage.state` 的投影：配置目标值 + 运行期快照 + 重启提示（DEC-88） */
+export interface StorageView {
+  /** 配置面目标值（本机覆盖里的 enabled） */
+  enabled: boolean;
+  storage: StorageRuntimeView;
+  restartRequired: boolean;
+  /** 仅保存被拒那一次出现 */
+  reasonCode?: string;
+  issues?: { path: string; message: string }[];
+  receivedTs: number;
+}
+
 export interface OpsCounters {
   frames: number;
   snapshots: number;
@@ -84,6 +110,7 @@ export interface OpsCounters {
   /** 丢弃的最旧条目数（窗口溢出，与网关侧的缓冲丢弃分列） */
   dropped: number;
   rundownStates: number;
+  storageStates: number;
   linkStatuses: number;
   sessionEnds: number;
   /** 已接受但本机这层没动作的帧（config.apply 的回显由 T-2.4 消费） */
@@ -114,6 +141,7 @@ export interface OpsCollector {
   events(): OpsEventRecord[];
   extensions(): SnapshotExtensions | null;
   rundown(): RundownView | null;
+  storage(): StorageView | null;
   counters(): OpsCounters;
   windowState(): OpsWindowState;
   subscribe(listener: () => void): () => void;
@@ -141,10 +169,16 @@ const CONTROL_FRAME_TYPES: readonly string[] = Object.freeze([
   "rundown.save",
   "rundown.state",
   "filter.append",
+  "storage.save",
+  "storage.state",
 ]);
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function numericOrZero(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
 /**
@@ -185,6 +219,7 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
   let seqCursor = 0;
   let extensions: SnapshotExtensions | null = null;
   let rundown: RundownView | null = null;
+  let storage: StorageView | null = null;
   let phase: LinkState = "unconfigured";
   const counters: OpsCounters = {
     frames: 0,
@@ -192,6 +227,7 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
     events: 0,
     dropped: 0,
     rundownStates: 0,
+    storageStates: 0,
     linkStatuses: 0,
     sessionEnds: 0,
     unhandled: 0,
@@ -295,6 +331,53 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
         return;
       }
 
+      if (envelope.type === "storage.state") {
+        counters.storageStates += 1;
+        const rawStorage = asRecord(payload["storage"]);
+        const issuesRaw = payload["issues"];
+        const issues = Array.isArray(issuesRaw)
+          ? issuesRaw.flatMap((item) => {
+              const rec = asRecord(item);
+              const issuePath = typeof rec["path"] === "string" ? rec["path"] : "";
+              if (issuePath === "") return [];
+              return [
+                {
+                  path: issuePath,
+                  message: typeof rec["message"] === "string" ? rec["message"] : "",
+                },
+              ];
+            })
+          : [];
+        const reason = payload["reasonCode"];
+        const storageReason = rawStorage["reasonCode"];
+        const lastErr = rawStorage["lastErrorCode"];
+        storage = {
+          enabled: payload["enabled"] === true,
+          restartRequired: payload["restartRequired"] === true,
+          storage: {
+            enabled: rawStorage["enabled"] === true,
+            state: typeof rawStorage["state"] === "string" ? rawStorage["state"] : "unknown",
+            driver: typeof rawStorage["driver"] === "string" ? rawStorage["driver"] : "",
+            reasonCode: typeof storageReason === "string" ? storageReason : null,
+            written: numericOrZero(rawStorage["written"]),
+            dropped: numericOrZero(rawStorage["dropped"]),
+            writeErrors: numericOrZero(rawStorage["writeErrors"]),
+            lastErrorCode: typeof lastErr === "string" ? lastErr : null,
+            lastWriteTs:
+              typeof rawStorage["lastWriteTs"] === "number" &&
+              Number.isFinite(rawStorage["lastWriteTs"])
+                ? rawStorage["lastWriteTs"]
+                : null,
+            schemaVersion: numericOrZero(rawStorage["schemaVersion"]),
+          },
+          ...(typeof reason === "string" && reason !== "" ? { reasonCode: reason } : {}),
+          ...(issues.length > 0 ? { issues } : {}),
+          receivedTs: now(),
+        };
+        touch();
+        return;
+      }
+
       if (envelope.type === "link.status") {
         counters.linkStatuses += 1;
         touch();
@@ -338,6 +421,14 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
     },
     rundown() {
       return rundown === null ? null : { ...rundown };
+    },
+    storage() {
+      if (storage === null) return null;
+      return {
+        ...storage,
+        storage: { ...storage.storage },
+        ...(storage.issues ? { issues: storage.issues.map((issue) => ({ ...issue })) } : {}),
+      };
     },
     counters() {
       return { ...counters };

@@ -467,7 +467,7 @@ test("ops/main.ts 的接线形状：一条 view:ops 连接 + 一份内存态 + �
   assert.equal(
     code.includes("mountOpsPanels"),
     true,
-    "入口没挂载面板（两块面板失去了唯一的装配点）",
+    "入口没挂载面板（三块面板失去了唯一的装配点）",
   );
   assert.equal(code.includes("querySelector"), false, "入口自己摸 DOM 节点：绘制职责漏到了装配层");
   assert.equal(/<div class="lh-ops-(dm|rd)"/.test(code), false, "入口里出现了行级标记");
@@ -547,6 +547,7 @@ test("顶栏两枚 chip 的现况：脏计数由面板写、被拒来源仍留�
     "rundownStates",
     "sessionEnds",
     "snapshots",
+    "storageStates",
     "unhandled",
   ]);
   // 写 chip 的位置只许有一处，且在面板层：入口与收帧侧都不许自己摸顶栏

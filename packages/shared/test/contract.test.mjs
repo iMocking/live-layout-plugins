@@ -74,6 +74,8 @@ const DOC_CONTROL_TYPES = [
   "filter.append",
   "theme.save",
   "theme.state",
+  "storage.save",
+  "storage.state",
 ];
 
 function envelope(over = {}) {

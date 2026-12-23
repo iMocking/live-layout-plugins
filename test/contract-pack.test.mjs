@@ -224,7 +224,7 @@ test("envelope 族：版本表 / 字段序 / 判定序与 shared 现盘逐条一
 function checkEvents(p) {
   eq(p.events.eventTypes, [...shared.EVENT_TYPES], "EVENT_TYPES 名单与顺序");
   eq(p.events.controlTypes, [...shared.CONTROL_TYPES], "CONTROL_TYPES 名单与顺序");
-  eq(p.events.wireTypes, [...shared.WIRE_TYPES], "WIRE_TYPES = 事件 11 + 控制 11");
+  eq(p.events.wireTypes, [...shared.WIRE_TYPES], "WIRE_TYPES = 事件 11 + 控制 13");
   eq(p.events.overlayEventTypes, [...shared.OVERLAY_EVENT_TYPES], "上屏许可名单");
   eq(p.events.nonOverlayEventTypes, [...shared.NON_OVERLAY_EVENT_TYPES], "非上屏名单");
   eq(p.events.extendedMetricKeys, [...shared.EXTENDED_METRIC_KEYS], "扩展指标键");

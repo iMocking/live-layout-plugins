@@ -134,6 +134,66 @@ func setYAMLFilterRules(doc *yaml.Node, rules string) error {
 	return nil
 }
 
+// newLocalConfigDocForStorage 在 config.local.yaml 不存在时造一份只含 persist.enabled 的文档。
+func newLocalConfigDocForStorage(enabled bool) *yaml.Node {
+	root := &yaml.Node{
+		Kind:        yaml.MappingNode,
+		Tag:         "!!map",
+		HeadComment: "config/config.local.yaml — 本机覆盖写（已被 .gitignore 忽略）；storage.save 只改 persist.enabled 键，其余覆盖与 secrets 保留",
+	}
+	persistMap := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "enabled"},
+		boolYAMLNode(enabled),
+	}}
+	root.Content = []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "persist"},
+		persistMap,
+	}
+	return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}
+}
+
+func boolYAMLNode(value bool) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(value)}
+}
+
+// setYAMLStorageEnabled 只改/追加根映射的 persist.enabled：保留其它键、secrets、键序与尽量多的注释。
+func setYAMLStorageEnabled(doc *yaml.Node, enabled bool) error {
+	if doc == nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("yaml: 根必须是映射")
+	}
+	root := doc.Content[0]
+	next := boolYAMLNode(enabled)
+	var persistMap *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		keyNode := root.Content[i]
+		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == "persist" {
+			persistMap = root.Content[i+1]
+			break
+		}
+	}
+	if persistMap == nil {
+		persistMap = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "persist"}, persistMap)
+	} else if persistMap.Kind != yaml.MappingNode {
+		return fmt.Errorf("yaml: persist 必须是映射")
+	}
+	for i := 0; i+1 < len(persistMap.Content); i += 2 {
+		keyNode := persistMap.Content[i]
+		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == "enabled" {
+			old := persistMap.Content[i+1]
+			next.HeadComment = old.HeadComment
+			next.LineComment = old.LineComment
+			next.FootComment = old.FootComment
+			persistMap.Content[i+1] = next
+			return nil
+		}
+	}
+	persistMap.Content = append(persistMap.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "enabled"}, next)
+	return nil
+}
+
 func valueToYAMLNode(v *contract.Value) *yaml.Node {
 	if v == nil {
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}

@@ -4,7 +4,7 @@
 // 三条贯穿全文件的判据：
 //  1. **永不抛**：一切畸形都是计数，断线属于传输层（REQ-24 / DEC-12）。
 //  2. **写帧的来源门槛在派发之前**：`admitWriteOrigin` 返回 false 时直接出帧，
-//     不得再触碰 api；四枚帧种各计各的 origin 计数（DEC-51 第 4 项）。
+//     不得再触碰 api；五枚帧种各计各的 origin 计数（DEC-51 第 4 项，DEC-88 增 storage）。
 //  3. **清单文本不进广播**：`rundown.state` 只走 SendDirect（不 remember、不 fanout）。
 //
 // 锁纪律：Hub 锁**绝不跨 api 调用持有**（现盘 `api.applyConfig` 的 restartSource 那条腿会
@@ -17,12 +17,13 @@ import (
 	"github.com/iMocking/live-layout-plugins/internal/redact"
 )
 
-// 四枚上行写帧的帧种名（帧种同时决定日志层名与原因码前缀，一处对齐）。
+// 五枚上行写帧的帧种名（帧种同时决定日志层名与原因码前缀，一处对齐）。
 const (
 	FrameConfig  = "config"
 	FrameRundown = "rundown"
 	FrameFilter  = "filter"
 	FrameTheme   = "theme"
+	FrameStorage = "storage"
 )
 
 // frameLabel 对应 FRAME_LABEL：拒绝文案里的帧种名（日志与状态面都只到这里为止，
@@ -37,12 +38,14 @@ func frameLabel(kind string) string {
 		return "名单"
 	case FrameTheme:
 		return "主题"
+	case FrameStorage:
+		return "落库"
 	default:
 		return kind
 	}
 }
 
-// 入站判定的九种结局（对应 InboundOutcome 的 kind 全集）。
+// 入站判定的十种结局（对应 InboundOutcome 的 kind 全集）。
 const (
 	OutcomeHello        = "hello"
 	OutcomeSnapshotSent = "snapshot-sent"
@@ -50,6 +53,7 @@ const (
 	OutcomeRundown      = "rundown"
 	OutcomeFilterAppend = "filter-append"
 	OutcomeTheme        = "theme"
+	OutcomeStorage      = "storage"
 	OutcomePin          = "pin"
 	OutcomeIgnored      = "ignored"
 	OutcomeMalformed    = "malformed"
@@ -57,9 +61,9 @@ const (
 
 // Outcome 是 HandleInbound 的判定结果（永不抛错，故无 error 返回）。
 //
-// 各字段的可观测面与 TS 一致：`Reason` 服务 ignored / malformed，`OK` 服务四枚写帧与 pin，
-// `ReasonCode` 服务 rundown / filter-append / theme 三枚（值域含 `origin` / `api-missing` /
-// 由 api 给出的业务拒因），`Seq` 只在 snapshot-sent 有意义。
+// 各字段的可观测面与 TS 一致：`Reason` 服务 ignored / malformed，`OK` 服务五枚写帧与 pin，
+// `ReasonCode` 服务 rundown / filter-append / theme / storage 四枚（值域含 `origin` /
+// `api-missing` / 由 api 给出的业务拒因），`Seq` 只在 snapshot-sent 有意义。
 type Outcome struct {
 	Kind       string
 	Reason     string
@@ -79,6 +83,8 @@ type Outcome struct {
 //   - AppendFilterLine(nil) → filterRejected + noteError("filter-api-missing")
 //   - ThemeState(nil)   → 握手时静默跳过 theme.state 帧
 //   - SaveTheme(nil)    → themeRejected + noteError("theme-api-missing")
+//   - StorageState(nil) → 握手时静默跳过 storage.state 帧
+//   - SaveStorage(nil)  → storageRejected + noteError("storage-api-missing")
 //
 // 返回对象的键序不要求有序（hub 只读字段），但**要进广播/单播的值必须原样回传**：
 // 主题广播的 `theme` / `config`、清单单播的 `doc` 三块是逐键搬上线的。
@@ -100,6 +106,10 @@ type InboundAPI interface {
 	ThemeState() *contract.Object
 	// SaveTheme 校验 → 落盘 → 新状态；成功由 Hub 广播，失败由 Hub 单播回执。
 	SaveTheme(theme *contract.Value) *contract.Object
+	// StorageState 配置目标值 + 运行期落库快照：`{enabled, storage, restartRequired}`。
+	StorageState() *contract.Object
+	// SaveStorage 只写本机覆盖 persist.enabled（不热启停 DB）；成功/失败都由 Hub 单播回执。
+	SaveStorage(payload *contract.Value) *contract.Object
 }
 
 // throughAPI 在**放开 Hub 锁**的前提下执行一次入站 api 调用（见文件头锁纪律）。
@@ -154,7 +164,7 @@ func (h *Hub) HandleInbound(clientID int, raw string, api InboundAPI) Outcome {
 		return h.applyHelloLocked(client, envelope, api)
 
 	case "config.apply":
-		// 来源门槛见 admitWriteOriginLocked（四条写帧共用同一条判定，计数按帧种分列）
+		// 来源门槛见 admitWriteOriginLocked（五条写帧共用同一条判定，计数按帧种分列）
 		if !h.admitWriteOriginLocked(client, FrameConfig) {
 			return Outcome{Kind: OutcomeConfig, OK: false}
 		}
@@ -350,6 +360,64 @@ func (h *Hub) HandleInbound(clientID int, raw string, api InboundAPI) Outcome {
 		}
 		return Outcome{Kind: OutcomeTheme, OK: false, ReasonCode: reasonCode}
 
+	/* ---------------- 数据落库开关（DEC-88） ---------------- */
+
+	case "storage.save":
+		payload := envelope.Get("payload")
+		// 来源门槛先于载荷校验；被拒时不发下行帧
+		if !h.admitWriteOriginLocked(client, FrameStorage) {
+			return Outcome{Kind: OutcomeStorage, OK: false, ReasonCode: "origin"}
+		}
+		if api == nil {
+			h.counters.StorageRejected += 1
+			h.noteErrorLocked("storage-api-missing", apiMissing("saveStorage", "数据落库写盘通道"))
+			h.log.Warn("storage", "落库开关保存被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeStorage, OK: false, ReasonCode: "api-missing"}
+		}
+		var result *contract.Object
+		h.throughAPI(func() { result = api.SaveStorage(payload) })
+		if result == nil {
+			h.counters.StorageRejected += 1
+			h.noteErrorLocked("storage-api-missing", apiMissing("saveStorage", "数据落库写盘通道"))
+			h.log.Warn("storage", "落库开关保存被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeStorage, OK: false, ReasonCode: "api-missing"}
+		}
+		state := result.Get("state").ObjOrNil()
+		if result.Get("ok").IsBool() && result.Get("ok").Bool && state != nil {
+			h.counters.StorageSaved += 1
+			h.log.Info("storage", "落库开关已写入配置（重启生效）", logFields(
+				"clientId", clientID,
+				"enabled", state.Get("enabled"),
+				"restartRequired", state.Get("restartRequired"),
+			))
+			ack := storagePayloadFrom(state, "", nil)
+			h.counters.StorageStatesSent += 1
+			h.sendDirectLocked(client, "storage.state", ack, client.Seq()+1)
+			return Outcome{Kind: OutcomeStorage, OK: true}
+		}
+		h.counters.StorageRejected += 1
+		issues := result.Get("issues")
+		reasonCode := result.Get("reasonCode").StringOr("")
+		paths := joinIssuePaths(issues)
+		noteDetail := paths
+		if noteDetail == "" {
+			noteDetail = reasonCode
+		}
+		h.noteErrorLocked("storage-"+reasonCode, noteDetail)
+		h.log.Warn("storage", "落库开关保存被拒绝", logFields(
+			"clientId", clientID, "reasonCode", reasonCode, "fields", paths))
+		// 来源已过门槛：被拒也单播回当前状态 + 原因码 + 字段路径
+		if api != nil {
+			var current *contract.Object
+			h.throughAPI(func() { current = api.StorageState() })
+			if current != nil {
+				ack := storagePayloadFrom(current, reasonCode, issues)
+				h.counters.StorageStatesSent += 1
+				h.sendDirectLocked(client, "storage.state", ack, client.Seq()+1)
+			}
+		}
+		return Outcome{Kind: OutcomeStorage, OK: false, ReasonCode: reasonCode}
+
 	case "action.pin":
 		refID := ""
 		if v := envelope.Get("payload").Get("refId"); isPresent(v) && !v.IsNull() {
@@ -393,7 +461,7 @@ func (h *Hub) HandleInbound(clientID int, raw string, api InboundAPI) Outcome {
 	return Outcome{Kind: OutcomeIgnored, Reason: "wrong-direction"}
 }
 
-// admitWriteOriginLocked 是四条写帧共用的**帧级**来源门槛（REQ-47 / AC-A-54 的复用面）：
+// admitWriteOriginLocked 是五条写帧共用的**帧级**来源门槛（REQ-47 / AC-A-54 的复用面）：
 // 名单经必填的 `GetConfigOrigins` 注入，缺 `Origin` 头仍按放行（本机脚本面，DEC-37 更新段
 // 定的边界不改）。拒绝只计本帧种的 origin 计数（DEC-51 第 4 项），并且**不动连接** ——
 // 握手期直拒会连带改掉 REQ-23 的三档视图与未声明连接预算，那正是被驳回的形制。
@@ -448,6 +516,24 @@ func configWriteAllowed(origin string, hasOrigin bool, origins []string) bool {
 		return true
 	}
 	return contract.ContainsAny(origins, origin)
+}
+
+// storagePayloadFrom 把 api 的状态对象搬成 storage.state 载荷：enabled/storage/restartRequired
+// 三键有则搬（保持来源对象键序）；reasonCode 非空追加；issues 是数组时按 issueObjects 投影。
+func storagePayloadFrom(state *contract.Object, reasonCode string, issues *contract.Value) *contract.Object {
+	payload := contract.NewObject()
+	if state != nil {
+		payload.SetIf("enabled", state.Get("enabled"))
+		payload.SetIf("storage", state.Get("storage"))
+		payload.SetIf("restartRequired", state.Get("restartRequired"))
+	}
+	if reasonCode != "" {
+		payload.Set("reasonCode", contract.Str(reasonCode))
+	}
+	if issues != nil && issues.IsArray() {
+		payload.Set("issues", issueObjects(issues))
+	}
+	return payload
 }
 
 // pushRundownStateLocked 单播一条 `rundown.state`（DEC-51 第 2 项的硬边界）：走 SendDirect
@@ -545,6 +631,18 @@ func (h *Hub) applyHelloLocked(client *Client, envelope *contract.Object, api In
 				reasonCode = current.Get("reasonCode").StringOr("")
 			}
 			h.pushRundownStateLocked(client, doc, reasonCode)
+		}
+	}
+
+	// 落库状态：ops/editor 握手后各补一条 storage.state（DEC-88）。旧夹具未接 storageState 时静默跳过；
+	// 与主题/清单同口径走 SendDirect、seq 紧接前一条补发帧。
+	if (view == "ops" || view == "editor") && api != nil {
+		var current *contract.Object
+		h.throughAPI(func() { current = api.StorageState() })
+		if current != nil {
+			payload := storagePayloadFrom(current, "", nil)
+			h.counters.StorageStatesSent += 1
+			h.sendDirectLocked(client, "storage.state", payload, client.Seq()+1)
 		}
 	}
 

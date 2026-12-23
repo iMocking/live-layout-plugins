@@ -340,7 +340,9 @@
       "rundown.state",
       "filter.append",
       "theme.save",
-      "theme.state"
+      "theme.state",
+      "storage.save",
+      "storage.state"
     ]
   },
   "events": {
@@ -368,7 +370,9 @@
       "rundown.state",
       "filter.append",
       "theme.save",
-      "theme.state"
+      "theme.state",
+      "storage.save",
+      "storage.state"
     ],
     "wireTypes": [
       "event.guard",
@@ -392,7 +396,9 @@
       "rundown.state",
       "filter.append",
       "theme.save",
-      "theme.state"
+      "theme.state",
+      "storage.save",
+      "storage.state"
     ],
     "overlayEventTypes": [
       "event.guard",

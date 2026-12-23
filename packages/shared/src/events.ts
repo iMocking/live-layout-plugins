@@ -5,7 +5,8 @@
  * docs/02 §3.1 把 `session.*` / `link.status` / `config.apply` / `action.pin` 定义为
  * 「控制类消息（不属于事件，但走同一连接）」，因此它们在这里是并列的 `ControlMessage` 联合，
  * 两者共同构成线上消息全集 `WireMessage`。`rundown.*` 与 `filter.append` 是 DEC-51 新增的
- * 三型（当日计划的本机持久化与名单追加），同样属控制类而不属事件。
+ * 三型（当日计划的本机持久化与名单追加），同样属控制类而不属事件；`theme.*` 是 DEC-64 两型；
+ * `storage.*` 是 DEC-88 两型（console 落库开关，只写配置、重启生效）。
  */
 import { isSourceKind, type LinkStatus, type SourceKind, type ViewKind } from "./common.js";
 import { isMetricKey, type MetricMap, type MetricValue } from "./metrics.js";
@@ -114,6 +115,19 @@ export interface RundownStatePayload {
   reasonCode?: string;
 }
 
+/** 下行 `storage.state` 的载荷：配置目标值（enabled）+ 运行期快照（storage）+ 重启提示（DEC-88） */
+export interface StorageStatePayload {
+  /** 配置面 `persist.enabled` 的目标值；是否已在运行取决于下方 storage.state */
+  enabled: boolean;
+  /** 运行期 `/status.storage` 的同形制十键快照 */
+  storage: unknown;
+  /** 恒为 true：写配置不热启停存储，需重启网关后生效 */
+  restartRequired: boolean;
+  /** 仅在本次 storage.save 被拒（或回推被拒）时出现 */
+  reasonCode?: string;
+  issues?: { path: string; message?: string }[];
+}
+
 /** 控制类消息（docs/02 §3.1 表格） */
 export type ControlMessage =
   | { t: "session.hello"; view: ViewKind; v: number }
@@ -138,7 +152,13 @@ export type ControlMessage =
       config?: unknown;
       reasonCode?: string;
       issues?: { path: string; message?: string }[];
-    };
+    }
+  /** ops/editor → 网关：只写本机覆盖的 persist.enabled（不热启停 DB，DEC-88） */
+  | { t: "storage.save"; enabled: boolean }
+  /** 网关 → 连接：配置目标值与运行期落库快照；带 reasonCode 表示上次保存被拒 */
+  | ({
+      t: "storage.state";
+    } & StorageStatePayload);
 
 export const CONTROL_TYPES = [
   "session.hello",
@@ -152,6 +172,8 @@ export const CONTROL_TYPES = [
   "filter.append",
   "theme.save",
   "theme.state",
+  "storage.save",
+  "storage.state",
 ] as const;
 
 export type ControlType = (typeof CONTROL_TYPES)[number];

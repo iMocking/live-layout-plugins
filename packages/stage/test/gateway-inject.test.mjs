@@ -141,8 +141,9 @@ test("注入位与运行期解析闭环：同一个串经 resolveGatewayUrl 原�
 test("vite 配置与 dev 转发确实接线（钩子在 plugins 里、端口键名经契约件与 lh-dev 同源）", () => {
   const config = read(CONFIG_PATH);
   const needles = [
-    // P2（DEC-81/82/83）起 live 入口是 React 壳：react() 与注入钩子同挂 plugins，顺序固定
-    "plugins: [react(), injectGatewayEndpoint()]",
+    // P2（DEC-81/82/83）起 live 入口是 React 壳：react() 与注入钩子同挂 plugins，顺序固定；
+    // DEC-88 在两枚之间加 excludeOpsOnlyControlFrames()（live 构建剔掉 ops/editor 专用控制帧字面）
+    "plugins: [react(), excludeOpsOnlyControlFrames(), injectGatewayEndpoint()]",
     "gatewayInjection(process.env)",
     "transformIndexHtml: (html: string) =>",
     "html.indexOf(HEAD_ANCHOR)",
