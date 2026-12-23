@@ -91,8 +91,8 @@ func loadLaunchPack(t *testing.T) *launchPack {
 
 func TestSplitArgsRejectionsFromPack(t *testing.T) {
 	p := loadLaunchPack(t)
-	if len(p.Launchers.Rejections) < 17 {
-		t.Fatalf("rejections 只有 %d 条，DEC-86 扩到 17 条（含 --console-port 拒收向量）", len(p.Launchers.Rejections))
+	if len(p.Launchers.Rejections) < 23 {
+		t.Fatalf("rejections 只有 %d 条，DEC-86 扩到 23 条（含 --console-port 与有效默认端口撞值向量）", len(p.Launchers.Rejections))
 	}
 	for _, v := range p.Launchers.Rejections {
 		_, err := SplitArgs(v.Argv)
@@ -468,11 +468,12 @@ func TestOccupiedWithRoleVariants(t *testing.T) {
 	probed := []Probe{
 		{Port: 5174, Host: "127.0.0.1", Free: true},
 		{Port: 5175, Host: "127.0.0.1", Free: false},
+		{Port: 5175, Host: "::1", Free: false},
 		{Port: 6000, Host: "127.0.0.1", Free: false},
 	}
 	got := OccupiedWithRole(wanted, probed)
 	if len(got) != 2 {
-		t.Fatalf("占用条数 = %d，应为 2（只含占用者）：%+v", len(got), got)
+		t.Fatalf("占用条数 = %d，应为 2（只含占用者，且同端口按端口去重）：%+v", len(got), got)
 	}
 	if got[0].Port != 5175 || got[0].Role != "网关 WS" {
 		t.Errorf("占用[0] = %+v", got[0])

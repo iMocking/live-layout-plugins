@@ -184,10 +184,14 @@ func ResolveDsn(secrets *Object, name string) (string, *Value) {
 		return RefMissing, nil
 	}
 	entry := dbs.Get(name)
-	if entry.Kind == KindMissing || !entry.IsObjectLike() || entry.IsArray() {
+	if entry.Kind == KindMissing || !entry.IsObjectLike() || entry.IsArray() || entry.Obj == nil {
 		return RefMissing, nil
 	}
 	dsn := entry.Obj.Get("dsn")
+	// 缺键 / 非字符串 / 去空白后为空都算 dsn-missing；只有非空占位形态才是 dsn-placeholder
+	if dsn.Kind == KindMissing || !dsn.IsString() || JsTrim(dsn.Str) == "" {
+		return RefMissing, nil
+	}
 	if IsPlaceholderValue(dsn) {
 		return RefPlaceholder, dsn
 	}

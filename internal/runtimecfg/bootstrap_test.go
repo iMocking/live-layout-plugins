@@ -188,6 +188,37 @@ func TestLoadBootstrapInvalidLocalYAML(t *testing.T) {
 	}
 }
 
+func TestLoadBootstrapEmptyOrCommentOnlyLocalStaysNormal(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+	}{
+		{"空文件", ""},
+		{"只有空白", "  \n\n   \n"},
+		{"只有注释", "# 本机覆盖先留空\n# 待填 secrets\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := scratchPaths(t, true)
+			mustWrite(t, p.ConfigBaseFile, validConfigYAML(t))
+			mustWrite(t, p.ConfigLocalFile, c.content)
+			b := LoadBootstrap(p)
+			if b.State == StateInvalid {
+				t.Fatalf("空/纯注释本机覆盖不该把配置打成 invalid：%s / %+v", b.Message, b.Issues)
+			}
+			if b.State != StateUnconfigured {
+				t.Fatalf("模板无密钥时应为未配置态：%s", b.State)
+			}
+			if b.Config == nil || b.Config.Get("source").Get("active").Str != "stub" {
+				t.Fatalf("模板配置没有保留下来：%+v", b.Config)
+			}
+			if len(b.Issues) != 0 {
+				t.Errorf("不应产生字段级 issue：%+v", b.Issues)
+			}
+		})
+	}
+}
+
 func TestLoadBootstrapInvalidLocalFields(t *testing.T) {
 	p := scratchPaths(t, true)
 	mustWrite(t, p.ConfigBaseFile, validConfigYAML(t))

@@ -24,7 +24,7 @@ func (s *Store) Enqueue(envelope *contract.Object) {
 	if row == nil {
 		return
 	}
-	row.SessionID = s.sessionID
+	row.SessionID = s.currentSessionID()
 
 	s.queueMu.RLock()
 	if s.queueClosed || s.queue == nil {

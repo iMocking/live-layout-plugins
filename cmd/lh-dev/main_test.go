@@ -205,6 +205,10 @@ func TestDevHelpAndRejections(t *testing.T) {
 		{"--console-port", "0"},
 		{"--dev-port", "5174", "--console-port", "5174"},
 		{"--gateway-port", "5175", "--console-port", "5175"},
+		// 显式值撞另一枚的默认端口：缺省端口同样生效（5173 dev / 5310 gateway / 5174 console）
+		{"--console-port", "5173"},
+		{"--dev-port", "5310"},
+		{"--gateway-port", "5174"},
 	} {
 		out.Reset()
 		rc := run(env.d, argv, &out)

@@ -111,7 +111,8 @@ func LoadBootstrap(p paths.Paths) Bootstrap {
 	}
 
 	merged := baseFile.Value.DeepClone()
-	if localFile.OK {
+	// 空文件 / 纯注释的本机覆盖解析成 KindNull：按「缺省」处理，不拿 Null 去深合并把模板整份顶掉。
+	if localFile.OK && localFile.Value != nil && localFile.Value.Kind != contract.KindNull {
 		merged = DeepMerge(merged, localFile.Value)
 	}
 	if merged == nil || merged.Kind != contract.KindObject || merged.Obj == nil {

@@ -144,8 +144,11 @@ export function resolveDsn(
 ): { state: RefState; dsn?: string } {
   const entry = secrets?.databases?.[name];
   if (!entry || typeof entry !== "object") return { state: "missing" };
-  if (isPlaceholderValue(entry.dsn)) return { state: "placeholder" };
-  return { state: "present", dsn: entry.dsn };
+  const dsn = entry.dsn;
+  // 缺键 / 非字符串 / 去空白后为空都算 missing；只有非空占位形态才是 placeholder
+  if (typeof dsn !== "string" || dsn.trim() === "") return { state: "missing" };
+  if (isPlaceholderValue(dsn)) return { state: "placeholder" };
+  return { state: "present", dsn };
 }
 
 /** 示例密钥段（rooms / codes / credentials / databases 四表；说明折进 config 顶层 `_readme`） */

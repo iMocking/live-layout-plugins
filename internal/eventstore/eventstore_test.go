@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,7 +154,7 @@ func TestSQLiteIntegrationQueryCursorAndReopen(t *testing.T) {
 	if len(byActor.Get("items").Arr) != 2 {
 		t.Errorf("actor 过滤应得 2 条：%d", len(byActor.Get("items").Arr))
 	}
-	bySession, err := store.QueryEvents(200, nil, store.sessionID, nil, "", nil, nil)
+	bySession, err := store.QueryEvents(200, nil, store.currentSessionID(), nil, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -642,6 +643,192 @@ func TestTextForRule(t *testing.T) {
 	if got := textFor("event.gift", contract.ObjectOf("giftName", "辣条")); got != "" {
 		t.Errorf("其余型无 text 应为空串：%q", got)
 	}
+}
+
+func TestDuplicateSeqCountsDroppedAndKeepsLastWriteTs(t *testing.T) {
+	dir := t.TempDir()
+	now := int64(1700000000000)
+	store := Open(enabledConfig(), nil, dir, WithQueueSize(64), WithFlushInterval(5*time.Millisecond),
+		WithNow(func() int64 { return now }), WithSourceKind("stub"))
+	defer store.Close(context.Background())
+
+	env := sampleEnvelopes(1700000000000)[0] // seq=1
+	store.Enqueue(env)
+	st := waitStatus(t, store, func(st *contract.Object) bool {
+		return st.Get("written").Num >= 1 && st.Get("lastWriteTs").Kind == contract.KindNumber
+	}, "首条落库并写 lastWriteTs")
+	firstLastWrite := st.Get("lastWriteTs").Num
+	if firstLastWrite != float64(now) {
+		t.Fatalf("首条 lastWriteTs = %v，应为 %d", firstLastWrite, now)
+	}
+
+	now += 2500
+	store.Enqueue(env) // 同 session、同 seq：ON CONFLICT 静默跳过
+	st = waitStatus(t, store, func(st *contract.Object) bool {
+		return st.Get("dropped").Num >= 1
+	}, "同 (session_id, seq) 重复行计入 dropped")
+	if got := st.Get("written").Num; got != 1 {
+		t.Errorf("重复行后 written = %v，应为 1", got)
+	}
+	if got := st.Get("dropped").Num; got != 1 {
+		t.Errorf("重复行后 dropped = %v，应为 1", got)
+	}
+	if got := st.Get("lastWriteTs").Num; got != firstLastWrite {
+		t.Errorf("重复行不应推进 lastWriteTs：得 %v，原值 %v", got, firstLastWrite)
+	}
+
+	// 后续真的新行仍要推进 lastWriteTs（别把「不发假推进」写成永不推进）
+	next := sampleEnvelopes(1700000000000)[1] // seq=2
+	store.Enqueue(next)
+	st = waitStatus(t, store, func(st *contract.Object) bool {
+		return st.Get("written").Num >= 2
+	}, "新行落库")
+	if got := st.Get("lastWriteTs").Num; got != float64(now) {
+		t.Errorf("新行 lastWriteTs = %v，应为 %d", got, now)
+	}
+	if got := st.Get("dropped").Num; got != 1 {
+		t.Errorf("新行不应计入 dropped：%v", got)
+	}
+}
+
+func waitStatus(t *testing.T, s *Store, cond func(*contract.Object) bool, what string) *contract.Object {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		st := s.Status()
+		if cond(st) {
+			return st
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("等待「%s」超时，当前状态：%s", what, contract.Encode(s.Status()))
+	return nil
+}
+
+func TestRotateSessionEndsOldAndPersistsRestartedSeq(t *testing.T) {
+	dir := t.TempDir()
+	now := int64(1700000000000)
+	store := Open(enabledConfig(), nil, dir, WithQueueSize(64), WithFlushInterval(5*time.Millisecond),
+		WithNow(func() int64 { return now }), WithSourceKind("stub"))
+	defer store.Close(context.Background())
+
+	oldID := store.currentSessionID()
+	if len(oldID) != 32 {
+		t.Fatalf("初始 sessionID = %q，应为 32 位 hex", oldID)
+	}
+	base := int64(1700000000000 - 11*1000)
+	for _, env := range sampleEnvelopes(base) {
+		store.Enqueue(env)
+	}
+	waitWritten(t, store, 11)
+
+	now += 5000
+	rotateAt := now
+	store.RotateSession("open")
+	newID := store.currentSessionID()
+	if newID == oldID || len(newID) != 32 {
+		t.Fatalf("轮换后 sessionID = %q（旧 %q），应为新 32 位 hex", newID, oldID)
+	}
+	sessions, err := store.ListSessions(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := sessions.Get("items").Arr
+	if len(items) != 2 {
+		t.Fatalf("轮换后 sessions 应 2 条：%s", contract.Encode(sessions))
+	}
+	newest, older := items[0].Obj, items[1].Obj
+	if newest.Get("id").Str != newID || newest.Get("source").Str != "open" ||
+		newest.Get("endedAt").Kind != contract.KindNull ||
+		newest.Get("startedAt").Num != float64(rotateAt) {
+		t.Errorf("新会话行不对：%s", contract.Encode(newest))
+	}
+	if older.Get("id").Str != oldID || older.Get("source").Str != "stub" ||
+		older.Get("endedAt").Kind != contract.KindNumber ||
+		older.Get("endedAt").Num != float64(rotateAt) {
+		t.Errorf("旧会话行应补 ended_at=%d：%s", rotateAt, contract.Encode(older))
+	}
+
+	// 模拟源重启后 seq 从 1 重新开始：新 session 下必须全部落库，不再撞 uq_events_session_seq
+	now += 1000
+	restartBase := int64(1700000000000 + 1000)
+	for _, env := range sampleEnvelopes(restartBase)[:4] {
+		store.Enqueue(env)
+	}
+	waitWritten(t, store, 15)
+	st := store.Status()
+	if got := st.Get("dropped").Num; got != 0 {
+		t.Errorf("重启重放后 dropped = %v，应为 0", got)
+	}
+	if got := st.Get("written").Num; got != 15 {
+		t.Errorf("重启重放后 written = %v，应为 15", got)
+	}
+	oldEvents, err := store.QueryEvents(200, nil, oldID, nil, "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oldEvents.Get("items").Arr) != 11 {
+		t.Errorf("旧 session 事件应仍为 11 条：%d", len(oldEvents.Get("items").Arr))
+	}
+	newEvents, err := store.QueryEvents(200, nil, newID, nil, "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(newEvents.Get("items").Arr) != 4 {
+		t.Errorf("新 session 事件应为 4 条：%d", len(newEvents.Get("items").Arr))
+	}
+	sessions, err = store.ListSessions(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older = sessions.Get("items").Arr[1].Obj
+	if older.Get("endedAt").Num != float64(rotateAt) {
+		t.Errorf("旧会话 ended_at 不应被后续写入改写：%s", contract.Encode(older))
+	}
+}
+
+func TestRotateSessionNoOpWhenDisabledOrUnavailable(t *testing.T) {
+	dir := t.TempDir()
+	disabledDir := filepath.Join(dir, "disabled")
+	disabled := Open(DefaultConfig(), nil, disabledDir)
+	disabled.RotateSession("open") // no-op，不 panic
+	if st := disabled.Status(); st.Get("state").Str != StateDisabled {
+		t.Errorf("disabled 轮换后状态变了：%s", contract.Encode(st))
+	}
+	if _, err := os.Stat(disabledDir); !os.IsNotExist(err) {
+		t.Errorf("disabled 轮换不应建目录：%v", err)
+	}
+
+	unknownCfg := enabledConfig()
+	unknownCfg.Driver = "mysql"
+	unavailableDir := filepath.Join(dir, "unknown")
+	unavailable := Open(unknownCfg, nil, unavailableDir)
+	unavailable.RotateSession("open") // no-op，不 panic
+	if st := unavailable.Status(); st.Get("state").Str != StateUnavailable ||
+		st.Get("reasonCode").Str != ReasonDriverUnknown {
+		t.Errorf("unavailable 轮换后状态变了：%s", contract.Encode(st))
+	}
+	if _, err := os.Stat(unavailableDir); !os.IsNotExist(err) {
+		t.Errorf("unavailable 轮换不应建目录：%v", err)
+	}
+}
+
+func TestRotateSessionFailureKeepsOldSessionAndLogs(t *testing.T) {
+	dir := t.TempDir()
+	var lines []string
+	store := Open(enabledConfig(), nil, dir, WithoutWorker(), WithLogger(newTestLogger(&lines)))
+	oldID := store.currentSessionID()
+	if err := store.sqlDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store.RotateSession("open") // 失败隔离：不 panic、不阻塞
+	if got := store.currentSessionID(); got != oldID {
+		t.Errorf("轮换失败后 sessionID = %q，应保留旧会话 %q", got, oldID)
+	}
+	if !strings.Contains(strings.Join(lines, "\n"), "轮换落库会话失败") {
+		t.Errorf("轮换失败应记告警日志：%v", lines)
+	}
+	_ = store.Close(context.Background())
 }
 
 func newTestLogger(lines *[]string) *logging.Logger {

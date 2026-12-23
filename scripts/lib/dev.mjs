@@ -15,6 +15,7 @@
  *    绝不自己拼 `/ws` —— 三处出口拼法不同，见 docs/02 §10 与 AC-A-56 第 ② 步。
  */
 import { tmpdir } from "node:os";
+import { DEFAULT_PORTS } from "@soforge/live-layout-shared";
 
 /** vite 的说明符 arity：带值的旗标（值必须在它后面一位） */
 const VALUE_FLAGS = new Set([
@@ -96,16 +97,17 @@ export function splitArgs(argv) {
       out.source = s;
     }
   }
+  // 默认端口也是生效端口：只给一枚显式旗标、另一枚走缺省时同样会撞端口
   const ports = [
-    ["--dev-port", out.devPort],
-    ["--gateway-port", out.gatewayPort],
-    ["--console-port", out.consolePort],
+    ["--dev-port", out.devPort ?? DEFAULT_PORTS.devServer],
+    ["--gateway-port", out.gatewayPort ?? DEFAULT_PORTS.gateway],
+    ["--console-port", out.consolePort ?? DEFAULT_PORTS.console],
   ];
   for (let i = 0; i < ports.length; i += 1) {
     for (let j = i + 1; j < ports.length; j += 1) {
       const [flagA, valueA] = ports[i];
       const [flagB, valueB] = ports[j];
-      if (valueA !== undefined && valueB !== undefined && valueA === valueB) {
+      if (valueA === valueB) {
         throw new DevUsageError(
           `${flagA} 与 ${flagB} 不能同值（${valueA}）：三条进程要各占一枚端口`,
         );
@@ -279,8 +281,14 @@ export function originMismatchNotice({ host, port, configOrigins }) {
  * 表外的端口给兜底名而不是留空：播报里出现 `undefined` 会让人怀疑整段输出的可信度。
  */
 export function occupiedWithRole(wanted, probed) {
+  const seen = new Set();
   return probed
     .filter((p) => p.free === false)
+    .filter((p) => {
+      if (seen.has(p.port)) return false;
+      seen.add(p.port);
+      return true;
+    })
     .map((p) => ({ ...p, role: wanted.find((w) => w.port === p.port)?.role ?? "未命名服务" }));
 }
 

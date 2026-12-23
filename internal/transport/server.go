@@ -120,7 +120,10 @@ type Server struct {
 	sink      EventSink
 	query     EventQuery
 
-	mu            sync.Mutex
+	mu sync.Mutex
+	// configWriteMu 串行化三条本机配置读改写路径（AppendFilterLine / SaveTheme / SaveStorage）：
+	// 锁序是 configWriteMu 在外、mu 在内；持有 mu 时绝不获取 configWriteMu。
+	configWriteMu sync.Mutex
 	effective     *runtimecfg.Effective
 	filter        runtimecfg.FilterLoad
 	configDoc     *contract.Object
@@ -521,6 +524,11 @@ func (s *Server) restartSource(reason string) {
 	seed := s.effective.Seed
 	s.mu.Unlock()
 	src, _ := s.registry.Use(want)
+	// 源重启会从 seq=1 重放：先轮换持久化会话，避免撞 uq_events_session_seq 被静默丢光。
+	// 这条是窄可选接口，不要求所有 EventSink 实现；首次挂载（Start）不走这里，不多建 session 行。
+	if rotator, ok := s.sink.(interface{ RotateSession(string) }); ok {
+		rotator.RotateSession(src.Kind())
+	}
 	s.log.Info("gateway", "数据源已切换，时间线重放", logging.Fields(
 		"reason", reason, "kind", src.Kind(), "giftCoin", s.registry.GiftCoin(), "seed", seed))
 	s.attachSource(src)
@@ -625,6 +633,8 @@ func (a inboundAPI) SaveRundown(rev, items *contract.Value) *contract.Object {
 
 func (a inboundAPI) AppendFilterLine(line *contract.Value) *contract.Object {
 	s := a.s
+	s.configWriteMu.Lock()
+	defer s.configWriteMu.Unlock()
 	plan := persist.PlanFilterAppend(s.effectiveFilterRules(), line)
 	if !plan.OK {
 		s.log.Warn("filter", "名单追加被拒绝（"+plan.ReasonCode+"）",
@@ -743,6 +753,8 @@ func (a inboundAPI) SaveTheme(theme *contract.Value) *contract.Object {
 		)
 	}
 	normalized := contract.ToThemeConfig(theme)
+	s.configWriteMu.Lock()
+	defer s.configWriteMu.Unlock()
 
 	baseRead := paths.ReadYAMLFile(s.paths.ConfigBaseFile)
 	if !baseRead.OK {
@@ -905,6 +917,8 @@ func (a inboundAPI) SaveStorage(payload *contract.Value) *contract.Object {
 		)
 	}
 	enabled := payload.Obj.Get("enabled").Bool
+	s.configWriteMu.Lock()
+	defer s.configWriteMu.Unlock()
 
 	baseRead := paths.ReadYAMLFile(s.paths.ConfigBaseFile)
 	if !baseRead.OK {

@@ -593,6 +593,13 @@ function launchersFamily() {
       rejectionVector(["--dev-port", "5174", "--gateway-port", "5174"], "不能同值"),
       rejectionVector(["--dev-port", "5174", "--console-port", "5174"], "不能同值"),
       rejectionVector(["--gateway-port", "5174", "--console-port", "5174"], "不能同值"),
+      // 显式值与另一枚的默认值同值（有效值两两比对）
+      rejectionVector(["--dev-port", "5310"], "不能同值"),
+      rejectionVector(["--dev-port", "5174"], "不能同值"),
+      rejectionVector(["--gateway-port", "5173"], "不能同值"),
+      rejectionVector(["--gateway-port", "5174"], "不能同值"),
+      rejectionVector(["--console-port", "5173"], "不能同值"),
+      rejectionVector(["--console-port", "5310"], "不能同值"),
     ],
     /**
      * `splitArgs` 的返回落进 JSON 的形制：未给的端口 / source 记 null（JSON 没有 undefined），

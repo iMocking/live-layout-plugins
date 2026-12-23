@@ -647,12 +647,64 @@ function goFilesUnder(dirRel) {
   return out.sort();
 }
 
-/** 去掉 Go 注释（块注释 + 行注释）：注释里写端口值不算「写死」 */
+/**
+ * 去掉 Go 注释（块注释 + 行注释），但保留字符串字面量里的 `//`：
+ * 双引号与单引号（含反斜杠转义）以及反引号 raw string 都按字面量整体保留。
+ * 返回按行数组，行数与原文一致（便于逐行扫端口字面）。
+ */
 function stripGoComments(text) {
-  return text
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .split(/\r?\n/)
-    .map((line) => line.replace(/\/\/.*$/, ""));
+  const src = String(text);
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < src.length && src[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) {
+        if (src[i] === "\n") out += "\n";
+        i += 1;
+      }
+      if (i < src.length) i += 2;
+      out += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < src.length) {
+        const c = src[i];
+        out += c;
+        i += 1;
+        if (c === "\\" && i < src.length) {
+          out += src[i];
+          i += 1;
+          continue;
+        }
+        if (c === quote) break;
+      }
+      continue;
+    }
+    if (ch === "`") {
+      out += ch;
+      i += 1;
+      while (i < src.length) {
+        const c = src[i];
+        out += c;
+        i += 1;
+        if (c === "`") break;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out.split(/\r?\n/);
 }
 
 test("ports / entries / roles 三值对账：shared ↔ 契约件 ↔ Go 常量与 cmd/lh-dev 角色表（readdirSync 扫 cmd/ + internal/）", () => {
@@ -717,6 +769,21 @@ test("ports / entries / roles 三值对账：shared ↔ 契约件 ↔ Go 常量�
     ),
     false,
     "去注释谓词失效：注释被当成源码",
+  );
+  // 反证：字符串里的 `//` 不是注释，端口字面必须保留下来并被 BARE 抓住（旧谓词在这里截断成假绿）
+  assert.equal(
+    stripGoComments(`const u = "http://127.0.0.1:${pack.ports.defaults.devServer}"`).some((l) =>
+      BARE(pack.ports.defaults.devServer).test(l),
+    ),
+    true,
+    "去注释谓词把字符串字面量里的 // 当注释截断了，会漏掉写死的端口",
+  );
+  assert.equal(
+    stripGoComments(
+      "const u = `http://127.0.0.1:" + pack.ports.defaults.gateway + "` // 行尾说明",
+    ).some((l) => BARE(pack.ports.defaults.gateway).test(l)),
+    true,
+    "去注释谓词把反引号 raw string 截断了",
   );
 
   // entries / roles 三值：两枚 vite input 表 × console 路由表 ↔ 契约件 ↔ cmd/lh-dev 的 roleByKey

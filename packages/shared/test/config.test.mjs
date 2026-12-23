@@ -278,6 +278,19 @@ test("persist 跨字段：postgres 且 enabled 时 dsnRef 必填（persist-dsn-r
 
 test("resolveDsn 三态与 exampleSecretsDocument 的 databases 占位同源", () => {
   assert.deepEqual(resolveDsn(null, "events"), { state: "missing" });
+  assert.deepEqual(resolveDsn({ databases: { events: { dsn: "" } } }, "events"), {
+    state: "missing",
+  });
+  assert.deepEqual(resolveDsn({ databases: { events: { dsn: "  \t\n" } } }, "events"), {
+    state: "missing",
+  });
+  assert.deepEqual(resolveDsn({ databases: { events: {} } }, "events"), { state: "missing" });
+  assert.deepEqual(resolveDsn({ databases: { events: { dsn: 42 } } }, "events"), {
+    state: "missing",
+  });
+  assert.deepEqual(resolveDsn({ databases: { events: { dsn: null } } }, "events"), {
+    state: "missing",
+  });
   assert.deepEqual(resolveDsn({ databases: { events: { dsn: "<postgres DSN>" } } }, "events"), {
     state: "placeholder",
   });

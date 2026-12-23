@@ -10,8 +10,10 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,8 +54,12 @@ type Store struct {
 	writeErrors atomic.Uint64
 	accepting   atomic.Bool
 
-	db        *gorm.DB
-	sqlDB     *sql.DB
+	db    *gorm.DB
+	sqlDB *sql.DB
+	// sessionID 是当前事件写入的持久化会话（一次数据源挂载周期一个 session）：
+	// RotateSession 在源重启时换新，Enqueue / finish 都必须经 sessionMu 读写。
+	sessionMu sync.RWMutex
+	rotateMu  sync.Mutex
 	sessionID string
 
 	queue       chan Event
@@ -189,7 +195,7 @@ func Open(cfg Config, secrets *contract.Object, dataDir string, opts ...Option) 
 
 	s.db = db
 	s.sqlDB = sqlDB
-	s.sessionID = sid
+	s.setSessionID(sid)
 	s.stateMu.Lock()
 	s.state = StateReady
 	s.driver = driver
@@ -338,13 +344,94 @@ func (s *Store) flushBatch(rows []Event) {
 		s.stateMu.Unlock()
 		return
 	}
-	if res.RowsAffected > 0 {
-		s.written.Add(uint64(res.RowsAffected))
+	affected := int(res.RowsAffected)
+	if affected < len(rows) {
+		// 同 (session_id, seq) 的重复行被 ON CONFLICT 静默跳过：计进 dropped，别让读数谎报全部落库
+		s.dropped.Add(uint64(len(rows) - affected))
+	}
+	if affected > 0 {
+		s.written.Add(uint64(affected))
+		now := s.now()
+		s.stateMu.Lock()
+		s.lastWriteTs = &now
+		s.stateMu.Unlock()
+	}
+}
+
+// currentSessionID / setSessionID 串行化 sessionID 的读写（Enqueue 盖戳、finish 补 ended_at、
+// RotateSession 换会话三处并发面）。
+func (s *Store) currentSessionID() string {
+	s.sessionMu.RLock()
+	defer s.sessionMu.RUnlock()
+	return s.sessionID
+}
+
+func (s *Store) setSessionID(id string) {
+	s.sessionMu.Lock()
+	s.sessionID = id
+	s.sessionMu.Unlock()
+}
+
+// RotateSession 在数据源重启时结束旧会话并新建一行（§5.4）：源内 seq 会从 1 重放，
+// 不换 session 就会撞 uq_events_session_seq 被静默丢光。事务成功后才切换内存 sessionID；
+// disabled / unavailable / 已关闭为 no-op，任何失败只记日志并保留旧会话，绝不阻塞网关。
+func (s *Store) RotateSession(source string) {
+	if s == nil {
+		return
+	}
+	s.rotateMu.Lock()
+	defer s.rotateMu.Unlock()
+	if s.db == nil || !s.accepting.Load() {
+		return
+	}
+	oldID := s.currentSessionID()
+	if oldID == "" {
+		return
+	}
+	newID, err := newSessionID()
+	if err != nil {
+		s.warnRotate("生成会话 ID 失败", err)
+		return
 	}
 	now := s.now()
-	s.stateMu.Lock()
-	s.lastWriteTs = &now
-	s.stateMu.Unlock()
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		s.warnRotate("开启事务失败", tx.Error)
+		return
+	}
+	res := tx.Model(&Session{}).Where("id = ?", oldID).Update("ended_at", now)
+	if res.Error != nil {
+		_ = tx.Rollback()
+		s.warnRotate("结束旧会话失败", res.Error)
+		return
+	}
+	if res.RowsAffected != 1 {
+		_ = tx.Rollback()
+		s.warnRotate("旧会话未找到", errors.New("rows affected = "+strconv.FormatInt(res.RowsAffected, 10)))
+		return
+	}
+	if err := tx.Create(&Session{ID: newID, StartedAt: now, Source: source}).Error; err != nil {
+		_ = tx.Rollback()
+		s.warnRotate("新建会话失败", err)
+		return
+	}
+	if err := tx.Commit().Error; err != nil {
+		s.warnRotate("提交会话轮换失败", err)
+		return
+	}
+	s.setSessionID(newID)
+	if s.log != nil {
+		s.log.Info("gateway", "数据源重启，落库会话已轮换", logging.Fields(
+			"sessionId", newID, "source", source))
+	}
+}
+
+func (s *Store) warnRotate(detail string, err error) {
+	if s.log == nil {
+		return
+	}
+	s.log.Warn("gateway", "轮换落库会话失败（保留旧会话继续运行）："+detail,
+		logging.Fields("detail", fmt.Sprint(err)))
 }
 
 // prune 按 ts 删除早于保留窗口的事件；失败只记 lastErrorCode（不算 writeErrors）。
@@ -369,9 +456,13 @@ func (s *Store) warnDrop(n uint64) {
 }
 
 func (s *Store) finish() {
-	if s.db != nil && s.sessionID != "" {
+	// 与 RotateSession 串行：补 ended_at 与关 DB 不能在轮换事务中途发生
+	s.rotateMu.Lock()
+	defer s.rotateMu.Unlock()
+	sid := s.currentSessionID()
+	if s.db != nil && sid != "" {
 		ended := s.now()
-		_ = s.db.Model(&Session{}).Where("id = ?", s.sessionID).Update("ended_at", ended).Error
+		_ = s.db.Model(&Session{}).Where("id = ?", sid).Update("ended_at", ended).Error
 	}
 	if s.sqlDB != nil {
 		_ = s.sqlDB.Close()

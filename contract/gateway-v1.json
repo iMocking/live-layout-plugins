@@ -3238,6 +3238,66 @@
           "rejected": true,
           "messageIncludes": "不能同值"
         }
+      },
+      {
+        "argv": [
+          "--dev-port",
+          "5310"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不能同值"
+        }
+      },
+      {
+        "argv": [
+          "--dev-port",
+          "5174"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不能同值"
+        }
+      },
+      {
+        "argv": [
+          "--gateway-port",
+          "5173"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不能同值"
+        }
+      },
+      {
+        "argv": [
+          "--gateway-port",
+          "5174"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不能同值"
+        }
+      },
+      {
+        "argv": [
+          "--console-port",
+          "5173"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不能同值"
+        }
+      },
+      {
+        "argv": [
+          "--console-port",
+          "5310"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不能同值"
+        }
       }
     ],
     "splitArgsProjection": {

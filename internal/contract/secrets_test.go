@@ -16,7 +16,11 @@ func TestResolveDsnStates(t *testing.T) {
 		{"unknown name", dsnObj, "other", RefMissing, ""},
 		{"entry not object", ObjectOf("databases", ObjectOf("events", "raw")), "events", RefMissing, ""},
 		{"placeholder dsn", ObjectOf("databases", ObjectOf("events", ObjectOf("dsn", "<postgres DSN>"))), "events", RefPlaceholder, ""},
-		{"empty dsn", ObjectOf("databases", ObjectOf("events", ObjectOf("dsn", ""))), "events", RefPlaceholder, ""},
+		{"empty dsn", ObjectOf("databases", ObjectOf("events", ObjectOf("dsn", ""))), "events", RefMissing, ""},
+		{"whitespace dsn", ObjectOf("databases", ObjectOf("events", ObjectOf("dsn", " \t\n"))), "events", RefMissing, ""},
+		{"missing dsn key", ObjectOf("databases", ObjectOf("events", ObjectOf("other", "x"))), "events", RefMissing, ""},
+		{"non-string dsn", ObjectOf("databases", ObjectOf("events", ObjectOf("dsn", 42))), "events", RefMissing, ""},
+		{"null dsn", ObjectOf("databases", ObjectOf("events", ObjectOf("dsn", Null()))), "events", RefMissing, ""},
 		{"present", dsnObj, "events", RefPresent, "postgres://user@localhost:5432/db"},
 	}
 	for _, c := range cases {

@@ -2265,6 +2265,56 @@ func TestPinLegWiredToHubCandidates(t *testing.T) {
 	}
 }
 
+// TestConfigWritesSerializeThemeAndStorage 并发打 theme.save 与 storage.save：
+// 两者都是「读盘 → 改 YAML → 校验 → 原子写 → 更新内存」整段，没串行就会互相冲掉对方刚写的键，
+// 且双方都回 ok:true。锁序纪律要求终态两个键都在盘、rev 与配置状态都对齐。
+func TestConfigWritesSerializeThemeAndStorage(t *testing.T) {
+	s := startTestServer(t, nil, nil)
+	writeThemeBase(t, s)
+	api := inboundAPI{s: s}
+	backup := filepath.Join(s.paths.ConfigDir, "config.local.bak")
+	const rounds = 30
+	for round := 1; round <= rounds; round++ {
+		_ = os.Remove(s.paths.ConfigLocalFile)
+		_ = os.Remove(backup)
+		start := make(chan struct{})
+		var themeRes, storageRes *contract.Object
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			themeRes = api.SaveTheme(contract.ObjectValue(contract.ObjectOf("template", "classic", "style", "ink")))
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			storageRes = api.SaveStorage(contract.ObjectValue(contract.ObjectOf("enabled", true)))
+		}()
+		close(start)
+		wg.Wait()
+		if themeRes == nil || !themeRes.Get("ok").Bool {
+			t.Fatalf("第 %d 轮 theme.save 失败：%s", round, contract.Encode(themeRes))
+		}
+		if storageRes == nil || !storageRes.Get("ok").Bool {
+			t.Fatalf("第 %d 轮 storage.save 失败：%s", round, contract.Encode(storageRes))
+		}
+		doc := readYAMLObject(t, s.paths.ConfigLocalFile)
+		if !doc.Has("theme") {
+			t.Fatalf("第 %d 轮 theme 键被 storage.save 冲掉（ok:true 的丢更新）：%s", round, contract.Encode(doc))
+		}
+		if !doc.Get("persist").Get("enabled").Bool {
+			t.Fatalf("第 %d 轮 persist.enabled 被 theme.save 冲掉（ok:true 的丢更新）：%s", round, contract.Encode(doc))
+		}
+	}
+	if got := api.ThemeState().Get("rev").Num; got != float64(rounds) {
+		t.Errorf("并发保存后主题 rev = %v，应为 %d", got, rounds)
+	}
+	if st := api.StorageState(); !st.Get("enabled").Bool {
+		t.Errorf("并发保存后 storage 配置目标 = %v，应为 true：%s", st.Get("enabled"), contract.Encode(st))
+	}
+}
+
 // manualScheduler 让桩源的定时回调由测试同步驱动（节拍与断言不抢跑）。
 type manualScheduler struct {
 	mu      sync.Mutex

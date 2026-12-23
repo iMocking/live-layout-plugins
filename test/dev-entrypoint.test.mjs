@@ -167,6 +167,14 @@ test("console 臂：--console-port 进放行投影，缺值 / 非数字 / 越界
   ]) {
     assert.throws(() => splitArgs(pair), /不能同值/, `${pair.join(" ")} 应因同值被拒`);
   }
+  // 显式值与另一枚的默认值同值也要在旗标层拒（缺省端口同样生效）
+  for (const argv of [
+    ["--console-port", String(pack.ports.defaults.devServer)],
+    ["--dev-port", String(pack.ports.defaults.gateway)],
+    ["--gateway-port", String(pack.ports.defaults.console)],
+  ]) {
+    assert.throws(() => splitArgs(argv), /不能同值/, `${argv.join(" ")} 应因撞默认端口被拒`);
+  }
 });
 
 // ---------------------------------------------------------------- ③ 端口三值对账
@@ -187,12 +195,109 @@ function goFilesUnder(dirRel) {
   return out.sort();
 }
 
-/** 去掉 Go 注释（块注释 + 行注释）：注释里写端口值不算「写死」 */
+/**
+ * 去掉 Go 注释（块注释 + 行注释），但保留字符串字面量里的 `//`：
+ * 双引号与单引号（含反斜杠转义）以及反引号 raw string 都按字面量整体保留。
+ * 返回按行数组，行数与原文一致（便于逐行扫端口字面）。
+ */
 function stripGoComments(text) {
-  return text
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .split(/\r?\n/)
-    .map((line) => line.replace(/\/\/.*$/, ""));
+  const src = String(text);
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < src.length && src[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) {
+        if (src[i] === "\n") out += "\n";
+        i += 1;
+      }
+      if (i < src.length) i += 2;
+      out += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < src.length) {
+        const c = src[i];
+        out += c;
+        i += 1;
+        if (c === "\\" && i < src.length) {
+          out += src[i];
+          i += 1;
+          continue;
+        }
+        if (c === quote) break;
+      }
+      continue;
+    }
+    if (ch === "`") {
+      out += ch;
+      i += 1;
+      while (i < src.length) {
+        const c = src[i];
+        out += c;
+        i += 1;
+        if (c === "`") break;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out.split(/\r?\n/);
+}
+
+/** 去掉 JS 注释（行/块），保留单双引号字符串与模板字面量（含转义）。 */
+function stripJSComments(text) {
+  const src = String(text);
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < src.length && src[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) {
+        if (src[i] === "\n") out += "\n";
+        i += 1;
+      }
+      if (i < src.length) i += 2;
+      out += " ";
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch;
+      out += ch;
+      i += 1;
+      while (i < src.length) {
+        const c = src[i];
+        out += c;
+        i += 1;
+        if (c === "\\" && i < src.length) {
+          out += src[i];
+          i += 1;
+          continue;
+        }
+        if (c === quote) break;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out.split(/\r?\n/);
 }
 
 test("端口三值对账：ports.ts ↔ 契约件 ports 族 ↔ internal/contract/ports.go 逐值相等，且 .go 扫描面不写死端口", () => {
@@ -291,5 +396,60 @@ test("端口三值对账：ports.ts ↔ 契约件 ports 族 ↔ internal/contrac
     stripGoComments(`// 默认端口是 ${map.gateway}`).some((l) => BARE(map.gateway).test(l)),
     false,
     "去注释谓词失效：注释被当成源码",
+  );
+  // 反证：字符串里的 `//` 不是注释，端口字面必须保留下来并被 BARE 抓住（旧谓词在这里截断成假绿）
+  assert.equal(
+    stripGoComments(`const u = "http://127.0.0.1:${map.devServer}"`).some((l) =>
+      BARE(map.devServer).test(l),
+    ),
+    true,
+    "去注释谓词把字符串字面量里的 // 当注释截断了，会漏掉写死的端口",
+  );
+  assert.equal(
+    stripGoComments("const u = `http://127.0.0.1:" + map.gateway + "` // 行尾说明").some((l) =>
+      BARE(map.gateway).test(l),
+    ),
+    true,
+    "去注释谓词把反引号 raw string 截断了",
+  );
+});
+
+test("dev 脚本面无裸端口常量", () => {
+  const map = pack.ports.defaults;
+  const BARE = (value) => new RegExp(`(^|[^\\w.])${value}([^\\w.]|$)`);
+  const targets = ["scripts/lib/dev.mjs", "scripts/dev.mjs"];
+  for (const rel of targets) {
+    const raw = runnerText(rel);
+    assert.ok(raw.length > 0, `${rel} 读不到内容`);
+    const offenders = [];
+    for (const line of stripJSComments(raw)) {
+      for (const key of Object.keys(map)) {
+        if (BARE(map[key]).test(line)) {
+          offenders.push(`${rel} 写死了 ${key} 的值: ${line.trim()}`);
+        }
+      }
+    }
+    assert.deepEqual(offenders, [], offenders.join(" | "));
+  }
+  // 反证：注释里的端口值被剥掉（含本文件里真实存在的那种行首说明）
+  assert.equal(
+    stripJSComments(`// 默认端口是 ${map.gateway}`).some((l) => BARE(map.gateway).test(l)),
+    false,
+    "JS 去注释谓词失效：注释被当成源码",
+  );
+  // 反证：字符串 / 模板里的端口值保留并被谓词抓住
+  assert.equal(
+    stripJSComments(`const u = "http://127.0.0.1:${map.devServer}";`).some((l) =>
+      BARE(map.devServer).test(l),
+    ),
+    true,
+    "JS 去注释谓词把字符串字面量里的 // 截断了",
+  );
+  assert.equal(
+    stripJSComments("const u = `http://127.0.0.1:" + map.console + "`;").some((l) =>
+      BARE(map.console).test(l),
+    ),
+    true,
+    "JS 去注释谓词把模板字面量里的 // 截断了",
   );
 });

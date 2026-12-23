@@ -19,7 +19,7 @@ type Event struct {
 // TableName 固定表名 events。
 func (Event) TableName() string { return "events" }
 
-// Session 是 sessions 表的一行：一次网关进程 = 一个 session。
+// Session 是 sessions 表的一行：一次数据源挂载周期 = 一个 session（源重启轮换，旧行补 ended_at）。
 type Session struct {
 	ID        string `gorm:"column:id;size:32;primaryKey"`
 	StartedAt int64  `gorm:"column:started_at;not null"`

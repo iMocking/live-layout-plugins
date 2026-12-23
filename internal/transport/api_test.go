@@ -516,3 +516,123 @@ func TestAPIRealSocketWithEventstore(t *testing.T) {
 		}
 	}
 }
+
+// TestSourceRestartRotatesEventSession 走真 stubsource + ApplyConfig 换 seed 的重启链：
+// 首次挂载不多建 session；重启时先结束旧会话并新建，seq 从 1 重放的事件仍全部落库。
+func TestSourceRestartRotatesEventSession(t *testing.T) {
+	dir := t.TempDir()
+	cfg := eventstore.DefaultConfig()
+	cfg.Enabled = true
+	cfg.Categories = eventstore.Categories{
+		Chat: true, Gift: true, Superchat: true, Guard: true,
+		Follow: true, Enter: true, Metrics: true, Pin: true,
+	}
+	store := eventstore.Open(cfg, nil, dir, eventstore.WithFlushInterval(5*time.Millisecond))
+	if st := store.Status(); st.Get("state").Str != eventstore.StateReady {
+		t.Fatalf("eventstore 未 ready：%s", contract.Encode(st))
+	}
+	t.Cleanup(func() { _ = store.Close(context.Background()) })
+	sched := &manualScheduler{}
+	s := startTestServer(t, nil, func(o *Options) {
+		o.Scheduler = sched
+		o.AutoStart = ptrBool(true)
+		o.EventSink = store
+		o.EventQuery = store
+	})
+
+	wrap, err := store.ListSessions(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(wrap.Get("items").Arr); got != 1 {
+		t.Fatalf("首次挂载后 sessions 应 1 条（不得多建）：%s", contract.Encode(wrap))
+	}
+	oldID := wrap.Get("items").Arr[0].Obj.Get("id").Str
+	if oldID == "" || wrap.Get("items").Arr[0].Obj.Get("endedAt").Kind != contract.KindNull {
+		t.Fatalf("初始会话行不对：%s", contract.Encode(wrap))
+	}
+
+	scriptedCount := func() int {
+		sp, ok := s.currentSource().(interface{ ScriptedEvents() []*contract.Object })
+		if !ok {
+			t.Fatal("当前源没有 ScriptedEvents（桩源形制变了）")
+		}
+		return len(sp.ScriptedEvents())
+	}
+	waitFlushed := func(want float64) *contract.Object {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			st := store.Status()
+			if st.Get("written").Num >= want && st.Get("lastWriteTs").Kind == contract.KindNumber {
+				return st
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("等待 written>=%v 超时：%s", want, contract.Encode(store.Status()))
+		return nil
+	}
+
+	if sched.tick() == 0 {
+		t.Fatal("首轮没有可驱动的桩源步骤")
+	}
+	expected := float64(scriptedCount())
+	if expected == 0 {
+		t.Fatal("桩时间线没有事件步骤")
+	}
+	st := waitFlushed(expected)
+	if st.Get("dropped").Num != 0 {
+		t.Fatalf("首轮 dropped = %v，应为 0", st.Get("dropped"))
+	}
+
+	result := inboundAPI{s: s}.ApplyConfig(contract.ObjectValue(contract.ObjectOf(
+		"source", contract.ObjectOf("seed", 7),
+	)))
+	if result == nil || !result.Get("ok").Bool || !result.Get("restartSource").Bool {
+		t.Fatalf("换 seed 的补丁应成功且要求重放：%s", contract.Encode(result))
+	}
+	wrap, err = store.ListSessions(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(wrap.Get("items").Arr); got != 2 {
+		t.Fatalf("源重启后 sessions 应 2 条：%s", contract.Encode(wrap))
+	}
+	newest := wrap.Get("items").Arr[0].Obj
+	older := wrap.Get("items").Arr[1].Obj
+	newID := newest.Get("id").Str
+	if newID == "" || newID == oldID || newest.Get("endedAt").Kind != contract.KindNull {
+		t.Errorf("新会话行不对：%s", contract.Encode(newest))
+	}
+	if older.Get("id").Str != oldID || older.Get("endedAt").Kind != contract.KindNumber {
+		t.Errorf("旧会话应补 ended_at：%s", contract.Encode(older))
+	}
+
+	if sched.tick() == 0 {
+		t.Fatal("重启后没有可驱动的桩源步骤")
+	}
+	second := float64(scriptedCount())
+	if second == 0 {
+		t.Fatal("重启后时间线没有事件步骤")
+	}
+	st = waitFlushed(expected + second)
+	if st.Get("dropped").Num != 0 {
+		t.Errorf("重启重放后 dropped = %v，应为 0（撞 uq_events_session_seq 会丢事件）", st.Get("dropped"))
+	}
+	if st.Get("written").Num != expected+second {
+		t.Errorf("重启前后 written = %v，应为 %v", st.Get("written"), expected+second)
+	}
+
+	oldCount, err := store.CountEvents(oldID, nil, "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newCount, err := store.CountEvents(newID, nil, "", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldCount.Get("total").Num != expected || newCount.Get("total").Num != second {
+		t.Errorf("按会话计数不符：旧 %v（望 %v）新 %v（望 %v）",
+			oldCount.Get("total"), expected, newCount.Get("total"), second)
+	}
+}

@@ -184,19 +184,28 @@ func SplitArgs(argv []string) (*Args, error) {
 		}
 	}
 	type portArg struct {
-		flag  string
-		value *int
+		flag     string
+		value    *int
+		fallback int
 	}
 	ports := []portArg{
-		{"--dev-port", out.DevPort},
-		{"--gateway-port", out.GatewayPort},
-		{"--console-port", out.ConsolePort},
+		{"--dev-port", out.DevPort, contract.DefaultDevServerPort},
+		{"--gateway-port", out.GatewayPort, contract.DefaultGatewayPort},
+		{"--console-port", out.ConsolePort, contract.DefaultConsolePort},
 	}
 	for i := 0; i < len(ports); i++ {
 		for j := i + 1; j < len(ports); j++ {
-			if ports[i].value != nil && ports[j].value != nil && *ports[i].value == *ports[j].value {
+			// 默认端口也是生效端口：只给一枚显式旗标、另一枚走缺省时同样会撞端口
+			valueA, valueB := ports[i].fallback, ports[j].fallback
+			if ports[i].value != nil {
+				valueA = *ports[i].value
+			}
+			if ports[j].value != nil {
+				valueB = *ports[j].value
+			}
+			if valueA == valueB {
 				return nil, usage("%s 与 %s 不能同值（%d）：三条进程要各占一枚端口",
-					ports[i].flag, ports[j].flag, *ports[i].value)
+					ports[i].flag, ports[j].flag, valueA)
 			}
 		}
 	}
@@ -428,10 +437,12 @@ func OriginMismatchNotice(host string, port int, configOrigins []string) []strin
 // 表外的端口给兜底名而不是留空：播报里出现占位符会让人怀疑整段读数的可信度。
 func OccupiedWithRole(wanted []Role, probed []Probe) []Occupied {
 	out := []Occupied{}
+	seen := map[int]bool{}
 	for _, p := range probed {
-		if p.Free {
+		if p.Free || seen[p.Port] {
 			continue
 		}
+		seen[p.Port] = true
 		role := "未命名服务"
 		for _, w := range wanted {
 			if w.Port == p.Port {
