@@ -29,7 +29,15 @@ type transportPack struct {
 			When   string `json:"when"`
 		} `json:"rejections"`
 		NotFoundKnown []string `json:"notFoundKnown"`
-		SSE           struct {
+		CORS          struct {
+			Methods      []string `json:"methods"`
+			AllowOrigins string   `json:"allowOrigins"`
+			RejectStatus int      `json:"rejectStatus"`
+			Vary         []string `json:"vary"`
+			Preflight    string   `json:"preflight"`
+			NullOrigin   string   `json:"nullOrigin"`
+		} `json:"cors"`
+		SSE struct {
 			Event         string `json:"event"`
 			MinIntervalMs int    `json:"minIntervalMs"`
 		} `json:"sse"`
@@ -41,6 +49,7 @@ type transportPack struct {
 		Filter    []string `json:"filter"`
 		Rundown   []string `json:"rundown"`
 		Redaction []string `json:"redaction"`
+		Storage   []string `json:"storage"`
 	} `json:"statusShape"`
 	Budgets struct {
 		ConnectionsPerView    int `json:"connectionsPerView"`
@@ -83,6 +92,70 @@ func readTransportPack(t *testing.T) transportPack {
 		t.Fatalf("transport 族解析失败：%v", err)
 	}
 	return p
+}
+
+// storage.api 族（DEC-87）：/api/* 路径与分页限额的 Go 常量对账。
+func TestPackStorageAPI(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "contract", "gateway-v1.json"))
+	if err != nil {
+		t.Fatalf("读契约件失败：%v", err)
+	}
+	var top struct {
+		Storage struct {
+			API struct {
+				Paths  []string `json:"paths"`
+				Limits struct {
+					Events struct {
+						Default int `json:"default"`
+						Min     int `json:"min"`
+						Max     int `json:"max"`
+					} `json:"events"`
+					Sessions struct {
+						Default int `json:"default"`
+						Min     int `json:"min"`
+						Max     int `json:"max"`
+					} `json:"sessions"`
+				} `json:"limits"`
+			} `json:"api"`
+		} `json:"storage"`
+	}
+	if err := json.Unmarshal(raw, &top); err != nil {
+		t.Fatalf("契约件解析失败：%v", err)
+	}
+	if !reflect.DeepEqual(APIPaths(), top.Storage.API.Paths) {
+		t.Errorf("APIPaths = %v，契约件 %v", APIPaths(), top.Storage.API.Paths)
+	}
+	for _, p := range top.Storage.API.Paths {
+		if !strings.Contains(strings.Join(KnownPaths(), ","), p) {
+			t.Errorf("KnownPaths 缺 %s：%v", p, KnownPaths())
+		}
+	}
+	ev := top.Storage.API.Limits.Events
+	if EventsLimitDefault != ev.Default || EventsLimitMin != ev.Min || EventsLimitMax != ev.Max {
+		t.Errorf("events 限额 = %d/%d/%d，契约件 %d/%d/%d",
+			EventsLimitDefault, EventsLimitMin, EventsLimitMax, ev.Default, ev.Min, ev.Max)
+	}
+	ss := top.Storage.API.Limits.Sessions
+	if SessionsLimitDefault != ss.Default || SessionsLimitMin != ss.Min || SessionsLimitMax != ss.Max {
+		t.Errorf("sessions 限额 = %d/%d/%d，契约件 %d/%d/%d",
+			SessionsLimitDefault, SessionsLimitMin, SessionsLimitMax, ss.Default, ss.Min, ss.Max)
+	}
+}
+
+func TestPackTransportCORSContract(t *testing.T) {
+	p := readTransportPack(t)
+	if p.HTTP.CORS.RejectStatus != 403 {
+		t.Errorf("CORS rejectStatus = %d，契约件 %d", 403, p.HTTP.CORS.RejectStatus)
+	}
+	if !reflect.DeepEqual(p.HTTP.CORS.Methods, p.HTTP.AllowedMethods) {
+		t.Errorf("CORS methods = %v，与 allowedMethods %v 不一致", p.HTTP.CORS.Methods, p.HTTP.AllowedMethods)
+	}
+	if !reflect.DeepEqual(p.HTTP.CORS.Vary, []string{"Origin"}) {
+		t.Errorf("CORS vary = %v，契约件应为 [Origin]", p.HTTP.CORS.Vary)
+	}
+	if p.HTTP.CORS.NullOrigin != "rejected" || p.HTTP.CORS.Preflight != "not-supported" {
+		t.Errorf("CORS 口径字段不符：%+v", p.HTTP.CORS)
+	}
 }
 
 func TestPackTransportBudgetsAndLogShape(t *testing.T) {
@@ -168,6 +241,7 @@ func TestPackTransportStatusShapeLive(t *testing.T) {
 		{"filter", p.StatusShape.Filter},
 		{"rundown", p.StatusShape.Rundown},
 		{"redaction", p.StatusShape.Redaction},
+		{"storage", p.StatusShape.Storage},
 	}
 	for _, b := range blocks {
 		sub := payload.Get(b.name)

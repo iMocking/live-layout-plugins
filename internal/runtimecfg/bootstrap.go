@@ -39,8 +39,11 @@ type Bootstrap struct {
 	// Config 是校验通过的配置；未配置/非法时为 nil。
 	Config *contract.Object
 	// Room 是房间标识解析结果（只在本机内存中，日志须走 Summary）。
-	Room  *contract.RoomResolution
-	Paths paths.Paths
+	Room *contract.RoomResolution
+	// Secrets 是合并后的密钥段原文（仅进程内部使用：eventstore 解析 databases DSN）；
+	// 绝不进入 RedactedStatus / /status / 日志（REQ-34 / DEC-87）。
+	Secrets *contract.Object
+	Paths   paths.Paths
 }
 
 // IssueObjects 给出线上形制的 issue 序列。
@@ -153,6 +156,7 @@ func LoadBootstrap(p paths.Paths) Bootstrap {
 			Missing: room.Missing,
 			Config:  config,
 			Room:    &room,
+			Secrets: secrets,
 			Paths:   p,
 		}
 	}
@@ -164,6 +168,7 @@ func LoadBootstrap(p paths.Paths) Bootstrap {
 		Missing: []string{},
 		Config:  config,
 		Room:    &room,
+		Secrets: secrets,
 		Paths:   p,
 	}
 }

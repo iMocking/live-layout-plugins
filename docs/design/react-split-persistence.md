@@ -590,7 +590,7 @@ docs/04 B-1 现读：「B-1f 至 B-1h 是 M2b 播出面搬迁的前置读数：�
 
 ### 5.14 v1 不做（防 scope 蔓延）
 
-PG 实机自动化测试、WS / SSE 推送、查询 UI、DELETE、全文搜索、by-actor 聚合、`persist.apply` 热改帧、console 开关按钮、多实例并发写同一库、迁移 down、`maxEvents`、加密落盘。
+PG 实机自动化测试、WS / SSE 推送、查询 UI、DELETE、全文搜索、by-actor 聚合、`persist.apply` 热改帧、~~console 开关按钮~~（**2026-12-23 用户拍板推翻**：console 落库开关要做，P5b 落、DEC-88；只写 `config/config.local.yaml` 的 `persist.enabled` 并保留「重启网关后生效」，不做 live DB 启停；本条其余项仍不做）、多实例并发写同一库、迁移 down、`maxEvents`、加密落盘。
 
 ---
 
@@ -601,6 +601,8 @@ PG 实机自动化测试、WS / SSE 推送、查询 UI、DELETE、全文搜索�
 **落地号注（2026-12-23，live-react P2）**：本表是设计草稿预留号，落地按 `docs/` 现读最大号 +1 取号——本批实际用 **DEC-82**（双工程边界，对应本表 DEC-81 行）与 **DEC-83**（体积门禁换形制，对应本表 DEC-83 行），另新增 **AC-A-65**（现读最大号 AC-A-64 + 1）；两枚 DEC 已写入 `docs/02-技术方案.md`，AC-A-65 已写入 `docs/04-验收清单.md`。后续 console / persist 批的 DEC / REQ / AC 号以开工时 `docs/` 现读最大号 +1 为准，不照抄本表（本表预留号自 DEC-82 起已整体错位）。
 
 **落地号注（2026-12-23，console-react P4）**：P4 实际取 DEC-86 / AC-A-66 / AC-A-67（现盘开工时 DEC-84 / DEC-85 已被 YAML 化两批占用），已写入 `docs/02-技术方案.md` 与 `docs/04-验收清单.md`。
+
+**落地号注（2026-12-23，persist-gorm P5a）**：P5a 实际取 **DEC-87**（原预留 DEC-85 / DEC-86 被 YAML 化与 console 批占用）、**REQ-56 / REQ-57 / REQ-58** 与 **AC-A-68**，已写入 `docs/01` / `docs/02` / `docs/04`；P5b console 开关将取 **DEC-88** 与 **AC-A-70**（**待落**，未落码前不建 AC 条目、不计分母）。配置形制按用户 2026-12-23 纠正落为 YAML：`config/config.yaml` 模板 + `config/config.local.yaml` 覆盖与 `secrets.databases.<dsnRef>.dsn`；§5.2 / §5.3 / §5.6 / §5.12 / §7.3 出现的旧 JSON 名 `config/overlay.config.local.json` / `config/secrets.local.json` 为被 DEC-84 取代的历史草稿名，以现盘 YAML 名为准。P5a 实现偏差：CORS 未另开 `cors.go`，实现并入 `internal/transport/api.go`；PG 实机未实测（本机无 Docker，欠账与配方见 `docs/04` AC-A-68）。
 
 | 预留 | 归属批 | 标题（一句话） |
 | --- | --- | --- |
@@ -678,6 +680,8 @@ PG 实机自动化测试、WS / SSE 推送、查询 UI、DELETE、全文搜索�
 - 验收：`npm run dev` 两 vite 起、`lh-dev` 输出两套 URL（`http://127.0.0.1:5173/index.html`、`…/probe.html`、`http://127.0.0.1:5174/#/editor`、`#/ops`、`#/preview`）；`lh-stop` 两枚都停；从 5174 的 console 页 `config.apply` 被接受；从 5199 的页被帧级拒（新臂）。
 
 ### 7.3 `persist-gorm` 棒（P5；在 switch-2 入库、P4 落地之后）
+
+- **P5a 落地更正**：下面第 687 行的旧配方名 `config/overlay.config.local.json` 已按用户 2026-12-23 纠正改为 YAML `config/config.yaml` / `config/config.local.yaml`，开关与 DSN 的实际启用配方以 `docs/04` AC-A-68 为准；`cors.go` 未新开，CORS 并入 `internal/transport/api.go`；console 开关按钮属 P5b（DEC-88，待落）。P5a 已落 DEC-87 / AC-A-68；P5b 待落 DEC-88 / AC-A-70。
 
 - Go 新增：`internal/eventstore/{config.go,models.go,migrate.go,store.go,sink.go,api.go,status.go}` + `*_test.go`；`internal/contract/{config.go（rows 27→41）,secrets.go（ExampleSecretsDocument 加 databases、ResolveDsn）及对应 _test}`；`internal/transport/{server.go（Options.EventSink、/api/* 路由、/status.storage、CORS）, 新 cors.go 或 loopback.go, *_test.go}`；`cmd/lh-gateway/main.go`（组装）；`go.mod` / `go.sum`（§5.13 配方）。
 - TS 镜像：`packages/shared/src/{config.ts（+14 行）,secrets.ts（databases 例 + resolveDsn）}`、`packages/shared/test/{config,contract}.test.mjs` 更新。

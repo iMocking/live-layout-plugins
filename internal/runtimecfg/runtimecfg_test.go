@@ -133,6 +133,9 @@ func TestValidatePatchNotHotReloadable(t *testing.T) {
 		{`{"room":{"idRef":"primary"}}`, "room.idRef", "string"},
 		{`{"transport":{"gateway":"ws://127.0.0.1:8787"}}`, "transport.gateway", "string"},
 		{`{"theme":{"template":"cyber"}}`, "theme.template", "string"},
+		// persist 整段不支持热改（开关走 storage.save，重启生效；DEC-87/DEC-88）
+		{`{"persist":{"enabled":true}}`, "persist.enabled", "boolean"},
+		{`{"persist":{"driver":"postgres"}}`, "persist.driver", "string"},
 		{`{"feed":{"no-such-leaf":1}}`, "feed.no-such-leaf", "number"},
 		{`{"layout":{"slots":{"frame":{"x":0}}}}`, "layout.slots.frame.x", "number"},
 		{`{"nope":true}`, "nope", "boolean"},

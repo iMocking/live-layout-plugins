@@ -81,6 +81,9 @@ type Options struct {
 	Source        *string
 	AutoStart     *bool
 	Bootstrap     *runtimecfg.Bootstrap
+	// EventSink / EventQuery 是落库注入面（默认 nil = disabled，不加载驱动、不建目录）。
+	EventSink  EventSink
+	EventQuery EventQuery
 }
 
 // StartFailure 是启动失败的可读结果（不是异常）。
@@ -114,6 +117,8 @@ type Server struct {
 	registry  *source.SourceRegistry
 	scheduler source.Scheduler
 	hub       *hub.Hub
+	sink      EventSink
+	query     EventQuery
 
 	mu            sync.Mutex
 	effective     *runtimecfg.Effective
@@ -210,7 +215,14 @@ func Start(o Options) (*Server, *StartFailure) {
 		strictPort:  derefBool(o.StrictPort, true),
 		servedHost:  decision.Host,
 		servedPort:  decision.Port,
+		sink:        o.EventSink,
+		query:       o.EventQuery,
 		done:        make(chan struct{}),
+	}
+	if s.query == nil && s.sink != nil {
+		if q, ok := s.sink.(EventQuery); ok {
+			s.query = q
+		}
 	}
 
 	gift := effective.GiftCoin
@@ -440,7 +452,12 @@ func (s *Server) attachSource(src source.Source) {
 	if old != nil {
 		old()
 	}
-	offEvent := src.OnEvent(func(envelope *contract.Object) { s.hub.BroadcastEvent(envelope) })
+	offEvent := src.OnEvent(func(envelope *contract.Object) {
+		s.hub.BroadcastEvent(envelope)
+		if s.sink != nil {
+			s.sink.Enqueue(envelope)
+		}
+	})
 	offStatus := src.OnStatus(func(status *contract.Object) { s.hub.PublishStatus(status) })
 
 	s.mu.Lock()
@@ -834,7 +851,7 @@ func (a inboundAPI) SaveTheme(theme *contract.Value) *contract.Object {
 
 /* =============================== HTTP =============================== */
 
-// StatusPayload 是 /status 的载荷（§4.1.3 的十五段键序，逐键手写而不是反射拼）。
+// StatusPayload 是 /status 的载荷（§4.1.3 的十六段键序，逐键手写而不是反射拼）。
 // bind 段的 wsUrl **不带** `/ws`，而 Bound() 给的 wsUrl 带 —— 这处不对称是现盘事实：
 // 状态端点与横幅各有出口，TS 由 test/gateway-server.test.mjs 的同源断言锁着。
 func (s *Server) StatusPayload() *contract.Object {
@@ -924,6 +941,7 @@ func (s *Server) StatusPayload() *contract.Object {
 			"leaks", len(audit.Leaks),
 			"note", "内存日志自检：只报命中数量与形态，不报原文（AC-A-28）",
 		),
+		"storage", contract.ObjectValue(s.storageStatus()),
 	)
 }
 
@@ -973,6 +991,18 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	if url == "" {
 		url = "/"
 	}
+	if isAPIPath(url) {
+		if s.denyNonLoopback(w, r, url) {
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			s.writeJSON(w, 405, contract.ObjectOf(
+				"ok", false, "error", "method-not-allowed", "message", "只支持 GET"))
+			return
+		}
+		s.handleAPI(w, r, url)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		if s.denyNonLoopback(w, r, url) {
 			return
@@ -1020,9 +1050,7 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeJSON(w, 404, contract.ObjectOf(
 		"ok", false, "error", "not-found", "message", "未知路径 "+url,
-		"known", stringsValue([]string{
-			"/", StatusPath, StatusStreamPath, LogExportPath, WSPath + " (websocket)",
-		}),
+		"known", stringsValue(KnownPaths()),
 	))
 }
 
@@ -1432,6 +1460,11 @@ func (s *Server) Close() {
 	}
 	if detach != nil {
 		detach()
+	}
+	if s.sink != nil {
+		sinkCtx, sinkCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = s.sink.Close(sinkCtx)
+		sinkCancel()
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), closeFallbackWait)

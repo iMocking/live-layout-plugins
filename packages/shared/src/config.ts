@@ -38,7 +38,8 @@ export type IssueCode =
   | "pattern"
   | "unknown-key"
   | "out-of-safe-area"
-  | "conflict";
+  | "conflict"
+  | "persist-dsn-ref-missing";
 
 export interface ConfigIssue {
   /** 字段路径，例如 `thresholds.giftCoin`（T-0.4 验收要求的「字段级错误名」） */
@@ -82,6 +83,22 @@ export interface OverlayConfig {
   filter: { rules: string };
   transport: { gateway: string; devServer: string };
   theme: ThemeConfig;
+  persist: {
+    enabled: boolean;
+    driver: string;
+    dsnRef: string;
+    retentionDays: number;
+    categories: {
+      chat: boolean;
+      gift: boolean;
+      superchat: boolean;
+      guard: boolean;
+      follow: boolean;
+      enter: boolean;
+      metrics: boolean;
+      pin: boolean;
+    };
+  };
 }
 
 type Scalar = string | number | boolean;
@@ -306,6 +323,81 @@ export const OVERLAY_CONFIG_FIELDS: Record<string, ConfigField> = Object.freeze(
     }),
     example: Object.freeze({ template: "cyber", style: "cyber" }),
   }),
+  persist: Object.freeze({
+    kind: "object",
+    doc: "数据落库开关组（DEC-87）：默认关闭；改后需重启网关生效，关闭不删除已有数据",
+    fields: Object.freeze({
+      enabled: Object.freeze({
+        kind: "boolean",
+        doc: "总开关；opt-in，默认 false（关闭时不建目录、不读驱动，/api/* 返回 503 storage-disabled）",
+        example: false,
+      }),
+      driver: Object.freeze({
+        kind: "string",
+        doc: "落库驱动：sqlite = 本机 data/events.local.sqlite；postgres = 连接串取自 config/config.local.yaml 的 secrets.databases.<dsnRef>.dsn",
+        pattern: "^(sqlite|postgres)$",
+        patternHint: "sqlite | postgres",
+        example: "sqlite",
+      }),
+      dsnRef: Object.freeze({
+        kind: "string",
+        doc: "driver=postgres 且 enabled=true 时必填：指向 config/config.local.yaml 的 secrets.databases 表的键名；DSN 原文不写在这里，也永不外显",
+        example: "",
+      }),
+      retentionDays: Object.freeze({
+        kind: "integer",
+        doc: "保留天数：0 = 永久保留；>0 时按事件 ts 删除早于 now - retentionDays 天 的行（sessions 不删）",
+        min: 0,
+        example: 0,
+      }),
+      categories: Object.freeze({
+        kind: "object",
+        doc: "落库事件类别开关（逐型映射见各子项；关闭的类别不入库，也不算 dropped）",
+        fields: Object.freeze({
+          chat: Object.freeze({
+            kind: "boolean",
+            doc: "弹幕：chat.raw / chat.cmd",
+            example: true,
+          }),
+          gift: Object.freeze({
+            kind: "boolean",
+            doc: "礼物：event.gift",
+            example: true,
+          }),
+          superchat: Object.freeze({
+            kind: "boolean",
+            doc: "醒目留言：event.sc",
+            example: true,
+          }),
+          guard: Object.freeze({
+            kind: "boolean",
+            doc: "上舰：event.guard",
+            example: true,
+          }),
+          follow: Object.freeze({
+            kind: "boolean",
+            doc: "关注：event.follow",
+            example: true,
+          }),
+          enter: Object.freeze({
+            kind: "boolean",
+            doc: "进场：enter.note（进场量大，默认关）",
+            example: false,
+          }),
+          metrics: Object.freeze({
+            kind: "boolean",
+            doc: "指标：metric.like / metric.live / metric.extended（高频，默认关）",
+            example: false,
+          }),
+          pin: Object.freeze({
+            kind: "boolean",
+            doc: "标记/点歌：pin.ask",
+            example: true,
+          }),
+        }),
+      }),
+    }),
+  }),
 });
 
 export interface ResolvedLayout {
@@ -519,7 +611,7 @@ function walk(path: string, field: ConfigField, value: unknown, issues: ConfigIs
   checkLeaf(path, field, value, issues);
 }
 
-/** 跨字段约束（docs/02 §6 要点：enhancer 双开关；REQ-19） */
+/** 跨字段约束（docs/02 §6 要点：enhancer 双开关；REQ-19；persist 的 postgres 必须给 dsnRef） */
 function crossFieldIssues(config: OverlayConfig): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
   const { active, enhancer } = config.source;
@@ -531,6 +623,17 @@ function crossFieldIssues(config: OverlayConfig): ConfigIssue[] {
         "source.active=enhancer 需要 enabled 与 ackRisk 同时为 true（DEC-11 的摩擦设计）；请把 source.active 改回 stub 或补齐两个开关",
       expected: "enabled && ackRisk === true",
       received: `enabled=${enhancer.enabled} ackRisk=${enhancer.ackRisk}`,
+    });
+  }
+  const { persist } = config;
+  if (persist.enabled && persist.driver === "postgres" && persist.dsnRef === "") {
+    issues.push({
+      path: "persist.dsnRef",
+      code: "persist-dsn-ref-missing",
+      message:
+        "persist.driver=postgres 且 enabled=true 时必须填写 persist.dsnRef（指向 secrets.databases 的键名）",
+      expected: "非空引用名",
+      received: 'dsnRef=""',
     });
   }
   return issues;

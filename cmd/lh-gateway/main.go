@@ -12,6 +12,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"math"
 	"os"
@@ -22,6 +23,8 @@ import (
 	"time"
 
 	"github.com/iMocking/live-layout-plugins/internal/contract"
+	"github.com/iMocking/live-layout-plugins/internal/eventstore"
+	"github.com/iMocking/live-layout-plugins/internal/logging"
 	"github.com/iMocking/live-layout-plugins/internal/paths"
 	"github.com/iMocking/live-layout-plugins/internal/runtimecfg"
 	"github.com/iMocking/live-layout-plugins/internal/transport"
@@ -197,6 +200,28 @@ func runServe(d deps, argv []string, out io.Writer) int {
 	flags := ParseServeFlags(argv)
 	bootstrap := d.bootstrap
 
+	// 落库是旁路注入：enabled=false 时连 eventstore.Open 都不调（不建目录、不碰驱动）。
+	// 失败隔离：开库/迁移失败只让 store 处于 unavailable，不影响网关启动。
+	var (
+		sink  transport.EventSink
+		query transport.EventQuery
+		store *eventstore.Store
+	)
+	logger := (*logging.Logger)(nil)
+	if bootstrap.Config != nil {
+		cfg := eventstore.ParseConfig(bootstrap.Config)
+		if cfg.Enabled {
+			logger = logging.New(logging.Options{})
+			sourceKind := bootstrap.Config.Get("source").Get("active").StringOr("stub")
+			if flags.Source != nil {
+				sourceKind = *flags.Source
+			}
+			store = eventstore.Open(cfg, bootstrap.Secrets, d.paths.DataDir,
+				eventstore.WithLogger(logger), eventstore.WithSourceKind(sourceKind))
+			sink, query = store, store
+		}
+	}
+
 	result, failure := d.start(transport.Options{
 		Host:        flags.Host,
 		Port:        flags.Port,
@@ -207,8 +232,16 @@ func runServe(d deps, argv []string, out io.Writer) int {
 		PaceScale:   flags.PaceScale,
 		Paths:       &d.paths,
 		Bootstrap:   &bootstrap,
+		Logger:      logger,
+		EventSink:   sink,
+		EventQuery:  query,
 	})
 	if failure != nil {
+		if store != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = store.Close(ctx)
+			cancel()
+		}
 		writeLine(out, contract.EncodeIndent(contract.ObjectOf(
 			"ok", false, "code", failure.Code, "reason", failure.Reason,
 		)))

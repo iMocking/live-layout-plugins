@@ -29,6 +29,10 @@ const MANIFESTS = new Set([
   ".editorconfig",
   ".prettierrc.json",
   ".prettierignore",
+  // Go 模块清单也是依赖清单：伪版本号（v0.0.0-<日期>-<提交哈希>）会撞 high-entropy-token，
+  // 与 go.sum 摘要同因；归 manifest 后仍受 room-id-literal / secret-shaped-literal 扫描。
+  "go.mod",
+  "go.work",
 ]);
 
 /**

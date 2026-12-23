@@ -174,7 +174,27 @@ func ResolveCredential(secrets *Object, name string) (string, *Object) {
 	return RefPlaceholder, entry.Obj
 }
 
-// ExampleSecretsDocument 是示例密钥段（仅 rooms / codes / credentials 三表；值都是尖括号占位，不含真值形制）。
+// ResolveDsn 判定数据落库连接串是否可用（DEC-87；三态，同 ResolveCredential 形制）。
+func ResolveDsn(secrets *Object, name string) (string, *Value) {
+	if secrets == nil {
+		return RefMissing, nil
+	}
+	dbs := secrets.Get("databases").ObjOrNil()
+	if dbs == nil {
+		return RefMissing, nil
+	}
+	entry := dbs.Get(name)
+	if entry.Kind == KindMissing || !entry.IsObjectLike() || entry.IsArray() {
+		return RefMissing, nil
+	}
+	dsn := entry.Obj.Get("dsn")
+	if IsPlaceholderValue(dsn) {
+		return RefPlaceholder, dsn
+	}
+	return RefPresent, dsn
+}
+
+// ExampleSecretsDocument 是示例密钥段（rooms / codes / credentials / databases 四表；值都是尖括号占位，不含真值形制）。
 func ExampleSecretsDocument() *Object {
 	return ObjectOf(
 		"rooms", ObjectOf("primary", "<你的房间号>"),
@@ -183,5 +203,6 @@ func ExampleSecretsDocument() *Object {
 			"accessKey", "<开放平台 access_key>",
 			"accessSecret", "<开放平台 access_secret>",
 		)),
+		"databases", ObjectOf("events", ObjectOf("dsn", "<postgres DSN>")),
 	)
 }

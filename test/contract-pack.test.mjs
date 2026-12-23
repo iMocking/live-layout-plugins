@@ -27,7 +27,7 @@
  *                 `TestPackCLIBannerAndStatusProjection` / `TestPackCLIEntryLock`）；
  *     stub      → `internal/source/pack_test.go`（`TestPackStubVectors` / `TestPackStubCandidateRefID` /
  *                 `TestPackStubActorOpenID` / `TestPackStubReasonCodesAndLinkStatesPresence`）。
- *   本件仍对**全部十一族**做形状/下限自检（`checkPackShape`），并对派生六族逐条对账。
+ *   本件仍对**全部十二族**做形状/下限自检（`checkPackShape`），并对派生六族逐条对账。
  *
  * 反空断言（§6.3 ③）：每条臂都写成 `checkXxx(p)` 纯函数，最后一族用例把文件里的值改错再喂
  * **同一个函数**，要求逐族报红——照 `test/build-outdir.test.mjs` 与 `test/bundle-purity.test.mjs`
@@ -126,6 +126,7 @@ const FAMILY_FLOORS = [
   ["launchers", (f) => f.names.length + f.overlayEntries.length, 5],
   ["transport", (f) => f.statusShape.top.length, 10],
   ["persist", (f) => Object.keys(f.files).length + Object.keys(f.reasonCodes).length, 8],
+  ["storage", (f) => f.statusBlockKeys.length + f.reasonCodes.length, 10],
   ["redact", (f) => f.vectors.length + f.maskVectors.length, 12],
   ["cli", (f) => f.flags.length, 8],
   ["stub", (f) => f.vectors.length, 3],
@@ -152,7 +153,7 @@ function checkPackShape(p) {
       `族 ${name} 的可判条目只有 ${got} 条，低于下限 ${floor} 条——生成器大概率漏装配了一整段`,
     );
   }
-  // 取数档位必须把十一族分完，否则「哪一族该由谁对账」失去依据
+  // 取数档位必须把十二族分完，否则「哪一族该由谁对账」失去依据
   eq(
     [...p.meta.provenance.derive, ...p.meta.provenance.pin].sort(),
     [...CONTRACT_FAMILIES].sort(),
@@ -422,7 +423,7 @@ function checkConfigFields(p) {
   assert.equal(example.ok, true, "示例配置过不了自己的校验器");
 }
 
-test("configFields 族：27 行路径集与 JSON Schema 同源，13 枚向量重跑校验器", () => {
+test("configFields 族：41 行路径集与 JSON Schema 同源，14 枚向量重跑校验器", () => {
   checkConfigFields(pack);
 });
 

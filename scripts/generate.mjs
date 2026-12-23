@@ -38,7 +38,7 @@ export const ARTIFACTS = [
   {
     // 契约件走 npm run gen 而不是网关入口旗标：`lh-gateway --emit-contract` 本身就是第二份对外契约面
     rel: CONTRACT_REL,
-    label: "跨语言契约件（§6.2 十一族，两侧对账的 oracle）",
+    label: "跨语言契约件（§6.2 十二族，两侧对账的 oracle）",
     render: () => renderContractPack(),
   },
 ];

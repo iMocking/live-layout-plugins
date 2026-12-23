@@ -813,6 +813,19 @@ test("requiresRealValue 的判别力：占位值放行、真值形态拦下", ()
   );
 });
 
+test("go.mod 归 manifest：依赖伪版本号不撞高熵，密钥赋值仍被咬", () => {
+  const pseudo = ["v0.0.0-20240606120523", "5a60cdf6a761"].join("-");
+  const mod = `module example.test/x\n\nrequire example.test/dep ${pseudo} // indirect\n`;
+  const scopes = scopesOf("go.mod", mod);
+  assert.deepEqual(scopes, ["manifest"]);
+  assert.deepEqual(scanText(mod, { scopes, file: "go.mod" }), [], "伪版本号不该被高熵规则误判");
+  const leak = `${SECRET_KEY} = "${FAKE_HIGH_ENTROPY}"\n`;
+  assert.ok(
+    scanText(leak, { scopes, file: "go.mod" }).some((h) => h.ruleId === "secret-shaped-literal"),
+    "归 manifest 后密钥赋值仍须被抓到",
+  );
+});
+
 /* ------------------------------------------------------------------ *
  * 3. 仓库外临时文件植入假值 —— 真的被抓到，然后删掉
  * ------------------------------------------------------------------ */

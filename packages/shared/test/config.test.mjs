@@ -19,8 +19,11 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_GIFT_COIN,
   OVERLAY_CONFIG_FIELDS,
+  exampleConfigDocument,
   exampleConfigObject,
+  exampleSecretsDocument,
   overlayConfigJsonSchema,
+  resolveDsn,
   validateOverlayConfig,
 } from "../dist/server.js";
 
@@ -249,4 +252,41 @@ test("JSON Schema 与校验器同源：字段表的每个叶子都出现在 sche
   assert.equal(schema.properties.thresholds.properties.giftCoin.minimum, 1);
   assert.equal(schema.properties.layout.properties.canvas.const, "1920x1080");
   assert.equal(schema.properties.transport.properties.gateway.pattern.includes("127"), true);
+});
+
+test("persist 跨字段：postgres 且 enabled 时 dsnRef 必填（persist-dsn-ref-missing）", () => {
+  const raw = base();
+  raw.persist.enabled = true;
+  raw.persist.driver = "postgres";
+  raw.persist.dsnRef = "";
+  const r = validateOverlayConfig(raw);
+  assert.equal(r.ok, false);
+  assert.deepEqual(
+    r.issues.map((i) => ({ path: i.path, code: i.code })),
+    [{ path: "persist.dsnRef", code: "persist-dsn-ref-missing" }],
+  );
+  const withRef = base();
+  withRef.persist.enabled = true;
+  withRef.persist.driver = "postgres";
+  withRef.persist.dsnRef = "events";
+  assert.equal(validateOverlayConfig(withRef).ok, true);
+  const sqlite = base();
+  sqlite.persist.enabled = true;
+  sqlite.persist.dsnRef = "";
+  assert.equal(validateOverlayConfig(sqlite).ok, true, "sqlite 不需要 dsnRef");
+});
+
+test("resolveDsn 三态与 exampleSecretsDocument 的 databases 占位同源", () => {
+  assert.deepEqual(resolveDsn(null, "events"), { state: "missing" });
+  assert.deepEqual(resolveDsn({ databases: { events: { dsn: "<postgres DSN>" } } }, "events"), {
+    state: "placeholder",
+  });
+  assert.deepEqual(
+    resolveDsn({ databases: { events: { dsn: "postgres://user@localhost:5432/db" } } }, "events"),
+    { state: "present", dsn: "postgres://user@localhost:5432/db" },
+  );
+  const doc = exampleSecretsDocument();
+  assert.deepEqual(Object.keys(doc), ["rooms", "codes", "credentials", "databases"]);
+  assert.equal(doc.databases.events.dsn, "<postgres DSN>");
+  assert.equal(exampleConfigDocument().secrets.databases.events.dsn, "<postgres DSN>");
 });

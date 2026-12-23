@@ -12,10 +12,16 @@ export interface CredentialEntry {
   accessSecret?: string;
 }
 
+export interface DatabaseEntry {
+  dsn?: string;
+}
+
 export interface SecretsDocument {
   rooms?: Record<string, string>;
   codes?: Record<string, string>;
   credentials?: Record<string, CredentialEntry>;
+  /** 数据落库连接串（DEC-87）：键名由 persist.dsnRef 引用，原文永不外显 */
+  databases?: Record<string, DatabaseEntry>;
 }
 
 /** 引用在密钥文档中的解析状态 */
@@ -131,13 +137,27 @@ export function resolveCredential(
   return ok ? { state: "present", entry } : { state: "placeholder" };
 }
 
-/** 示例密钥段（仅 rooms / codes / credentials 三表；说明折进 config 顶层 `_readme`） */
+/** 数据落库连接串是否可用（DEC-87；同 resolveCredential 形制，三态） */
+export function resolveDsn(
+  secrets: SecretsDocument | null,
+  name: string,
+): { state: RefState; dsn?: string } {
+  const entry = secrets?.databases?.[name];
+  if (!entry || typeof entry !== "object") return { state: "missing" };
+  if (isPlaceholderValue(entry.dsn)) return { state: "placeholder" };
+  return { state: "present", dsn: entry.dsn };
+}
+
+/** 示例密钥段（rooms / codes / credentials / databases 四表；说明折进 config 顶层 `_readme`） */
 export function exampleSecretsDocument(): Record<string, unknown> {
   return {
     rooms: { primary: "<你的房间号>" },
     codes: { host: "<主播身份码>" },
     credentials: {
       default: { accessKey: "<开放平台 access_key>", accessSecret: "<开放平台 access_secret>" },
+    },
+    databases: {
+      events: { dsn: "<postgres DSN>" },
     },
   };
 }

@@ -190,7 +190,7 @@ func loadPack(t *testing.T) (*contractPack, map[string]json.RawMessage) {
 	return &typed, top
 }
 
-// TestPackFamilySurface 锁的是「件还是那十一族」：族序表、来源分档、每族都在盘上有一块。
+// TestPackFamilySurface 锁的是「件还是那十二族」：族序表、来源分档、每族都在盘上有一块。
 func TestPackFamilySurface(t *testing.T) {
 	p, top := loadPack(t)
 	if p.Meta.Schema != "gateway-contract-pack/v1" {
@@ -199,8 +199,8 @@ func TestPackFamilySurface(t *testing.T) {
 	if !strings.Contains(p.Meta.Marker, "GENERATED") {
 		t.Errorf("meta.marker 丢了 GENERATED 字样（%q）——产物会被当手工件改", p.Meta.Marker)
 	}
-	if len(p.Meta.FamilyOrder) != 11 {
-		t.Fatalf("meta.familyOrder 有 %d 族，§6.2 定的是 11 族", len(p.Meta.FamilyOrder))
+	if len(p.Meta.FamilyOrder) != 12 {
+		t.Fatalf("meta.familyOrder 有 %d 族，§6.2 定的是 12 族", len(p.Meta.FamilyOrder))
 	}
 	for _, name := range p.Meta.FamilyOrder {
 		if _, ok := top[name]; !ok {

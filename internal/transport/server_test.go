@@ -300,13 +300,13 @@ func helloText(seq int, view string) string {
 
 /* =============================== 状态载荷 =============================== */
 
-// TestStatusPayloadTopLevelKeyOrder 断 §4.1.3 的十五段键序（线上是有序 JSON，键序即契约）。
+// TestStatusPayloadTopLevelKeyOrder 断 §4.1.3 的十六段键序（线上是有序 JSON，键序即契约）。
 func TestStatusPayloadTopLevelKeyOrder(t *testing.T) {
 	s := startTestServer(t, nil, nil)
 	payload := s.StatusPayload()
 	want := []string{
 		"ok", "ts", "uptimeMs", "contract", "bind", "source", "transport", "heartbeat",
-		"hub", "config", "bootstrap", "filter", "rundown", "logs", "redaction",
+		"hub", "config", "bootstrap", "filter", "rundown", "logs", "redaction", "storage",
 	}
 	got := payload.Keys()
 	if len(got) != len(want) {
@@ -585,7 +585,10 @@ func TestHTTPGateNotFoundListsKnownPaths(t *testing.T) {
 	if parsed.Error != "not-found" {
 		t.Errorf("error = %q", parsed.Error)
 	}
-	want := []string{"/", "/status", "/status/stream", "/logs/export", "/ws (websocket)"}
+	want := []string{
+		"/", "/status", "/status/stream", "/logs/export", "/ws (websocket)",
+		"/api/events", "/api/events/count", "/api/sessions",
+	}
 	if len(parsed.Known) != len(want) {
 		t.Fatalf("known 项数 %d，应为 %d：%v", len(parsed.Known), len(want), parsed.Known)
 	}

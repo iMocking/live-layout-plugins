@@ -17,10 +17,10 @@ type Issue struct {
 	Received string
 }
 
-// IssueCode 全集（十枚）。
+// IssueCode 全集（十一枚）。
 var IssueCodes = []string{
 	"missing", "type", "const", "enum", "min", "max", "pattern",
-	"unknown-key", "out-of-safe-area", "conflict",
+	"unknown-key", "out-of-safe-area", "conflict", "persist-dsn-ref-missing",
 }
 
 // DocKeys 是示例文件里允许出现的说明性键（校验器忽略，不算 unknown-key）。
@@ -88,7 +88,7 @@ func object(doc string, fields ...NamedField) *ConfigField {
 
 func named(name string, field *ConfigField) NamedField { return NamedField{Name: name, Field: field} }
 
-// OverlayConfigFields 是配置字段表本体（九枚顶层键，展开共二十七行）。
+// OverlayConfigFields 是配置字段表本体（十枚顶层键，展开共四十一行）。
 var OverlayConfigFields = []NamedField{
 	named("room", object("房间标识：只存放指向密钥文件的引用名，真值不进仓库（REQ-1 / REQ-27 / DEC-1）",
 		named("idRef", &ConfigField{
@@ -211,6 +211,37 @@ var OverlayConfigFields = []NamedField{
 		},
 		Example: ObjectValue(ObjectOf("template", "cyber", "style", "cyber")),
 	}),
+	named("persist", object("数据落库开关组（DEC-87）：默认关闭；改后需重启网关生效，关闭不删除已有数据",
+		named("enabled", leaf(FkBoolean, "总开关；opt-in，默认 false（关闭时不建目录、不读驱动，/api/* 返回 503 storage-disabled）", Bool(false))),
+		named("driver", &ConfigField{
+			Kind:        FkString,
+			Doc:         "落库驱动：sqlite = 本机 data/events.local.sqlite；postgres = 连接串取自 config/config.local.yaml 的 secrets.databases.<dsnRef>.dsn",
+			Pattern:     "^(sqlite|postgres)$",
+			PatternHint: "sqlite | postgres",
+			Example:     Str("sqlite"),
+		}),
+		named("dsnRef", &ConfigField{
+			Kind:    FkString,
+			Doc:     "driver=postgres 且 enabled=true 时必填：指向 config/config.local.yaml 的 secrets.databases 表的键名；DSN 原文不写在这里，也永不外显",
+			Example: Str(""),
+		}),
+		named("retentionDays", &ConfigField{
+			Kind:    FkInteger,
+			Doc:     "保留天数：0 = 永久保留；>0 时按事件 ts 删除早于 now - retentionDays 天 的行（sessions 不删）",
+			Min:     fMin(0),
+			Example: Int(0),
+		}),
+		named("categories", object("落库事件类别开关（逐型映射见各子项；关闭的类别不入库，也不算 dropped）",
+			named("chat", leaf(FkBoolean, "弹幕：chat.raw / chat.cmd", Bool(true))),
+			named("gift", leaf(FkBoolean, "礼物：event.gift", Bool(true))),
+			named("superchat", leaf(FkBoolean, "醒目留言：event.sc", Bool(true))),
+			named("guard", leaf(FkBoolean, "上舰：event.guard", Bool(true))),
+			named("follow", leaf(FkBoolean, "关注：event.follow", Bool(true))),
+			named("enter", leaf(FkBoolean, "进场：enter.note（进场量大，默认关）", Bool(false))),
+			named("metrics", leaf(FkBoolean, "指标：metric.like / metric.live / metric.extended（高频，默认关）", Bool(false))),
+			named("pin", leaf(FkBoolean, "标记/点歌：pin.ask", Bool(true))),
+		)),
+	)),
 }
 
 // FieldByName 按顶层键查字段表。
@@ -440,7 +471,7 @@ func walk(path string, field *ConfigField, value *Value, issues *[]Issue) {
 	}
 }
 
-// crossFieldIssues 是唯一的跨字段约束（enhancer 双开关；REQ-19 / DEC-11）。
+// crossFieldIssues 是跨字段约束（enhancer 双开关；REQ-19；persist 的 postgres 必须给 dsnRef）。
 func crossFieldIssues(config *Object) []Issue {
 	issues := []Issue{}
 	source := config.Get("source").Obj
@@ -454,6 +485,19 @@ func crossFieldIssues(config *Object) []Issue {
 				"请把 source.active 改回 stub 或补齐两个开关",
 			Expected: "enabled && ackRisk === true",
 			Received: "enabled=" + JsString(enhancer.Get("enabled")) + " ackRisk=" + JsString(enhancer.Get("ackRisk")),
+		})
+	}
+	persist := config.Get("persist").Obj
+	enabled := persist.Get("enabled").Bool
+	driver, _ := persist.Get("driver").Text()
+	dsnRef, _ := persist.Get("dsnRef").Text()
+	if enabled && driver == "postgres" && dsnRef == "" {
+		issues = append(issues, Issue{
+			Path:     "persist.dsnRef",
+			Code:     "persist-dsn-ref-missing",
+			Message:  "persist.driver=postgres 且 enabled=true 时必须填写 persist.dsnRef（指向 secrets.databases 的键名）",
+			Expected: "非空引用名",
+			Received: `dsnRef=""`,
 		})
 	}
 	return issues

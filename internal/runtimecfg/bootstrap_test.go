@@ -409,6 +409,39 @@ func TestRedactedStatusShapesWithoutConfig(t *testing.T) {
 	}
 }
 
+// Bootstrap.Secrets 只作进程内传递（eventstore 解析 databases DSN）；脱敏视图与 /status 不得外显。
+func TestBootstrapSecretsInternalOnly(t *testing.T) {
+	p := scratchPaths(t, true)
+	mustWrite(t, p.ConfigBaseFile, templateConfigYAML(t))
+	dsn := "postgres://dbuser@localhost:5432/dbname"
+	mustWrite(t, p.ConfigLocalFile,
+		"secrets:\n"+
+			"  rooms:\n    primary: \""+fixtureRoomID+"\"\n"+
+			"  codes:\n    host: \""+fixtureRoomCode+"\"\n"+
+			"  databases:\n    events:\n      dsn: \""+dsn+"\"\n")
+	b := LoadBootstrap(p)
+	if b.State != StateReady {
+		t.Fatalf("夹具应装载为 ready：state=%s message=%s", b.State, b.Message)
+	}
+	if b.Secrets == nil || b.Secrets.Get("databases").ObjOrNil() == nil {
+		t.Fatalf("Bootstrap.Secrets 未带出 databases：%+v", b.Secrets)
+	}
+	if state, _ := contract.ResolveDsn(b.Secrets, "events"); state != contract.RefPresent {
+		t.Errorf("ResolveDsn(events) = %q，望 present", state)
+	}
+	view := RedactedStatus(b)
+	if view.Has("secrets") {
+		t.Errorf("RedactedStatus 不得含 secrets 键：%s", contract.Encode(view))
+	}
+	encoded := contract.Encode(view)
+	if strings.Contains(encoded, dsn) {
+		t.Errorf("脱敏视图泄漏了 DSN：%s", encoded)
+	}
+	if strings.Contains(encoded, fixtureRoomID) || strings.Contains(encoded, fixtureRoomCode) {
+		t.Errorf("脱敏视图泄漏了房间标识：%s", encoded)
+	}
+}
+
 /* ------------------------------------------------------------------ *
  * 泄漏自检（本地复刻 redact 的两条尺，绕开该包当前的 init panic）
  * ------------------------------------------------------------------ */

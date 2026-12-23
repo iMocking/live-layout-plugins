@@ -388,6 +388,12 @@ function configFamily() {
       c.source.enhancer = { enabled: true, ackRisk: false };
       return c;
     }),
+    configVector("persist postgres 缺 dsnRef 的跨字段冲突", (c) => {
+      c.persist.enabled = true;
+      c.persist.driver = "postgres";
+      c.persist.dsnRef = "";
+      return c;
+    }),
   ];
   return {
     rootOrder: Object.keys(shared.OVERLAY_CONFIG_FIELDS),
@@ -713,6 +719,7 @@ const STATUS_KEY_ORDER = [
   "rundown",
   "logs",
   "redaction",
+  "storage",
 ];
 
 function transportFamily() {
@@ -732,11 +739,28 @@ function transportFamily() {
         { status: 405, error: "method-not-allowed", when: "方法不是 GET / HEAD" },
         { status: 404, error: "not-found", when: "路径不在上表" },
       ],
-      notFoundKnown: ["/", "/status", "/status/stream", "/logs/export", "/ws (websocket)"],
+      notFoundKnown: [
+        "/",
+        "/status",
+        "/status/stream",
+        "/logs/export",
+        "/ws (websocket)",
+        "/api/events",
+        "/api/events/count",
+        "/api/sessions",
+      ],
       orderNote: "先拒非环回（403），再判方法（405）——顺序反了会把非环回的 POST 报成 405",
+      cors: {
+        methods: ["GET", "HEAD"],
+        allowOrigins: "同 ConfigWriteOrigins",
+        rejectStatus: 403,
+        vary: ["Origin"],
+        preflight: "not-supported",
+        nullOrigin: "rejected",
+      },
       sse: { event: "status", minIntervalMs: 1000, intervalRule: "max(1000, heartbeatMs)" },
     },
-    /** `/status` 的键序（顶层 + 三处子块）：runner 与运维页按序抄读，乱序即外形变更 */
+    /** `/status` 的键序（顶层 + 子块）：runner 与运维页按序抄读，乱序即外形变更 */
     statusShape: {
       top: STATUS_KEY_ORDER,
       bind: ["host", "port", "wsUrl", "statusUrl", "loopbackOnly", "note"],
@@ -744,6 +768,18 @@ function transportFamily() {
       filter: ["exists", "rules", "skipped", "parseErrors", "loadedTs", "detail"],
       rundown: ["items", "rev", "savedTs", "detail"],
       redaction: ["checked", "leaks", "note"],
+      storage: [
+        "enabled",
+        "state",
+        "driver",
+        "reasonCode",
+        "written",
+        "dropped",
+        "writeErrors",
+        "lastErrorCode",
+        "lastWriteTs",
+        "schemaVersion",
+      ],
       bindPortSource: "bind.port 报**请求端口**，configOrigins 按实际端口算（两侧同形制）",
     },
     budgets: {
@@ -870,6 +906,58 @@ const BACKUP_VECTORS = [
     note: "扩展名超过 8 位不进替换分支",
   },
 ];
+
+/* ------------------------------------------------------------------ *
+ * ⑧½ storage（DEC-87：落库驱动、类别、状态码、只读 API 契约）
+ * ------------------------------------------------------------------ */
+
+function storageFamily() {
+  return {
+    drivers: ["sqlite", "postgres"],
+    categories: ["chat", "gift", "superchat", "guard", "follow", "enter", "metrics", "pin"],
+    eventTypes: clone(shared.EVENT_TYPES),
+    states: ["disabled", "ready", "degraded", "unavailable"],
+    reasonCodes: [
+      "open-failed",
+      "migrate-failed",
+      "dsn-missing",
+      "dsn-placeholder",
+      "driver-unknown",
+      "write-failed",
+      "prune-failed",
+    ],
+    sqliteFile: "events.local.sqlite",
+    api: {
+      paths: ["/api/events", "/api/events/count", "/api/sessions"],
+      limits: {
+        events: { default: 50, min: 1, max: 200 },
+        sessions: { default: 20, min: 1, max: 100 },
+      },
+      errorCodes: [
+        "storage-disabled",
+        "storage-unavailable",
+        "bad-params",
+        "query-failed",
+        "origin-not-allowed",
+        "loopback-only",
+        "method-not-allowed",
+        "not-found",
+      ],
+    },
+    statusBlockKeys: [
+      "enabled",
+      "state",
+      "driver",
+      "reasonCode",
+      "written",
+      "dropped",
+      "writeErrors",
+      "lastErrorCode",
+      "lastWriteTs",
+      "schemaVersion",
+    ],
+  };
+}
 
 function persistFamily() {
   return {
@@ -1435,6 +1523,7 @@ export const CONTRACT_FAMILIES = [
   "launchers",
   "transport",
   "persist",
+  "storage",
   "redact",
   "cli",
   "stub",
@@ -1450,6 +1539,7 @@ export function buildContractPack() {
     launchers: launchersFamily(),
     transport: transportFamily(),
     persist: persistFamily(),
+    storage: storageFamily(),
     redact: redactFamily(),
     cli: cliFamily(),
     stub: stubFamily(),
@@ -1471,7 +1561,7 @@ export function buildContractPack() {
       /** 取数档位（§6.2）：derive = 现算自活下来的单源，pin = 按现盘读数落表 */
       provenance: {
         derive: ["envelope", "events", "metrics", "configFields", "ports", "launchers"],
-        pin: ["transport", "persist", "redact", "cli", "stub"],
+        pin: ["transport", "persist", "storage", "redact", "cli", "stub"],
         deriveSources: [
           "packages/shared（@soforge/live-layout-shared/server）",
           "apps/live/vite.config.ts 的 input 表 + apps/console/vite.config.ts 的单入口 + apps/console/src/routes.tsx 的页面路由（入口清单的唯一来源，DEC-86）",
