@@ -451,7 +451,7 @@ docs/04 B-1 现读：「B-1f 至 B-1h 是 M2b 播出面搬迁的前置读数：�
 ### 5.3 驱动与连接
 
 - **sqlite（默认）**：`github.com/glebarez/sqlite@v1.11.0`（纯 Go：`glebarez/go-sqlite` → `modernc.org/sqlite v1.23.1`，**无 CGO / gcc**）。路径固定 `<dataDir>/events.local.sqlite`（`paths.GatewayPaths` 的 `DataDir` ＝ `<repo>/data`；`data/` 已 gitignore）。**v1 不做路径配置键**（免增路径越界收敛面）。启用时才 `MkdirAll(dataDir)`。DSN 形制 `file:<abs>?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)`；`sqlDB.SetMaxOpenConns(1)`（单写者，免 SQLITE_BUSY 抖动）；WAL 的 `-wal` / `-shm` 旁文件随 `data/` 忽略；命名沿用 `.local.` 惯例。
-- **postgres**：`gorm.io/driver/postgres@v1.6.3`（→ `pgx/v5 v5.10.0`）。DSN 来自 `secrets.local.json` 的 `databases.<dsnRef>.dsn`（新表；`IsPlaceholderValue` 同款判占位）；Go 侧新增 `contract.ResolveDsn(secrets, name)`（`present` / `missing` / `placeholder` 三态，同 `ResolveCredential` 形制），TS 侧 `shared/secrets.ts` 镜像。连接超时 5s；失败不致命（5.8）。
+- **postgres**：`gorm.io/driver/postgres@v1.6.3`（→ `pgx/v5 v5.10.0`）。DSN 来自 `secrets.local.json` 的 `databases.<dsnRef>.dsn`（新表；`IsPlaceholderValue` 同款判占位）；Go 侧新增 `contract.ResolveDsn(secrets, name)`（`present` / `missing` / `placeholder` 三态，同 `ResolveCredential` 形制），TS 侧 `shared/secrets.ts` 镜像；判定口径：缺键、非字符串或去空白后为空串都归 `missing`（`dsn-missing`），只有非空占位形态才归 `placeholder`（`dsn-placeholder`）。连接超时 5s；失败不致命（5.8）。
 - `driver` 非法值配置校验即拒；运行期只认两枚。
 - 不引：`gorm.io/datatypes`、`gorm.io/plugin/*`、任何迁移 CLI / 库。
 
@@ -462,7 +462,7 @@ docs/04 B-1 现读：「B-1f 至 B-1h 是 M2b 播出面搬迁的前置读数：�
 | 列 | 类型 | 约束 / 索引 | 说明 |
 | --- | --- | --- | --- |
 | `id` | uint64 PK autoIncrement | — | sqlite `INTEGER PRIMARY KEY AUTOINCREMENT` / PG `bigserial`（GORM 自适配） |
-| `session_id` | string(32) | NOT NULL；与 seq 联合唯一 | 本次运行的会话 id（16 字节 `crypto/rand` → 32 hex，不引 uuid 依赖） |
+| `session_id` | string(32) | NOT NULL；与 seq 联合唯一 | 本次数据源挂载周期的会话 id（16 字节 `crypto/rand` → 32 hex，不引 uuid 依赖）；源重启换新 id |
 | `seq` | int64 | NOT NULL | 信封 `seq` |
 | `ts` | int64 | NOT NULL；索引 | 信封 `ts`（事件时间 ms） |
 | `received_at` | int64 | NOT NULL | 网关收到并入库的时钟 ms |
@@ -493,7 +493,7 @@ docs/04 B-1 现读：「B-1f 至 B-1h 是 M2b 播出面搬迁的前置读数：�
 
 `text` 统一规则：`payload.text` 是非空字符串就取它；否则 `event.guard` 取 `tier`；其余 `""`。施工以 `EVENT_TYPES` 现读逐型对照；非事件的控制类帧（`ControlMessage`）不入库。
 
-**表 2 `sessions`**：`id` string(32) PK；`started_at` int64；`ended_at` *int64（NULL ＝ 运行中）；`source` string(16)（当前生效源 kind）。一次网关进程 ＝ 一个 session：storage ready 后写入，优雅关停补 `ended_at`；异常死掉留 NULL（查询按 open 呈现，不修数据）。
+**表 2 `sessions`**：`id` string(32) PK；`started_at` int64；`ended_at` *int64（NULL ＝ 运行中）；`source` string(16)（当前生效源 kind）。一次数据源挂载周期 ＝ 一个 session：storage ready 后写入首行；源重启（`RotateSession(source)`）在事务内把旧行补 `ended_at` 并插入新 32 位 hex id 行，随后新事件写新 session，避免重启后重放 `seq` 撞 `uq_events_session_seq` 而静默丢失；首次进程挂载不轮换。优雅关停补当前 session 的 `ended_at`；异常死掉留 NULL（查询按 open 呈现，不修数据）。
 
 **表 3 `schema_migrations`**：`version` int PK；`name` string；`applied_at` int64。
 
@@ -510,7 +510,7 @@ docs/04 B-1 现读：「B-1f 至 B-1h 是 M2b 播出面搬迁的前置读数：�
 | --- | --- |
 | 谁改 | 用户手改 `config/config.local.yaml` 的 `persist.enabled`（YAML 化后现盘名；旧草稿名 `config/overlay.config.local.json` 已被 DEC-84 取代），或 console `#/ops` 的「数据落库」面板切换（**2026-12-23 用户拍板「console 加开关」**；P5b 已落 **DEC-88**：`storage.save` / `storage.state` 写帧，只写 `config/config.local.yaml` 的 `persist.enabled`，不扩 `config.apply`、不热启停数据库）；live 字节冻结，零 `persist` 字面约束落在 `dist/console` |
 | 何时生效 | **重启网关**（`loadBootstrap` 时读 → 决定是否 `Open`；console 开关同样只改配置；若要热启停另立 DEC） |
-| 开启时 | `Open` → 连接（5s 超时）→ 迁移 → `ready`；只写之后的新事件；`sessions` 写一行 |
+| 开启时 | `Open` → 连接（5s 超时）→ 迁移 → `ready`；只写之后的新事件；`sessions` 写首行（源重启轮换见 §5.7） |
 | 关闭时 | 不打开、不建目录、不读驱动；`/status.storage` 为 disabled 快照；`/api/*` → 503 `storage-disabled`；**已有数据原样在盘**，再次开启后可查（新 session 追加，旧数据仍可查） |
 | 是否外显 | `persist` 在 overlay 配置里 → 随 `bootstrap.config` 出现在 `/status`；`dsnRef` 是引用名不是密钥，可外显（同 `room.idRef`）；**DSN 原文永不外显** |
 | 产物 | `dist/console` 全产物零 `persist` 字面（P5b 实读；React 生产包内部空操作属性改写为同键名 Unicode 转义，运行期属性名不变）；`dist/live` 字节保持冻结基线，但 `vendor-react-CrowJ5J7.js` 内有一处 React 内部 `persist:function(){}` 字面（原本就存在，未改），旧句「live 产物天然不含」不成立 |
@@ -523,7 +523,8 @@ docs/04 B-1 现读：「B-1f 至 B-1h 是 M2b 播出面搬迁的前置读数：�
 
 - 接入点：`internal/transport` 的 `attachSource`（`src.OnEvent → hub.BroadcastEvent` 的同一回调）：**先** `hub.BroadcastEvent(env)`，**再** `if s.sink != nil { s.sink.Enqueue(env) }`。`Enqueue` 永不阻塞：`select { case ch <- env: default: dropped.Add(1) }`（原子计数）。
 - 解耦：`transport` 定义窄接口（`EventSink { Enqueue(…) }` + `Status()`），`eventstore.Store` 实现；`transport` 不 import `eventstore`（cmd 里组装注入）；`eventstore` 不 import `hub` / `transport`（同 `internal/persist` 的既有纪律）。
-- 队列与批写：容量 **1024**（常量；`WithQueueSize(n)` 供测试注入）；worker goroutine 每 500ms 或攒够 **64** 行 flush 一次（64×10 参数 < 999 旧 SQLite 变量上限，留余量）；写用 `db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 64)`。
+- 队列与批写：容量 **1024**（常量；`WithQueueSize(n)` 供测试注入）；worker goroutine 每 500ms 或攒够 **64** 行 flush 一次（64×10 参数 < 999 旧 SQLite 变量上限，留余量）；写用 `db.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 64)`；`res.RowsAffected < len(rows)` 时把跳过行计入 `dropped`，仅当 `RowsAffected > 0` 时更新 `lastWriteTs`；同 session 重复 `(session_id, seq)` 仍幂等不重插。
+- 数据源重启与会话轮换：`transport.restartSource` 在旧源 `Stop` 后、新源 `attachSource` 前，经窄可选接口 `interface{ RotateSession(string) }`（`transport` 不 import `eventstore`）调用一次 `RotateSession(src.Kind())`；首次进程挂载不调用。`RotateSession` 事务内把旧 session 行补 `ended_at=now` 并插入新 32 位 hex id 行，提交成功后再切内存 `sessionID`；`Enqueue` / `finish` 对 `sessionID` 同步。事务失败保留旧 session 继续运行并记日志，不阻塞网关；disabled / unavailable 为 no-op。
 - 失败：一次 flush 报错 → `writeErrors++`、`lastErrorCode = "write-failed"`、`state = degraded`（继续处理后续批，不重试同一批——免毒批死循环；失败批的行计入 `dropped`）。
 - 关闭排水：`Close(ctx)`（网关优雅关停时调）：关队列 → worker 排空（最多 2s）→ 写 `sessions.ended_at` → 关 DB。
 - 可观测：`dropped` / `writeErrors` 是 `/status.storage` 常态字段；日志首丢一条、此后每 100 条一条 warn，不刷屏。
@@ -564,7 +565,7 @@ docs/04 B-1 现读：「B-1f 至 B-1h 是 M2b 播出面搬迁的前置读数：�
 
 ### 5.12 测试策略
 
-- **sqlite 真集成**（`internal/eventstore/eventstore_test.go`，`t.TempDir()`）：open → migrate → 写 11 型样本 → 查（filter / since / until / limit / before 游标 / type csv / actor / session）；`schema_migrations` 记 version 1；重开同库幂等（不重复迁移、不丢数据）；重复 `(session_id, seq)` OnConflict 不重复入库；session start / end；`Close` 排水（入队后立即 Close，行落盘）。
+- **sqlite 真集成**（`internal/eventstore/eventstore_test.go`，`t.TempDir()`）：open → migrate → 写 11 型样本 → 查（filter / since / until / limit / before 游标 / type csv / actor / session）；`schema_migrations` 记 version 1；重开同库幂等（不重复迁移、不丢数据）；重复 `(session_id, seq)` OnConflict 不重复入库；session start / end；`Close` 排水（入队后立即 Close，行落盘）；数据源重启回归：`TestRotateSessionEndsOldAndPersistsRestartedSeq`（旧行补 `ended_at`、新 session 行出现、重放 seq 仍落库且 `dropped=0`）、`TestDuplicateSeqCountsDroppedAndKeepsLastWriteTs`（同 session 重复 seq 计入 `dropped` 且不推进 `lastWriteTs`）、`TestRotateSessionNoOpWhenDisabledOrUnavailable`、`TestRotateSessionFailureKeepsOldSessionAndLogs`；transport 集成 `TestSourceRestartRotatesEventSession` 与 `TestConfigWritesSerializeThemeAndStorage`。
 - **失败 / 背压**：`WithQueueSize(1)` + 未起 worker 时连续 Enqueue → `dropped` 递增且调用不阻塞（计时断言）；坏 DB（关闭句柄 / 只读目录）→ `writeErrors`↑、`state = degraded`、Enqueue 仍不阻塞；迁移失败注入 → `unavailable`。
 - **状态面**：`/status.storage` 键形与顺序（Go transport 单测）+ disabled / ready 快照。
 - **API handler**：`httptest` 臂（分页游标、过滤、400 各参数、503 disabled / unavailable、404 known、CORS 三臂：允许 / 拒 / 无 Origin）+ 至少一条真 socket 臂（放 Go 侧，与 `internal/transport` 现有真 socket 先例一致）。
