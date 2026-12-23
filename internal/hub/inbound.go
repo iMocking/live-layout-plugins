@@ -1,0 +1,670 @@
+// 入站处理（对应 apps/gateway/src/hub.ts 的 handleInbound / admitWriteOrigin /
+// pushRundownState / applyHello，REQ-24 / REQ-47 / AC-A-54 / DEC-51 / DEC-61～DEC-64）
+//
+// 三条贯穿全文件的判据：
+//  1. **永不抛**：一切畸形都是计数，断线属于传输层（REQ-24 / DEC-12）。
+//  2. **写帧的来源门槛在派发之前**：`admitWriteOrigin` 返回 false 时直接出帧，
+//     不得再触碰 api；四枚帧种各计各的 origin 计数（DEC-51 第 4 项）。
+//  3. **清单文本不进广播**：`rundown.state` 只走 SendDirect（不 remember、不 fanout）。
+//
+// 锁纪律：Hub 锁**绝不跨 api 调用持有**（现盘 `api.applyConfig` 的 restartSource 那条腿会
+// 回头调 `hub.broadcastEvent`，持锁调用就是自锁死）。api 调用经 h.throughAPI 放开锁执行，
+// 因此跨连接的入站处理允许交错；同一连接应由传输层串行投递（与 JS 的单线程事件循环同形）。
+package hub
+
+import (
+	"github.com/iMocking/live-layout-plugins/internal/contract"
+	"github.com/iMocking/live-layout-plugins/internal/redact"
+)
+
+// 四枚上行写帧的帧种名（帧种同时决定日志层名与原因码前缀，一处对齐）。
+const (
+	FrameConfig  = "config"
+	FrameRundown = "rundown"
+	FrameFilter  = "filter"
+	FrameTheme   = "theme"
+)
+
+// frameLabel 对应 FRAME_LABEL：拒绝文案里的帧种名（日志与状态面都只到这里为止，
+// 载荷正文一律不进）。
+func frameLabel(kind string) string {
+	switch kind {
+	case FrameConfig:
+		return "配置"
+	case FrameRundown:
+		return "清单"
+	case FrameFilter:
+		return "名单"
+	case FrameTheme:
+		return "主题"
+	default:
+		return kind
+	}
+}
+
+// 入站判定的九种结局（对应 InboundOutcome 的 kind 全集）。
+const (
+	OutcomeHello        = "hello"
+	OutcomeSnapshotSent = "snapshot-sent"
+	OutcomeConfig       = "config"
+	OutcomeRundown      = "rundown"
+	OutcomeFilterAppend = "filter-append"
+	OutcomeTheme        = "theme"
+	OutcomePin          = "pin"
+	OutcomeIgnored      = "ignored"
+	OutcomeMalformed    = "malformed"
+)
+
+// Outcome 是 HandleInbound 的判定结果（永不抛错，故无 error 返回）。
+//
+// 各字段的可观测面与 TS 一致：`Reason` 服务 ignored / malformed，`OK` 服务四枚写帧与 pin，
+// `ReasonCode` 服务 rundown / filter-append / theme 三枚（值域含 `origin` / `api-missing` /
+// 由 api 给出的业务拒因），`Seq` 只在 snapshot-sent 有意义。
+type Outcome struct {
+	Kind       string
+	Reason     string
+	OK         bool
+	ReasonCode string
+	Seq        int
+}
+
+// InboundAPI 是 hub 需要的入站能力（对应 InboundApi）。
+//
+// **接线约定（Go 侧新增，TS 用 `typeof api.x === "function"` 表达）**：返回值整体为 `nil`
+// 即「这一条腿没接线」。据此：
+//   - ApplyConfig(nil)  → 计进 configRejected，noteError("config-api-missing")
+//   - Pin(nil)          → 计进 pinsUnknownRef，noteError("pin-api-missing")
+//   - RundownDoc(nil)   → 握手时**静默跳过** rundown.state（TS 明写：不记 lastError）
+//   - SaveRundown(nil)  → rundownRejected + noteError("rundown-api-missing")
+//   - AppendFilterLine(nil) → filterRejected + noteError("filter-api-missing")
+//   - ThemeState(nil)   → 握手时静默跳过 theme.state 帧
+//   - SaveTheme(nil)    → themeRejected + noteError("theme-api-missing")
+//
+// 返回对象的键序不要求有序（hub 只读字段），但**要进广播/单播的值必须原样回传**：
+// 主题广播的 `theme` / `config`、清单单播的 `doc` 三块是逐键搬上线的。
+type InboundAPI interface {
+	// ApplyConfig 校验并热改生效值（不写盘，见规格 §4.4）。
+	// 返回 `{ok, changed, restartSource, issues}`；patch 保留原始 JSON 形态
+	// ——现盘 `validatePatch` 对「补丁不是对象」给的是 `patch/type` 一条 issue，
+	// 收成 *Object 会把这条判定吃掉，故这里必须是 *Value。
+	ApplyConfig(patch *contract.Value) *contract.Object
+	// Pin 翻牌：`{ok:true, envelope}` | `{ok:false, reason}`（现盘由 Hub.BuildPin 实现）。
+	Pin(refID string) *contract.Object
+	// RundownDoc 现读在盘清单（磁盘是唯一真相）：`{ok, doc, reasonCode, detail}`。
+	RundownDoc() *contract.Object
+	// SaveRundown 整表替换 + rev 冲突判定 + 原子写盘（路径不进载荷）。
+	SaveRundown(rev, items *contract.Value) *contract.Object
+	// AppendFilterLine 往当前生效名单追加一行，随后重读名单。
+	AppendFilterLine(line *contract.Value) *contract.Object
+	// ThemeState 当前生效主题：`{rev, theme, config}`。
+	ThemeState() *contract.Object
+	// SaveTheme 校验 → 落盘 → 新状态；成功由 Hub 广播，失败由 Hub 单播回执。
+	SaveTheme(theme *contract.Value) *contract.Object
+}
+
+// throughAPI 在**放开 Hub 锁**的前提下执行一次入站 api 调用（见文件头锁纪律）。
+func (h *Hub) throughAPI(call func()) {
+	h.mu.Unlock()
+	defer h.mu.Lock()
+	call()
+}
+
+/* ---------------- 入站 ---------------- */
+
+// HandleInbound 处理一条入站消息。api 传 nil 时回落到 Options.API。
+func (h *Hub) HandleInbound(clientID int, raw string, api InboundAPI) Outcome {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if api == nil {
+		api = h.opts.API
+	}
+	client := h.clients[clientID]
+	if client == nil {
+		return Outcome{Kind: OutcomeIgnored, Reason: "client-gone"}
+	}
+	client.MarkSeen(h.now())
+
+	parsed, parseErr := contract.Parse(raw)
+	if parseErr != nil {
+		h.counters.InboundMalformedJson += 1
+		h.noteErrorLocked("inbound-json", errMessage(parseErr))
+		h.log.Warn("transport.ws", "入站消息不是合法 JSON，已忽略",
+			logFields("clientId", clientID, "bytes", len(raw)))
+		return Outcome{Kind: OutcomeMalformed, Reason: "not-json"}
+	}
+
+	verdict := contract.ClassifyEnvelope(parsed)
+	if !verdict.Accepted {
+		switch verdict.Reason {
+		case contract.ReasonUnsupportedVersion:
+			h.counters.IgnoredBadVersion += 1
+		case contract.ReasonUnknownType:
+			h.counters.InboundUnknownType += 1
+		default:
+			h.counters.InboundMalformedJson += 1
+		}
+		h.log.Warn("transport.ws", "入站 envelope 被忽略（"+verdict.Reason+"）",
+			logFields("clientId", clientID, "detail", verdict.Detail))
+		return Outcome{Kind: OutcomeIgnored, Reason: verdict.Reason}
+	}
+
+	envelope := verdict.Envelope
+	switch envelope.Get("type").StringOr("") {
+	case "session.hello":
+		return h.applyHelloLocked(client, envelope, api)
+
+	case "config.apply":
+		// 来源门槛见 admitWriteOriginLocked（四条写帧共用同一条判定，计数按帧种分列）
+		if !h.admitWriteOriginLocked(client, FrameConfig) {
+			return Outcome{Kind: OutcomeConfig, OK: false}
+		}
+		patch := envelope.Get("payload").Get("patch")
+		if !isPresent(patch) || patch.IsNull() {
+			patch = contract.ObjectValue(contract.NewObject()) // TS: `payload.patch ?? {}`
+		}
+		var result *contract.Object
+		if api == nil {
+			result = nil
+		} else {
+			h.throughAPI(func() { result = api.ApplyConfig(patch) })
+		}
+		if result == nil {
+			h.counters.ConfigRejected += 1
+			h.noteErrorLocked("config-api-missing", apiMissing("applyConfig", "配置热改通道"))
+			h.log.Warn("config", "补丁被拒绝：热改通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeConfig, OK: false}
+		}
+		if result.Get("ok").IsBool() && result.Get("ok").Bool {
+			h.counters.ConfigApplied += 1
+			if jsTruthy(patch.Get("filter")) {
+				h.counters.FilterReloaded += 1
+			}
+			h.log.Info("config", "热加载已应用", logFields(
+				"clientId", clientID,
+				"changed", joinStrings(result.Get("changed")),
+				"restartSource", result.Get("restartSource").IsBool() && result.Get("restartSource").Bool,
+			))
+			return Outcome{Kind: OutcomeConfig, OK: true}
+		}
+		h.counters.ConfigRejected += 1
+		paths := joinIssuePaths(result.Get("issues"))
+		h.noteErrorLocked("config-apply", paths)
+		h.log.Warn("config", "补丁被拒绝", logFields("clientId", clientID, "fields", paths))
+		return Outcome{Kind: OutcomeConfig, OK: false}
+
+	/* ---------------- 本机层写帧（DEC-51） ---------------- */
+
+	case "rundown.save":
+		payload := envelope.Get("payload")
+		// 被来源拒时**不发下行帧**：那条连接没资格拿到清单文本，回一份权威状态等于把内容送给它
+		if !h.admitWriteOriginLocked(client, FrameRundown) {
+			return Outcome{Kind: OutcomeRundown, OK: false, ReasonCode: "origin"}
+		}
+		if api == nil {
+			h.counters.RundownRejected += 1
+			h.noteErrorLocked("rundown-api-missing", apiMissing("saveRundown", "写盘通道"))
+			h.log.Warn("rundown", "清单保存被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeRundown, OK: false, ReasonCode: "api-missing"}
+		}
+		var result *contract.Object
+		rev := payload.Get("rev")
+		items := payload.Get("items")
+		h.throughAPI(func() { result = api.SaveRundown(rev, items) })
+		if result == nil {
+			// TS 面已是必填，只剩非 TS 调用方漏接线：一次保存请求确实没被满足，
+			// 计进拒绝并给独立原因码
+			h.counters.RundownRejected += 1
+			h.noteErrorLocked("rundown-api-missing", apiMissing("saveRundown", "写盘通道"))
+			h.log.Warn("rundown", "清单保存被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeRundown, OK: false, ReasonCode: "api-missing"}
+		}
+		doc := result.Get("doc").ObjOrNil()
+		if doc == nil {
+			doc = contract.NewObject()
+		}
+		if result.Get("ok").IsBool() && result.Get("ok").Bool {
+			h.counters.RundownSaved += 1
+			h.log.Info("rundown", "当日计划已落盘", logFields(
+				"clientId", clientID,
+				"rev", doc.Get("rev"),
+				"items", lengthOf(doc.Get("items")),
+			))
+			h.pushRundownStateLocked(client, doc, "")
+			return Outcome{Kind: OutcomeRundown, OK: true}
+		}
+		h.counters.RundownRejected += 1
+		reasonCode := result.Get("reasonCode").StringOr("")
+		// detail 里只有数值与原因码：环节名 / 备注属本机层正文，不得经 lastError 进状态端点
+		detail := result.Get("detail")
+		noteDetail := reasonCode
+		if isPresent(detail) && !detail.IsNull() {
+			noteDetail = detail.StringOr(contract.JsString(detail))
+		}
+		h.noteErrorLocked("rundown-"+reasonCode, noteDetail)
+		h.log.Warn("rundown", "清单保存被拒绝", logFields("clientId", clientID, "reasonCode", reasonCode))
+		// 来源已过门槛：被拒也回一份**在盘**权威状态，rev 冲突没有别的收敛通道
+		h.pushRundownStateLocked(client, doc, reasonCode)
+		return Outcome{Kind: OutcomeRundown, OK: false, ReasonCode: reasonCode}
+
+	case "filter.append":
+		line := envelope.Get("payload").Get("line")
+		if !h.admitWriteOriginLocked(client, FrameFilter) {
+			return Outcome{Kind: OutcomeFilterAppend, OK: false, ReasonCode: "origin"}
+		}
+		if api == nil {
+			h.counters.FilterRejected += 1
+			h.noteErrorLocked("filter-api-missing", apiMissing("appendFilterLine", "名单写盘通道"))
+			h.log.Warn("filter", "名单追加被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeFilterAppend, OK: false, ReasonCode: "api-missing"}
+		}
+		var result *contract.Object
+		h.throughAPI(func() { result = api.AppendFilterLine(line) })
+		if result == nil {
+			h.counters.FilterRejected += 1
+			h.noteErrorLocked("filter-api-missing", apiMissing("appendFilterLine", "名单写盘通道"))
+			h.log.Warn("filter", "名单追加被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeFilterAppend, OK: false, ReasonCode: "api-missing"}
+		}
+		// 与 config.apply 同形制：**没有回执帧**。成败靠 /status 的 filter 读数（api 侧已重读名单）
+		// 加下面这两条计数体现 —— 追加成功即等于生效，不需要再向页面证明一次。
+		if result.Get("ok").IsBool() && result.Get("ok").Bool {
+			h.counters.FilterAppended += 1
+			h.log.Info("filter", "名单已追加并重读", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeFilterAppend, OK: true}
+		}
+		h.counters.FilterRejected += 1
+		reasonCode := result.Get("reasonCode").StringOr("")
+		// 同样只报数值与原因码：名单行就是弹幕关键词，常常是观众昵称（REQ-34）
+		detail := result.Get("detail")
+		noteDetail := reasonCode
+		if isPresent(detail) && !detail.IsNull() {
+			noteDetail = detail.StringOr(contract.JsString(detail))
+		}
+		h.noteErrorLocked("filter-"+reasonCode, noteDetail)
+		h.log.Warn("filter", "名单追加被拒绝", logFields("clientId", clientID, "reasonCode", reasonCode))
+		return Outcome{Kind: OutcomeFilterAppend, OK: false, ReasonCode: reasonCode}
+
+	/* ---------------- 主题保存（DEC-61～DEC-64） ---------------- */
+
+	case "theme.save":
+		themeVal := envelope.Get("payload").Get("theme")
+		// 与其余写帧同一条来源门槛；被拒时不发下行帧（与 rundown 同理由）
+		if !h.admitWriteOriginLocked(client, FrameTheme) {
+			return Outcome{Kind: OutcomeTheme, OK: false, ReasonCode: "origin"}
+		}
+		if api == nil {
+			h.counters.ThemeRejected += 1
+			h.noteErrorLocked("theme-api-missing", apiMissing("saveTheme", "主题写盘通道"))
+			h.log.Warn("theme", "主题保存被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeTheme, OK: false, ReasonCode: "api-missing"}
+		}
+		var result *contract.Object
+		h.throughAPI(func() { result = api.SaveTheme(themeVal) })
+		if result == nil {
+			h.counters.ThemeRejected += 1
+			h.noteErrorLocked("theme-api-missing", apiMissing("saveTheme", "主题写盘通道"))
+			h.log.Warn("theme", "主题保存被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeTheme, OK: false, ReasonCode: "api-missing"}
+		}
+		state := result.Get("state").ObjOrNil()
+		if result.Get("ok").IsBool() && result.Get("ok").Bool && state != nil {
+			h.counters.ThemeSaved += 1
+			h.log.Info("theme", "主题已保存并广播", logFields(
+				"clientId", clientID, "rev", state.Get("rev")))
+			broadcast := contract.NewObject()
+			broadcast.SetIf("rev", state.Get("rev"))
+			broadcast.SetIf("theme", state.Get("theme"))
+			// TS: `if (result.state.config !== undefined) broadcast.config = ...`
+			// —— 显式 null 也算「有值」，照上；只有缺键才不落键
+			broadcast.SetIf("config", state.Get("config"))
+			h.counters.ThemeStatesSent += 1
+			h.broadcastControlLocked("theme.state", broadcast)
+			return Outcome{Kind: OutcomeTheme, OK: true}
+		}
+		h.counters.ThemeRejected += 1
+		issues := result.Get("issues")
+		reasonCode := result.Get("reasonCode").StringOr("")
+		paths := joinIssuePaths(issues)
+		noteCode := "theme-" + reasonCode
+		noteDetail := paths
+		if noteDetail == "" {
+			noteDetail = reasonCode
+		}
+		h.noteErrorLocked(noteCode, noteDetail)
+		h.log.Warn("theme", "主题保存被拒绝", logFields(
+			"clientId", clientID, "reasonCode", reasonCode, "fields", paths))
+		// 来源已过门槛：被拒也单播回**当前生效**状态 + 原因码 + 字段路径，编辑器据此回滚显示
+		if api != nil {
+			var current *contract.Object
+			h.throughAPI(func() { current = api.ThemeState() })
+			if current != nil {
+				ack := contract.NewObject()
+				ack.SetIf("rev", current.Get("rev"))
+				ack.SetIf("theme", current.Get("theme"))
+				ack.Set("reasonCode", contract.Str(reasonCode))
+				ack.Set("issues", issueObjects(issues))
+				ack.SetIf("config", current.Get("config"))
+				h.counters.ThemeStatesSent += 1
+				h.sendDirectLocked(client, "theme.state", ack, client.Seq()+1)
+			}
+		}
+		return Outcome{Kind: OutcomeTheme, OK: false, ReasonCode: reasonCode}
+
+	case "action.pin":
+		refID := ""
+		if v := envelope.Get("payload").Get("refId"); isPresent(v) && !v.IsNull() {
+			refID = contract.JsString(v)
+		}
+		var pinned *contract.Object
+		if api == nil {
+			h.counters.PinsUnknownRef += 1
+			h.noteErrorLocked("pin-api-missing", apiMissing("pin", "翻牌通道"))
+			h.log.Warn("pin", "翻牌被忽略", logFields("clientId", clientID, "refId", refID))
+			return Outcome{Kind: OutcomePin, OK: false}
+		}
+		h.throughAPI(func() { pinned = api.Pin(refID) })
+		if pinned == nil {
+			h.counters.PinsUnknownRef += 1
+			h.noteErrorLocked("pin-api-missing", apiMissing("pin", "翻牌通道"))
+			h.log.Warn("pin", "翻牌被忽略", logFields("clientId", clientID, "refId", refID))
+			return Outcome{Kind: OutcomePin, OK: false}
+		}
+		if pinned.Get("ok").IsBool() && pinned.Get("ok").Bool {
+			h.counters.PinsApplied += 1
+			h.lastPin = &pinRecord{refID: refID, ts: h.now(), busSeq: h.busSeq}
+			h.log.Info("pin", "翻牌已广播", logFields("clientId", clientID, "refId", refID))
+			envelopeVal := pinned.Get("envelope")
+			if env := envelopeVal.ObjOrNil(); env != nil {
+				h.broadcastEventLocked(env)
+			}
+			return Outcome{Kind: OutcomePin, OK: true}
+		}
+		h.counters.PinsUnknownRef += 1
+		reason := pinned.Get("reason").StringOr("")
+		h.noteErrorLocked("pin-unknown-ref", reason)
+		h.log.Warn("pin", "翻牌被忽略", logFields("clientId", clientID, "refId", refID, "detail", reason))
+		return Outcome{Kind: OutcomePin, OK: false}
+	}
+
+	// 其余已知 type 都是下行方向；上行发过来不算错误，只计数并保持连接（REQ-24）
+	h.counters.InboundUnknownType += 1
+	h.log.Warn("transport.ws", "收到方向不符的已知类型，已忽略",
+		logFields("clientId", clientID, "type", envelope.Get("type")))
+	return Outcome{Kind: OutcomeIgnored, Reason: "wrong-direction"}
+}
+
+// admitWriteOriginLocked 是四条写帧共用的**帧级**来源门槛（REQ-47 / AC-A-54 的复用面）：
+// 名单经必填的 `GetConfigOrigins` 注入，缺 `Origin` 头仍按放行（本机脚本面，DEC-37 更新段
+// 定的边界不改）。拒绝只计本帧种的 origin 计数（DEC-51 第 4 项），并且**不动连接** ——
+// 握手期直拒会连带改掉 REQ-23 的三档视图与未声明连接预算，那正是被驳回的形制。
+// 返回 false 时调用方必须直接出帧，不得再触碰 api。
+func (h *Hub) admitWriteOriginLocked(client *Client, kind string) bool {
+	origins, wired := h.configOriginsLocked()
+	if !wired {
+		// 名单未接线：TS 面已被**必填**的 `getConfigOrigins` 挡住，这里只剩非 TS 调用方
+		// （脚本 / 未来的第二个入口）。宁可整帧拒并给一条**独立原因码**，也不退回一份少了
+		// 「网关自托管源」的静态名单 —— 那种静默小名单让同源页面写不进配置，还只表现为计数。
+		h.counters.bumpOrigin(kind)
+		h.noteErrorLocked(kind+"-origin-unwired", "来源名单未接线：构造 Hub 时没给 getConfigOrigins")
+		h.log.Warn(kind, frameLabel(kind)+"写准入的名单未接线，整帧已拒", logFields("clientId", client.ID))
+		return false
+	}
+	if !configWriteAllowed(client.Origin, client.HasOrigin, origins) {
+		h.counters.bumpOrigin(kind)
+		shown := "(空)"
+		if client.HasOrigin {
+			shown = client.Origin
+		}
+		// 先脱敏再截断（顺序是有意的，反证见 test/gateway-redact.test.mjs）：Origin 是客户端
+		// 自填的头，验收棒实测一枚凭据形态的头让 `findLeaks` 在 /status 的 detail 上报
+		// secret-key / high-entropy / room-id-shape 三类命中；而**先截后脱**会把高熵串切成
+		// 不足 28 位的残片，脱敏层与审计器双双认不出来，原值前缀却照样留在状态端点里。
+		// 先脱后截的最坏情况只是占位吃掉预算 —— 损失可读性，不损失安全性。
+		h.noteErrorLocked(kind+"-origin", redact.TruncateScrubbed(shown, originDetailMaxChars))
+		h.log.Warn(kind, frameLabel(kind)+"来源不在本机白名单，整帧已拒", logFields(
+			"clientId", client.ID,
+			"origin", shown,
+			"allowed", len(origins),
+		))
+		return false
+	}
+	return true
+}
+
+// configOriginsLocked 取来源名单；第二个返回值 false = 未接线（Options.GetConfigOrigins 缺失）。
+// 判定谓词 `configWriteAllowed` 在本包内复刻（规格 §1.2 把 loopback 归给传输层，hub 不得反向
+// import）：语义只有两句 —— 没有 Origin 头 = 不是浏览器 = 放行；有则整串精确匹配白名单。
+func (h *Hub) configOriginsLocked() ([]string, bool) {
+	if h.opts.GetConfigOrigins == nil {
+		return nil, false
+	}
+	return h.opts.GetConfigOrigins(), true
+}
+
+// configWriteAllowed 对应 loopback.ts 的同名函数（帧级来源判定）。
+// `hasOrigin == false` 表「握手帧没有 Origin 头」，与 TS 的 null / undefined 同义 → 放行。
+func configWriteAllowed(origin string, hasOrigin bool, origins []string) bool {
+	if !hasOrigin {
+		return true
+	}
+	return contract.ContainsAny(origins, origin)
+}
+
+// pushRundownStateLocked 单播一条 `rundown.state`（DEC-51 第 2 项的硬边界）：走 SendDirect
+// 因此**不进环形缓冲**，于是既不会推给别的连接，也不会被后来接入的 overlay 连接从快照里翻出来。
+// seq 取 `client.seq + 1`，与握手补发的快照同一条「连接内单调递增」口径。
+func (h *Hub) pushRundownStateLocked(client *Client, doc *contract.Object, reasonCode string) {
+	if doc == nil {
+		doc = contract.NewObject()
+	}
+	payload := contract.NewObject()
+	// 键序 = TS 字面量 {rev, items, savedTs}（注意与落盘文档的 {rev, savedTs, items} 不同序）
+	payload.SetIf("rev", doc.Get("rev"))
+	payload.SetIf("items", doc.Get("items"))
+	payload.SetIf("savedTs", doc.Get("savedTs"))
+	if reasonCode != "" {
+		payload.Set("reasonCode", contract.Str(reasonCode))
+	}
+	h.counters.RundownStatesSent += 1
+	h.sendDirectLocked(client, "rundown.state", payload, client.Seq()+1)
+}
+
+// applyHelloLocked 对应 applyHello：视图声明 + 版本容错 + 同视图替换 + 三条补发帧。
+func (h *Hub) applyHelloLocked(client *Client, envelope *contract.Object, api InboundAPI) Outcome {
+	payload := envelope.Get("payload")
+	viewVal := payload.Get("view")
+	view := ""
+	if v, ok := viewVal.Text(); ok && contract.ContainsAny(contract.ViewKinds, v) {
+		view = v
+	}
+	var declaredVersion *float64
+	if v := payload.Get("v"); v.IsFiniteNumber() {
+		val := v.Num
+		declaredVersion = &val
+	}
+
+	if view == "" {
+		h.counters.HelloMissing += 1
+		h.noteErrorLocked("hello-view",
+			"session.hello 的 view 不是 "+contract.JoinSlash(contract.ViewKinds))
+		h.log.Warn("transport.ws", "握手的 view 无法识别，按未声明处理", logFields("clientId", client.ID))
+	} else {
+		delete(h.anonymous, client.ID)
+		client.setView(view)
+		h.enforceViewBudget(client, view)
+	}
+
+	// 高于支持表的声明版本：连接继续服务，只计数（REQ-24「忽略并保持可用」）
+	if declaredVersion != nil && !supportedVersion(*declaredVersion) {
+		h.counters.HelloUnsupportedVersion += 1
+		h.log.Warn("transport.ws", "客户端声明了不受支持的契约版本，网关继续服务", logFields(
+			"clientId", client.ID,
+			"declaredVersion", *declaredVersion,
+			"supported", joinSupportedVersions(),
+		))
+	}
+	client.setDeclaredVersion(declaredVersion)
+	client.setHelloTs(h.now())
+
+	snapshotSeq := client.Seq() + 1
+	snapshot := h.snapshotPayloadLocked(snapshotSeq)
+	h.sendDirectLocked(client, "session.snapshot", snapshot, snapshotSeq)
+
+	// 主题状态：所有视图握手都补一条 `theme.state`（上屏面在渲染前要拿到当前主题）。
+	// 与快照同口径走 SendDirect、seq 紧接快照；旧夹具的 api 没接 themeState 时跳过。
+	if api != nil {
+		var state *contract.Object
+		h.throughAPI(func() { state = api.ThemeState() })
+		if state != nil {
+			themePayload := contract.NewObject()
+			themePayload.SetIf("rev", state.Get("rev"))
+			themePayload.SetIf("theme", state.Get("theme"))
+			themePayload.SetIf("config", state.Get("config"))
+			h.counters.ThemeStatesSent += 1
+			h.sendDirectLocked(client, "theme.state", themePayload, client.Seq()+1)
+		}
+	}
+
+	// ops 握手后再补一条 rundown.state（DEC-51 定稿第 2 项：下行只给这一条 ops 连接，绝不广播、
+	// 绝不进环形缓冲）。overlay 永远拿不到 —— 清单文本进观众可见层的通路就断在这里。
+	// 这里**不套来源门槛**：来源名单管的是「改得动本机配置」，而 ops 本就是本机操作者界面，
+	// 「能改」不等于「能看到自己的」；跨源连接能读到在盘清单已被判可接受（写仍被拒）。
+	// api 未接 rundownDoc 时**不记 lastError**：握手本身已成功，把一次能力缺口的静默跳过
+	// 写进 lastError 会顶掉真正待排障的那条记录；`/status` 上它表现为 `hub.lastError` 的
+	// 同层缺席 + `counters.rundownStatesSent` 恒 0（save 那一腿则计进 rundownRejected）。
+	if view == "ops" && api != nil {
+		var current *contract.Object
+		h.throughAPI(func() { current = api.RundownDoc() })
+		if current != nil {
+			doc := current.Get("doc").ObjOrNil()
+			if doc == nil {
+				doc = contract.NewObject()
+			}
+			reasonCode := ""
+			if !(current.Get("ok").IsBool() && current.Get("ok").Bool) {
+				reasonCode = current.Get("reasonCode").StringOr("")
+			}
+			h.pushRundownStateLocked(client, doc, reasonCode)
+		}
+	}
+
+	eventsVal := snapshot.Get("events")
+	h.log.Info("transport.ws", "握手完成并补发快照", logFields(
+		"clientId", client.ID,
+		"view", orUnannounced(view),
+		"declaredVersion", orNone(declaredVersion),
+		"snapshotSeq", snapshotSeq,
+		"events", lengthOf(eventsVal),
+	))
+	return Outcome{Kind: OutcomeSnapshotSent, Seq: snapshotSeq}
+}
+
+/* ---------------- api 结果的读值小工具 ---------------- */
+
+func apiMissing(method, channel string) string {
+	return "入站 API 未接 " + method + "：" + channel + "没有接线"
+}
+
+func supportedVersion(v float64) bool {
+	for _, allowed := range contract.SupportedEnvelopeVersions {
+		if v == allowed {
+			return true
+		}
+	}
+	return false
+}
+
+func joinSupportedVersions() string {
+	parts := make([]string, 0, len(contract.SupportedEnvelopeVersions))
+	for _, v := range contract.SupportedEnvelopeVersions {
+		parts = append(parts, contract.FormatNumber(v))
+	}
+	return joinComma(parts)
+}
+
+func joinComma(parts []string) string {
+	out := ""
+	for i, part := range parts {
+		if i > 0 {
+			out += ","
+		}
+		out += part
+	}
+	return out
+}
+
+// joinStrings 复刻 `(result.changed ?? []).join(",")`：非字符串元素走 JS 的 String()。
+func joinStrings(arr *contract.Value) *contract.Value {
+	if arr == nil || !arr.IsArray() {
+		return contract.Str("")
+	}
+	parts := make([]string, 0, len(arr.Arr))
+	for _, item := range arr.Arr {
+		parts = append(parts, contract.JsString(item))
+	}
+	return contract.Str(joinComma(parts))
+}
+
+// joinIssuePaths 复刻 `(result.issues ?? []).map((i) => i.path).join(",")`。
+// 注意 TS 取的是 issue 对象的 `path` 键；非字符串按 String() 折。
+func joinIssuePaths(arr *contract.Value) string {
+	if arr == nil || !arr.IsArray() {
+		return ""
+	}
+	parts := make([]string, 0, len(arr.Arr))
+	for _, item := range arr.Arr {
+		parts = append(parts, contract.JsString(item.Get("path")))
+	}
+	return joinComma(parts)
+}
+
+// issueObjects 复刻 `issues.map((i) => ({path: i.path, message: i.message ?? ""}))`
+// —— 键序 path, message；message 缺省或 null 落空串（`??` 只对 undefined 生效，
+// 显式 null 在 TS 里会得到 null，这里按 TS 的 `?? ""` 同样把 null 折成空串，因为
+// 现盘 ConfigIssue.message 是可选**字符串**，写不出 null）。
+func issueObjects(arr *contract.Value) *contract.Value {
+	items := []*contract.Value{}
+	if arr != nil && arr.IsArray() {
+		for _, item := range arr.Arr {
+			message := ""
+			if v := item.Get("message"); isPresent(v) && !v.IsNull() {
+				message = contract.JsString(v)
+			}
+			items = append(items, contract.ObjectValue(contract.ObjectOf(
+				"path", contract.JsString(item.Get("path")),
+				"message", message,
+			)))
+		}
+	}
+	return contract.Array(items...)
+}
+
+// lengthOf 复刻 `.length`：数组按元素数，字符串按 UTF-16 码元数，其余返回 missing
+// （TS 里 undefined 的键不会进 JSON 记录）。
+func lengthOf(v *contract.Value) *contract.Value {
+	if v == nil {
+		return contract.Missing()
+	}
+	switch v.Kind {
+	case contract.KindArray:
+		return contract.Int(len(v.Arr))
+	case contract.KindString:
+		return contract.Int(contract.JsLen(v.Str))
+	default:
+		return contract.Missing()
+	}
+}
+
+func orUnannounced(view string) string {
+	if view == "" {
+		return "unannounced"
+	}
+	return view
+}
+
+func orNone(v *float64) *contract.Value {
+	if v == nil {
+		return contract.Str("none")
+	}
+	return contract.Num(*v)
+}

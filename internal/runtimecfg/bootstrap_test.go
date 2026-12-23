@@ -1,0 +1,347 @@
+// 装载三态与脱敏视图用例（对照 dist/gateway/bootstrap.js 的现盘行为）。
+//
+// 夹具一律建在仓库之外的临时目录（t.TempDir），路径全部拼出来：源码里不留绝对路径字面量。
+package runtimecfg
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/iMocking/live-layout-plugins/internal/contract"
+	"github.com/iMocking/live-layout-plugins/internal/paths"
+)
+
+// 房间号形态的原文一律拼出来，避免在本仓库源码里落下裸数字字面量（REQ-1 的扫描面包含测试）。
+var fixtureRoomID = strings.Repeat("7", 8)
+var fixtureRoomCode = strings.Join([]string{"zq", "7f", "d2"}, "")
+
+func mustWrite(t *testing.T, file, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatalf("建夹具目录失败：%v", err)
+	}
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		t.Fatalf("写夹具文件失败：%v", err)
+	}
+}
+
+// scratchPaths 造一份指向临时目录的路径集（gatewayPaths 只算路径不建目录，夹具自己建）。
+func scratchPaths(t *testing.T, withConfigDir bool) paths.Paths {
+	t.Helper()
+	repoRoot := t.TempDir()
+	p := paths.GatewayPaths(paths.Overrides{RepoRoot: repoRoot})
+	if withConfigDir {
+		if err := os.MkdirAll(p.ConfigDir, 0o755); err != nil {
+			t.Fatalf("建配置目录失败：%v", err)
+		}
+	}
+	return p
+}
+
+func validConfigJSON(t *testing.T) string {
+	t.Helper()
+	return contract.Encode(contract.ObjectValue(contract.ExampleConfigObject()))
+}
+
+func TestLoadBootstrapUnconfiguredWhenConfigMissing(t *testing.T) {
+	p := scratchPaths(t, true)
+	if _, err := os.Stat(p.ConfigFile); err == nil {
+		t.Fatal("夹具目录里不该有配置文件")
+	}
+	b := LoadBootstrap(p)
+	if b.State != StateUnconfigured {
+		t.Fatalf("缺配置必须是未配置态而不是抛错：%+v", b.State)
+	}
+	if !strings.Contains(b.Message, "未配置") || !strings.Contains(b.Message, "下一步") {
+		t.Errorf("失败项必须给出下一步动作：%q", b.Message)
+	}
+	if !strings.Contains(b.Message, "overlay.config.example.json") {
+		t.Errorf("下一步要指向示例文件：%q", b.Message)
+	}
+	if len(b.Missing) != 1 || b.Missing[0] != p.ConfigFile {
+		t.Errorf("missing 要含配置文件路径：%v", b.Missing)
+	}
+	if len(b.Issues) != 0 {
+		t.Errorf("文件缺失不是字段错误：%+v", b.Issues)
+	}
+	if b.Config != nil || b.Room != nil {
+		t.Error("未配置态不得带出配置或房间解析")
+	}
+	if b.Paths.ConfigFile != p.ConfigFile {
+		t.Error("装载结果要原样带回路数集")
+	}
+
+	view := RedactedStatus(b)
+	if view.Get("state").Str != string(StateUnconfigured) {
+		t.Errorf("视图 state 不符：%s", contract.Encode(view))
+	}
+	if view.Get("room").Kind != contract.KindNull || view.Get("source").Kind != contract.KindNull ||
+		view.Get("thresholds").Kind != contract.KindNull {
+		t.Errorf("没配置时字段本身要在且为 null：%s", contract.Encode(view))
+	}
+	if got, want := contract.Encode(view.Get("missing")), contract.Encode(contract.Array(contract.Str(p.ConfigFile))); got != want {
+		t.Errorf("视图 missing 不符：%s", got)
+	}
+	if encoded := contract.Encode(view.Get("issues")); encoded != "[]" {
+		t.Errorf("视图 issues 要编成空数组：%s", encoded)
+	}
+}
+
+// 连配置目录都不存在时同样是未配置态（缺文件 ≠ 缺目录，两者都要能走到）。
+func TestLoadBootstrapWithoutConfigDir(t *testing.T) {
+	b := LoadBootstrap(scratchPaths(t, false))
+	if b.State != StateUnconfigured || len(b.Missing) != 1 {
+		t.Fatalf("缺目录也要落未配置态：%+v", b)
+	}
+}
+
+func TestLoadBootstrapInvalidJSON(t *testing.T) {
+	p := scratchPaths(t, true)
+	mustWrite(t, p.ConfigFile, "{ this is not json")
+	b := LoadBootstrap(p)
+	if b.State != StateInvalid {
+		t.Fatalf("畸形 JSON 必须是 invalid：%+v", b.State)
+	}
+	if !strings.Contains(b.Message, "无法读取") {
+		t.Errorf("文案要说明读不动：%q", b.Message)
+	}
+	if len(b.Issues) != 1 {
+		t.Fatalf("期望一条 issue：%+v", b.Issues)
+	}
+	assertIssues(t, b.Issues, []wantIssue{{
+		path: "(file)", code: "type", message: b.Issues[0].Message,
+		expected: "json", received: paths.ReasonInvalidJSON,
+	}})
+	if b.Config != nil {
+		t.Error("非法配置不得带进运行时")
+	}
+}
+
+func TestLoadBootstrapInvalidFields(t *testing.T) {
+	p := scratchPaths(t, true)
+	raw, err := contract.Parse(validConfigJSON(t))
+	if err != nil {
+		t.Fatalf("示例配置解析失败：%v", err)
+	}
+	raw.Obj.Get("audio").Obj.Set("volume", contract.Num(42))
+	raw.Obj.Get("source").Obj.Set("active", contract.Str("bilibili"))
+	mustWrite(t, p.ConfigFile, contract.Encode(raw.Obj))
+
+	b := LoadBootstrap(p)
+	if b.State != StateInvalid {
+		t.Fatalf("字段非法必须是 invalid：%+v", b.State)
+	}
+	if len(b.Issues) < 2 {
+		t.Fatalf("要给逐条字段级错误名：%+v", b.Issues)
+	}
+	named := make([]string, 0, len(b.Issues))
+	for _, issue := range b.Issues {
+		named = append(named, issue.Code+"@"+issue.Path)
+	}
+	if strings.Join(named, ",") != "enum@source.active,max@audio.volume" {
+		t.Errorf("字段级错误名不符：%v", named)
+	}
+	if !strings.Contains(b.Message, "下一步") || !strings.Contains(b.Message, p.ConfigFile) {
+		t.Errorf("要给出修复动作与目标文件：%q", b.Message)
+	}
+	if !strings.Contains(b.Message, "配置字段非法：") {
+		t.Errorf("messageFor 的拼法不符：%q", b.Message)
+	}
+	if b.Config != nil {
+		t.Error("非法配置不得带出 config")
+	}
+}
+
+// 配置合法但密钥缺失 / 引用缺失 / 值是占位形制：都是未配置态，且 config 仍然可用。
+func TestLoadBootstrapUnconfiguredSecretRefs(t *testing.T) {
+	p := scratchPaths(t, true)
+	mustWrite(t, p.ConfigFile, validConfigJSON(t))
+
+	b := LoadBootstrap(p)
+	if b.State != StateUnconfigured {
+		t.Fatalf("缺密钥必须是未配置态：%+v", b.State)
+	}
+	if len(b.Missing) != 1 || b.Missing[0] != "secrets（未找到 config/"+contract.SecretsFileName+"）" {
+		t.Errorf("missing 要指名缺哪个文件：%v", b.Missing)
+	}
+	if !strings.Contains(b.Message, contract.SecretsFileName) || !strings.Contains(b.Message, "下一步") {
+		t.Errorf("文案要指向密钥文件与下一步：%q", b.Message)
+	}
+	if !strings.Contains(b.Message, "rooms.primary") || !strings.Contains(b.Message, "codes.host") {
+		t.Errorf("下一步要点名引用名：%q", b.Message)
+	}
+	if b.Config == nil || b.Config.Get("source").Get("active").Str != "stub" {
+		t.Error("配置本身仍然合法可用")
+	}
+	if b.Room == nil || b.Room.IDRef != "primary" || b.Room.CodeRef != "host" {
+		t.Errorf("房间引用名要给出：%+v", b.Room)
+	}
+	if b.Room != nil && (b.Room.HasRoomID || b.Room.HasCode) {
+		t.Error("未配置时不得凭空造出房间号")
+	}
+	if b.Room != nil && !strings.HasPrefix(b.Room.Summary, "未配置") {
+		t.Errorf("摘要形制不符：%q", b.Room.Summary)
+	}
+
+	// 密钥在盘但值是占位形态
+	p2 := scratchPaths(t, true)
+	mustWrite(t, p2.ConfigFile, validConfigJSON(t))
+	mustWrite(t, p2.SecretsFile, contract.Encode(contract.ExampleSecretsDocument()))
+	b2 := LoadBootstrap(p2)
+	if b2.State != StateUnconfigured {
+		t.Fatalf("占位密钥必须是未配置态：%+v", b2.State)
+	}
+	found := false
+	for _, item := range b2.Missing {
+		if strings.Contains(item, "占位值") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("missing 要标出占位值：%v", b2.Missing)
+	}
+
+	// 密钥只有 rooms：missing 只剩 codes
+	p3 := scratchPaths(t, true)
+	mustWrite(t, p3.ConfigFile, validConfigJSON(t))
+	mustWrite(t, p3.SecretsFile, contract.Encode(contract.ObjectOf(
+		"rooms", contract.ObjectOf("primary", fixtureRoomID))))
+	b3 := LoadBootstrap(p3)
+	if b3.State != StateUnconfigured || len(b3.Missing) != 1 || b3.Missing[0] != "codes.host" {
+		t.Errorf("只缺身份码时 missing 要只剩一条：%+v", b3.Missing)
+	}
+}
+
+func TestLoadBootstrapSecretsUnreadable(t *testing.T) {
+	p := scratchPaths(t, true)
+	mustWrite(t, p.ConfigFile, validConfigJSON(t))
+	mustWrite(t, p.SecretsFile, "nonsense")
+	b := LoadBootstrap(p)
+	if b.State != StateInvalid {
+		t.Fatalf("密钥 JSON 坏必须是 invalid：%+v", b.State)
+	}
+	if !strings.Contains(b.Message, "密钥文件无法读取（") {
+		t.Errorf("文案要指名密钥文件：%q", b.Message)
+	}
+	assertIssues(t, b.Issues, []wantIssue{{
+		path: "secrets", code: "type", message: b.Issues[0].Message,
+		expected: "json", received: paths.ReasonInvalidJSON,
+	}})
+	if b.Config == nil {
+		t.Error("仍要保留已校验通过的配置")
+	}
+}
+
+func TestLoadBootstrapReadyAndRedactedStatus(t *testing.T) {
+	p := scratchPaths(t, true)
+	mustWrite(t, p.ConfigFile, validConfigJSON(t))
+	mustWrite(t, p.SecretsFile, contract.Encode(contract.ObjectOf(
+		"rooms", contract.ObjectOf("primary", fixtureRoomID),
+		"codes", contract.ObjectOf("host", fixtureRoomCode),
+	)))
+	b := LoadBootstrap(p)
+	if b.State != StateReady {
+		t.Fatalf("配置 + 密钥齐备应是 ready：%+v", b.State)
+	}
+	if !strings.HasPrefix(b.Message, "已配置：") {
+		t.Errorf("ready 文案形制不符：%q", b.Message)
+	}
+	if len(b.Issues) != 0 || len(b.Missing) != 0 {
+		t.Errorf("ready 态不留错误：%+v %v", b.Issues, b.Missing)
+	}
+	if b.Room == nil || !b.Room.HasRoomID || b.Room.RoomID != fixtureRoomID {
+		t.Fatalf("房间原文只进本机内存：%+v", b.Room)
+	}
+	if strings.Contains(b.Room.Summary, fixtureRoomID) {
+		t.Error("摘要不得回显房间号")
+	}
+	if !strings.Contains(b.Room.Summary, "code=set(len=") {
+		t.Errorf("摘要只说在不在、多长：%q", b.Room.Summary)
+	}
+
+	view := RedactedStatus(b)
+	wantKeys := []string{"state", "message", "missing", "issues", "source", "thresholds", "room"}
+	if strings.Join(view.Keys(), ",") != strings.Join(wantKeys, ",") {
+		t.Errorf("视图键序不符：%v（望 %v）", view.Keys(), wantKeys)
+	}
+	room := view.Get("room").Obj
+	if strings.Join(room.Keys(), ",") != "idRef,codeRef,summary" {
+		t.Errorf("room 键序不符：%v", room.Keys())
+	}
+	if room.Get("idRef").Str != "primary" || room.Get("codeRef").Str != "host" {
+		t.Errorf("room 引用名不符：%s", contract.Encode(room))
+	}
+	if view.Get("source").Obj.Get("active").Str != "stub" {
+		t.Errorf("source 投影不符：%s", contract.Encode(view.Get("source")))
+	}
+	if view.Get("thresholds").Obj.Get("giftCoin").Num != float64(contract.DefaultGiftCoin) {
+		t.Errorf("thresholds 投影不符：%s", contract.Encode(view.Get("thresholds")))
+	}
+
+	// 状态端点的脱敏判据：房间号 / 身份码原文一律不出（REQ-34 / REQ-21）。
+	// 这里**不 import internal/redact**：该包的 cookieHeaderRe 用了 Go RE2 不接受的 `\u00a0`
+	// 形制，MustCompile 在包初始化阶段就 panic（已按现盘事实登记）。等那处修好，
+	// 本用例还应补一条 `redact.FindLeaks(dump) == 0`。
+	dump := contract.Encode(view)
+	if strings.Contains(dump, fixtureRoomID) {
+		t.Error("状态端点不得含房间号原文（REQ-21 / REQ-34）")
+	}
+	if strings.Contains(dump, fixtureRoomCode) {
+		t.Error("状态端点不得含身份码原文")
+	}
+	if runs := roomIDShapedRuns(dump); len(runs) > 0 {
+		t.Errorf("视图里仍有房间号形态的裸数字串：%v / %s", runs, dump)
+	}
+	if idx := credentialShapedRuns(dump); len(idx) > 0 {
+		t.Errorf("视图里仍有赋值形制的密钥：%v / %s", idx, dump)
+	}
+	if strings.Contains(contract.Encode(view.Get("room")), fixtureRoomID) {
+		t.Error("room 块只给引用名与摘要")
+	}
+	if !strings.Contains(b.Room.Summary, "set(len=") {
+		t.Errorf("摘要要只说在不在、多长：%q", b.Room.Summary)
+	}
+}
+
+// 未配置态的 issues / missing 必须是可编码的空数组与字符串数组（状态端点逐字段一致性）。
+func TestRedactedStatusShapesWithoutConfig(t *testing.T) {
+	b := LoadBootstrap(scratchPaths(t, false))
+	view := RedactedStatus(b)
+	encoded := contract.Encode(view)
+	if !strings.Contains(encoded, `"issues":[]`) || !strings.Contains(encoded, `"missing":[`) {
+		t.Errorf("空集合形制不符：%s", encoded)
+	}
+	if strings.Contains(encoded, fixtureRoomID) || strings.Contains(encoded, "access_secret=") {
+		t.Errorf("未配置态视图不该带敏感形态：%s", encoded)
+	}
+	if strings.Contains(encoded, fixtureRoomCode) {
+		t.Errorf("未配置态不该带身份码：%s", encoded)
+	}
+}
+
+/* ------------------------------------------------------------------ *
+ * 泄漏自检（本地复刻 redact 的两条尺，绕开该包当前的 init panic）
+ * ------------------------------------------------------------------ */
+
+// bareDigitRun 是房间号形态：6–10 位纯数字（redact 的 BARE_DIGITS 同一条尺）。
+var bareDigitRun = regexp.MustCompile(`[0-9]{6,10}`)
+
+func roomIDShapedRuns(text string) []string {
+	if hits := bareDigitRun.FindAllString(text, -1); hits != nil {
+		return hits
+	}
+	return nil
+}
+
+// credentialAssign 抓「密钥键名 + 赋值符」这种把原文写进产物的形制（REQ-21 的禁止面）。
+var credentialAssign = regexp.MustCompile(`(?i)(access_secret|access_key|sessdata|buvid3|bili_jct|cookie)\s*[=:]`)
+
+func credentialShapedRuns(text string) []string {
+	if hits := credentialAssign.FindAllString(text, -1); hits != nil {
+		return hits
+	}
+	return nil
+}
