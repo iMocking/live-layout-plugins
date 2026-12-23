@@ -29,10 +29,18 @@ import { DEFAULT_THEME_TEXTS, resolveTheme } from "@soforge/live-layout-shared/t
 
 const SRC = new URL("../src/", import.meta.url);
 const LIVE_SRC = new URL("../../../apps/live/src/", import.meta.url);
-/** P1：运行面分住 stage 与 live 两处，按相对路径查两棵树（live-only 文件：main.tsx / probe / ops / preview / editor） */
+/** P3：ops / editor / preview 孤岛源迁到 apps/console/src/legacy（stage 测试仍按原相对名读，落点回退到这里） */
+const CONSOLE_LEGACY_SRC = new URL("../../../apps/console/src/legacy/", import.meta.url);
+/**
+ * P1：运行面分住 stage 与 live 两处，按相对路径查两棵树；
+ * P3：ops / preview / editor 迁到 apps/console/src/legacy，最后一档回落到那里
+ */
 const srcPath = (rel) => {
   const stage = fileURLToPath(new URL(rel, SRC));
-  return existsSync(stage) ? stage : fileURLToPath(new URL(rel, LIVE_SRC));
+  if (existsSync(stage)) return stage;
+  const live = fileURLToPath(new URL(rel, LIVE_SRC));
+  if (existsSync(live)) return live;
+  return fileURLToPath(new URL(rel, CONSOLE_LEGACY_SRC));
 };
 const compose = await import(new URL("compose.ts", SRC).href);
 const hud = await import(new URL("hud/hud.ts", SRC).href);

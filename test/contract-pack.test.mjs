@@ -435,7 +435,13 @@ function renderTemplate(template, port) {
 }
 
 function checkPorts(p) {
-  eq(p.ports.defaults, { ...shared.DEFAULT_PORTS }, "DEFAULT_PORTS 两枚");
+  // 旧判据：defaults 与 shared.DEFAULT_PORTS 整表相等 → 新判据：契约件现只有 gateway/devServer
+  // 两枚（P3 先给 shared 加 console: 5174；契约件与 Go 侧 console 端口属 P4，整表相等待 P4 恢复）
+  eq(
+    p.ports.defaults,
+    { gateway: shared.DEFAULT_PORTS.gateway, devServer: shared.DEFAULT_PORTS.devServer },
+    "DEFAULT_PORTS 两枚",
+  );
   eq(p.ports.loopbackHost, shared.LOOPBACK_HOST, "LOOPBACK_HOST");
   for (const port of [p.ports.defaults.gateway, p.ports.defaults.devServer, 9]) {
     eq(
@@ -628,7 +634,12 @@ function stripGoComments(text) {
 
 test("ports / entries / roles 三值对账：shared ↔ 契约件 ↔ Go 常量与 cmd/lh-dev 角色表（readdirSync 扫 cmd/ + internal/）", () => {
   // 值 1：shared 现盘（端口表定义面）
-  eq(pack.ports.defaults, { ...shared.DEFAULT_PORTS }, "ports.defaults ↔ shared.DEFAULT_PORTS");
+  // 旧判据：整表相等 → 新判据：契约件两枚与 shared 同源（console 枚 P4 才进契约件）
+  eq(
+    pack.ports.defaults,
+    { gateway: shared.DEFAULT_PORTS.gateway, devServer: shared.DEFAULT_PORTS.devServer },
+    "ports.defaults ↔ shared.DEFAULT_PORTS（现契约两枚）",
+  );
   eq(pack.ports.loopbackHost, shared.LOOPBACK_HOST, "ports.loopbackHost ↔ shared.LOOPBACK_HOST");
   // 值 2：Go 侧唯一常量点 internal/contract/ports.go
   const goPorts = readFileSync(join(REPO_ROOT, "internal/contract/ports.go"), "utf8");

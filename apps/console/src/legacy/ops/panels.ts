@@ -358,6 +358,14 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     refresh: syncFromCollector,
     dispose: () => {
       unsubscribe();
+      if (rdMount !== null) {
+        rdMount.removeEventListener("click", onRundownEvent);
+        rdMount.removeEventListener("input", onRundownInput);
+      }
+      if (feedMount !== null) {
+        feedMount.removeEventListener("click", onFeedEvent);
+        feedMount.removeEventListener("change", onFeedChange);
+      }
     },
     rundownModel: () => rd,
     feedModel: () => feed,

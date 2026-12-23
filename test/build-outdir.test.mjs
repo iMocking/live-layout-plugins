@@ -55,7 +55,11 @@ const EMPTY_OUTDIR_DECL = /^[ \t]*"?emptyOutDir"?[ \t]*:[ \t]*(true|false)/gm;
  * 落点集中改动涉及的 live（DEC-81/82 起产物落 dist/live）。`packages/shared` 按裁决原地出
  * `packages/shared/dist`，不在本条口径内；gateway 的落点改由第二条用例按 Go `-o` 声明对账。
  */
-const APPS = [{ name: "live", config: "apps/live/vite.config.ts" }];
+const APPS = [
+  { name: "live", config: "apps/live/vite.config.ts" },
+  // P3：console SPA 单入口落 dist/console（与 live 共用同一形制口径）
+  { name: "console", config: "apps/console/vite.config.ts" },
+];
 
 /** 剥掉 JS 注释（块注释 + 行注释）：docstring 里提到的 `-o` / `dist/gateway` 不是代码声明 */
 function stripJsComments(text) {
@@ -131,6 +135,21 @@ test("live 的 outDir = 仓库根 dist/live，且 emptyOutDir 杠杆不得架在
     false,
     `emptyOutDir: true 与 outDir="${shape.resolved}" 凑成了「一次构建清空整个 dist」的组合` +
       "——真正的删产物杠杆是这两条同时成立",
+  );
+});
+
+test("console 的 outDir = 仓库根 dist/console（形制与 live 同口径，清空只落在自己的应用段）", () => {
+  const shape = assertShape(APPS[1]);
+  assert.equal(
+    shape.emptyOutDir && shape.segmentless,
+    false,
+    `emptyOutDir: true 与 outDir="${shape.resolved}" 凑成了「一次构建清空整个 dist」的组合` +
+      "——真正的删产物杠杆是这两条同时成立",
+  );
+  assert.equal(
+    shape.emptyOutDir,
+    true,
+    `console vite 应显式开 emptyOutDir: true（旧构建产物不能留在 dist/console）`,
   );
 });
 

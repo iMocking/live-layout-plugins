@@ -23,9 +23,10 @@ import { ENVELOPE_VERSION, EMPTY_VALUE_PLACEHOLDER } from "@soforge/live-layout-
 
 const SRC = new URL("../src/", import.meta.url);
 const STAGE_SRC = new URL("../../../packages/stage/src/", import.meta.url);
-const opsCollect = await import(new URL("ops/collect.ts", SRC).href);
+const opsCollect = await import(new URL("legacy/ops/collect.ts", SRC).href);
 const clientMod = await import(new URL("link/client.ts", STAGE_SRC).href);
 
+// 旧判据：ops 源在 apps/live/src/ops → 新判据：P3 迁到 apps/console/src/legacy/ops（下面 read 的 rel 已带 legacy/ops 前缀）
 const read = (rel) => readFileSync(fileURLToPath(new URL(rel, SRC)), "utf8");
 /**
  * 配置表的源文本。`opsBuffer` 的字段声明在 `@soforge/live-layout-shared/server` 入口里（浏览器入口取不到，
@@ -413,7 +414,7 @@ test("订阅者坏掉不拖垮收帧；退订后不再被通知", () => {
  * ------------------------------------------------------------------ */
 
 test("ops/collect.ts 是纯内存态：没有 DOM 成员、没有上屏渲染模块引用", () => {
-  const code = stripComments(read("ops/collect.ts"));
+  const code = stripComments(read("legacy/ops/collect.ts"));
   for (const banned of [
     "document",
     "window.",
@@ -455,7 +456,7 @@ test("ops/collect.ts 是纯内存态：没有 DOM 成员、没有上屏渲染模
 });
 
 test("ops/main.ts 的接线形状：一条 view:ops 连接 + 一份内存态 + 面板只经句柄挂载，无 fetch、无常驻循环", () => {
-  const code = stripComments(read("ops/main.ts"));
+  const code = stripComments(read("legacy/ops/main.ts"));
   assert.equal(/view:\s*"ops"/.test(code), true, "本机层没按 ops 视图握手");
   assert.equal(code.includes("fetch("), false, "ops/main.ts 请求了端点（壳不该请求 /status）");
   assert.equal(code.includes("/status"), false, "ops/main.ts 出现只读端点路径（属于 T-2.7）");
@@ -519,7 +520,7 @@ test("按 main.ts 的形制接一条 ops 连接：握手声明视图、入站帧
 });
 
 test("顶栏两枚 chip 的现况：脏计数由面板写、被拒来源仍留空，收帧侧一律不伪造读数", () => {
-  const opsCode = read("ops/ops.ts");
+  const opsCode = read("legacy/ops/ops.ts");
   // 壳里两枚都仍是 hidden：脏计数只在真有未提交差异时由面板揭开（无改动就不该显示「待提交 0 项」），
   // 被拒来源则整块未接。两者的「壳不改」都由下面 ops-rundown.test.mjs 的挂载后读数正面锁住。
   assert.equal(
@@ -550,17 +551,17 @@ test("顶栏两枚 chip 的现况：脏计数由面板写、被拒来源仍留�
   ]);
   // 写 chip 的位置只许有一处，且在面板层：入口与收帧侧都不许自己摸顶栏
   assert.equal(
-    stripComments(read("ops/main.ts")).includes("dirtyChip"),
+    stripComments(read("legacy/ops/main.ts")).includes("dirtyChip"),
     false,
     "入口直接写了顶栏 chip",
   );
   assert.equal(
-    stripComments(read("ops/collect.ts")).includes("dirty"),
+    stripComments(read("legacy/ops/collect.ts")).includes("dirty"),
     false,
     "收帧侧出现了脏计数",
   );
   assert.equal(
-    /syncDirtyChip\(\s*opts\.root/.test(stripComments(read("ops/panels.ts"))),
+    /syncDirtyChip\(\s*opts\.root/.test(stripComments(read("legacy/ops/panels.ts"))),
     true,
     "脏计数的写点调用丢了（只剩 import 不算接上）",
   );
@@ -569,8 +570,8 @@ test("顶栏两枚 chip 的现况：脏计数由面板写、被拒来源仍留�
 });
 
 test("本机层不引用上屏画法层，且 EMPTY 词汇与上屏同源（分区线在模块层）", () => {
-  const mainCode = stripComments(read("ops/main.ts"));
-  const opsShell = stripComments(read("ops/ops.ts"));
+  const mainCode = stripComments(read("legacy/ops/main.ts"));
+  const opsShell = stripComments(read("legacy/ops/ops.ts"));
   for (const rel of [mainCode, opsShell]) {
     assert.equal(rel.includes("../hud/"), false, "本机层入口引用了上屏 HUD 模块");
     assert.equal(rel.includes("renderSlotLayer"), false);

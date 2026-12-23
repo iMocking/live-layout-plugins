@@ -10,6 +10,9 @@
  *
  * 本文件不值导入 `@soforge/live-layout-shared/theme`：主题校验器只进编辑器 chunk，
  * 预览页按原样应用解析后的主题对象（合法性由网关收口）。
+ *
+ * P3 孤岛包装：顶层副作用收进 `mountPreview()`；返回清理函数（停连接 / 退订 / 摘 message
+ * 监听 / 摘 letterbox resize 监听 / renderer.dispose），可重入 mount → unmount → mount。
  */
 import "@soforge/live-layout-stage/tokens/tokens.css";
 import "@soforge/live-layout-stage/styles/base.css";
@@ -42,25 +45,27 @@ interface DraftMessage {
   theme?: unknown;
 }
 
-function boot(): void {
+/** 挂载预览页；返回清理函数（可重入） */
+export function mountPreview(): () => void {
   const stage = document.getElementById("stage");
-  if (!stage) return;
+  if (!stage) return () => {};
   annotateStage();
   const flags = parseFlags(window.location.search, window.__LH_FLAGS__);
   const store = createStore();
   const renderer = createStageRenderer(stage, store, { safeAreaDebug: flags.safeArea });
   renderer.apply(null);
-  applyLetterbox(stage, window);
+  const stopLetterbox = applyLetterbox(stage, window);
 
   let draftActive = false;
-  window.addEventListener("message", (ev: MessageEvent) => {
+  const onMessage = (ev: MessageEvent): void => {
     if (ev.source !== window.parent) return;
     const data = ev.data as DraftMessage | null;
     if (data === null || typeof data !== "object" || data.lh !== "draft") return;
     if (data.theme === null || typeof data.theme !== "object") return;
     draftActive = true;
     renderer.apply(data.theme as ResolvedTheme);
-  });
+  };
+  window.addEventListener("message", onMessage);
   if (window.parent !== window) {
     try {
       // 随 ready 带上经典分区几何：编辑器的分区叠加层读它，不直接 import classic.ts
@@ -71,7 +76,7 @@ function boot(): void {
     }
   }
 
-  store.subscribe(() => {
+  const unsubscribe = store.subscribe(() => {
     if (draftActive) return;
     const theme = store.theme();
     if (theme !== null) renderer.apply(theme);
@@ -87,6 +92,12 @@ function boot(): void {
     },
   });
   client.start();
-}
 
-boot();
+  return () => {
+    client.stop();
+    unsubscribe();
+    window.removeEventListener("message", onMessage);
+    stopLetterbox();
+    renderer.dispose();
+  };
+}

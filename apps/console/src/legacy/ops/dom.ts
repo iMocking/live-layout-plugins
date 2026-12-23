@@ -47,6 +47,7 @@ export interface OpsElement {
   };
   querySelector(selector: string): OpsElement | null;
   addEventListener(type: string, listener: (event: OpsUIEvent) => void): void;
+  removeEventListener(type: string, listener: (event: OpsUIEvent) => void): void;
   scrollTop: number;
   clientHeight: number;
   scrollHeight: number;

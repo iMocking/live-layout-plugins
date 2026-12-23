@@ -12,50 +12,55 @@
  *  3. 竖屏表述（关键词一律运行时拼接，避免本文件被仓库竖屏规则判红）
  *     与 CRLF/BOM 字节检查。
  *
- * 扫描对象仅限实现文件（apps/live/src/** + packages/stage/src/** + vite input 声明的 HTML 入口）；
- * 测试目录不在 implFiles() 里，否则自己的反例弹药会把自己判红 —— 与仓库 lint 对
- * 豁免的处理口径一致。
+ * 扫描对象仅限实现文件（apps/live/src/** + packages/stage/src/** + apps/console/src/** +
+ * 各应用 vite input 声明的 HTML 入口）；测试目录不在 implFiles() 里，否则自己的反例弹药
+ * 会把自己判红 —— 与仓库 lint 对豁免的处理口径一致。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { SCAN_RULES, colorLiteralHits, lineMatches } from "@soforge/live-layout-shared/dev";
 
 const OVERLAY = fileURLToPath(new URL("../", import.meta.url));
-/** P1：共享渲染核搬进 packages/stage，浏览器实现面分住两棵树 */
+/** P1：共享渲染核搬进 packages/stage；P3：ops / editor / preview 孤岛迁进 apps/console */
 const STAGE = join(OVERLAY, "..", "..", "packages", "stage");
+const CONSOLE_APP = join(OVERLAY, "..", "..", "apps", "console");
 /** 仓库颜色豁免名单里浏览器实现侧唯一的那份生成物 */
 const TOKENS_REL = "packages/stage/src/tokens/tokens.css";
 const TEXT_EXT = new Set([".ts", ".tsx", ".css", ".mjs", ".html", ".json"]);
 
 /**
- * 入口清单取自 vite.config.ts 的 `build.rollupOptions.input`（唯一的装配面），不再手写第二份。
+ * 入口清单取自各应用 vite.config.ts 的 `build.rollupOptions.input`（唯一的装配面），不再手写第二份。
  * T-2.1 加 ops.html 时暴露了手写清单的代价：新入口会**静默**逃过本文件的颜色/动画/字节检查，
  * 而那三项恰恰是新页面最容易踩的。提取形制与 test/build-outdir.test.mjs 同口径（行首 + 键 +
  * 字符串字面量），注释里提到 input 不会被算成入口；命中数有下限，0 命中一律报红而不是放行。
+ * P3：live 两输入（index / probe），console 单输入（index）；两份配置各走一遍同一提取器。
  */
-function entryHtmlNames() {
-  const text = readFileSync(join(OVERLAY, "vite.config.ts"), "utf8");
+function entryHtmlNames(configPath, appRoot, minNames) {
+  const text = readFileSync(configPath, "utf8");
   const decls = [...text.matchAll(/^[ \t]*input:[ \t]*\{([^}]*)\}/gm)];
   assert.equal(
     decls.length,
     1,
-    `vite.config.ts 应恰有一条行首 input 声明，实得 ${decls.length} 条——0 条说明声明换了形制，提取谓词已过期`,
+    `${configPath} 应恰有一条行首 input 声明，实得 ${decls.length} 条——0 条说明声明换了形制，提取谓词已过期`,
   );
   const names = [...decls[0][1].matchAll(/:\s*"([^"]+\.html)"/g)].map((m) => m[1]);
   assert.ok(
-    names.length >= 2,
-    `从 input 只提取到 ${names.length} 枚入口，实现面扫描不得靠缩面变绿：${JSON.stringify(names)}`,
+    names.length >= minNames,
+    `从 ${configPath} 的 input 只提取到 ${names.length} 枚入口（下限 ${minNames}），实现面扫描不得靠缩面变绿：${JSON.stringify(names)}`,
   );
+  for (const name of names) {
+    assert.ok(existsSync(join(appRoot, name)), `${configPath} 声明的入口 ${name} 不在 ${appRoot}`);
+  }
   return names;
 }
 
 /**
- * 收集实现文件：apps/live/src/**、packages/stage/src/** 与 vite input 声明的全部 HTML 入口，
- * 返回 {abs, rel, text}。扫描根从 1 处扩到 3 处（P1 抽包；不扫任何 test/ 目录）。
+ * 收集实现文件：apps/live/src/**、packages/stage/src/**、apps/console/src/** 与两个应用
+ * vite input 声明的全部 HTML 入口，返回 {abs, rel, text}（不扫任何 test/ 目录）。
  */
 function implFiles() {
   const out = [];
@@ -74,12 +79,18 @@ function implFiles() {
   };
   walk(OVERLAY, "apps/live/", join(OVERLAY, "src"));
   walk(STAGE, "packages/stage/", join(STAGE, "src"));
-  for (const h of entryHtmlNames()) push(OVERLAY, "apps/live/", join(OVERLAY, h));
+  walk(CONSOLE_APP, "apps/console/", join(CONSOLE_APP, "src"));
+  for (const h of entryHtmlNames(join(OVERLAY, "vite.config.ts"), OVERLAY, 2)) {
+    push(OVERLAY, "apps/live/", join(OVERLAY, h));
+  }
+  for (const h of entryHtmlNames(join(CONSOLE_APP, "vite.config.ts"), CONSOLE_APP, 1)) {
+    push(CONSOLE_APP, "apps/console/", join(CONSOLE_APP, h));
+  }
   return out;
 }
 
 const files = implFiles();
-assert.ok(files.length >= 12, `实现文件只有 ${files.length} 个，walk 范围不对`);
+assert.ok(files.length >= 40, `实现文件只有 ${files.length} 个，walk 范围不对`);
 
 /** 复刻版 hex 检出（比仓库规则严：注释与字符串里的裸色值也算） */
 const HEX = /#[0-9a-fA-F]{3,8}\b/g;
@@ -114,7 +125,7 @@ function animHitsInText(text) {
 /**
  * 常驻循环：**同样取共享规则表里的那一条**（browser-resident-loop，2026-12-15 并表）。
  * 它过去是本文件唯一一份「本地私有清单」，理由是仓库级禁令会把 apps/gateway 的 Node 心跳
- * 判成假红；现在仓库扫描按 **browser 档**（apps/live/src/** 与 packages/stage/src/**）分面，网关不在射程内，
+ * 判成假红；现在仓库扫描按 **browser 档**（apps/live/src/**、apps/console/src/** 与 packages/stage/src/**，P3 起含 console）分面，网关不在射程内，
  * 于是谓词回到共享表，本文件只负责把同一谓词跑在 implFiles() 这个**更宽**的面上
  * （入口清单按上面 entryHtmlNames() 从 vite 的 input 派生），不再维护第二份清单。
  */

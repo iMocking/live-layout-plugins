@@ -9,6 +9,8 @@ export const DEFAULT_PORTS = Object.freeze({
   gateway: 5310,
   /** Vite 开发服务器：直播姬「素材 → 浏览器」填这个地址（docs/02 §1 图） */
   devServer: 5173,
+  /** 控制台 SPA（editor / ops / preview）开发服务器（DEC-44 修订，P4 才进 Go 侧与契约件） */
+  console: 5174,
 });
 
 export const LOOPBACK_HOST = "127.0.0.1";
@@ -18,5 +20,9 @@ export function gatewayWsUrl(port: number = DEFAULT_PORTS.gateway): string {
 }
 
 export function devServerUrl(port: number = DEFAULT_PORTS.devServer): string {
+  return `http://${LOOPBACK_HOST}:${port}`;
+}
+
+export function consoleUrl(port: number = DEFAULT_PORTS.console): string {
   return `http://${LOOPBACK_HOST}:${port}`;
 }

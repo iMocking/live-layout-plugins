@@ -33,6 +33,8 @@ import { resolveTheme } from "@soforge/live-layout-shared/theme";
 
 const SRC = new URL("../src/", import.meta.url);
 const LIVE_SRC = new URL("../../../apps/live/src/", import.meta.url);
+/** P3：ops / editor / preview 孤岛源迁到 apps/console/src/legacy（原相对名不变，落点回退到这里） */
+const CONSOLE_LEGACY_SRC = new URL("../../../apps/console/src/legacy/", import.meta.url);
 const overlay = await import(new URL("compose.ts", SRC).href);
 const hud = await import(new URL("hud/hud.ts", SRC).href);
 const feed = await import(new URL("feed/feed.ts", SRC).href);
@@ -41,11 +43,16 @@ const bindMod = await import(new URL("link/bind.ts", SRC).href);
 const clientMod = await import(new URL("link/client.ts", SRC).href);
 const endpoint = await import(new URL("link/endpoint.ts", SRC).href);
 
-/** P1：运行面分住 stage 与 live 两处，先查 stage 再回落 live（live-only 文件：main / probe / ops / preview / editor） */
+/**
+ * P1：运行面分住 stage 与 live 两处，先查 stage 再回落 live；
+ * P3：ops / preview / editor 迁到 apps/console/src/legacy，最后一档回落到那里（原相对名不变）
+ */
 const read = (rel) => {
   const stage = fileURLToPath(new URL(rel, SRC));
-  const abs = existsSync(stage) ? stage : fileURLToPath(new URL(rel, LIVE_SRC));
-  return readFileSync(abs, "utf8");
+  if (existsSync(stage)) return readFileSync(stage, "utf8");
+  const live = fileURLToPath(new URL(rel, LIVE_SRC));
+  if (existsSync(live)) return readFileSync(live, "utf8");
+  return readFileSync(fileURLToPath(new URL(rel, CONSOLE_LEGACY_SRC)), "utf8");
 };
 /** 源码面判定要先剥注释：注释里的词面不是代码里的行为（也避免自污染） */
 const stripComments = (text) =>

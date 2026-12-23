@@ -131,12 +131,10 @@ function sourceSurfaces() {
   ];
   const loose = [
     join(OVERLAY_DIR, "index.html"),
-    // 每枚 HTML 入口都要算进手写面：只列主页时，单独改 probe.html / ops.html / preview.html /
-    // editor.html 不会让「产物过期」这条判据响（mtime 全都比产物旧），新鲜性检查会放过一份旧产物。
+    // 每枚 HTML 入口都要算进手写面：只列主页时，单独改 probe.html 不会让「产物过期」这条
+    // 判据响（mtime 全都比产物旧），新鲜性检查会放过一份旧产物。P3 起 live 只剩 index / probe
+    // 两枚入口；原 ops.html / preview.html / editor.html 已迁入 apps/console 并从 apps/live 删除。
     join(OVERLAY_DIR, "probe.html"),
-    join(OVERLAY_DIR, "ops.html"),
-    join(OVERLAY_DIR, "preview.html"),
-    join(OVERLAY_DIR, "editor.html"),
     join(OVERLAY_DIR, "vite.config.ts"),
     join(STAGE_DIR, "package.json"),
     join(STAGE_DIR, "tsconfig.json"),

@@ -33,6 +33,7 @@ const REPO_ROOT = join(APP, "..", "..");
 const DIST = join(REPO_ROOT, "dist", "live");
 const norm = (p) => p.split(sep).join("/");
 
+const LIVE_SRC = join(REPO_ROOT, "apps", "live", "src");
 const STAGE_SRC = join(REPO_ROOT, "packages", "stage", "src");
 const srcUrl = (rel) => new URL(`../src/${rel}`, import.meta.url).href;
 const stageUrl = (rel) => new URL(`../../../packages/stage/src/${rel}`, import.meta.url).href;
@@ -45,12 +46,12 @@ const readRepo = (rel) => readFileSync(join(REPO_ROOT, rel), "utf8");
 const stripComments = (text) =>
   text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 
-const rundownMod = await import(srcUrl("ops/rundown.ts"));
-const domMod = await import(srcUrl("ops/dom.ts"));
-const panelsMod = await import(srcUrl("ops/panels.ts"));
-const collectMod = await import(srcUrl("ops/collect.ts"));
-const opsShellMod = await import(srcUrl("ops/ops.ts"));
-const feedlistMod = await import(srcUrl("ops/feedlist.ts"));
+const rundownMod = await import(srcUrl("legacy/ops/rundown.ts"));
+const domMod = await import(srcUrl("legacy/ops/dom.ts"));
+const panelsMod = await import(srcUrl("legacy/ops/panels.ts"));
+const collectMod = await import(srcUrl("legacy/ops/collect.ts"));
+const opsShellMod = await import(srcUrl("legacy/ops/ops.ts"));
+const feedlistMod = await import(srcUrl("legacy/ops/feedlist.ts"));
 const composeMod = await import(stageUrl("compose.ts"));
 
 const PACK = JSON.parse(readRepo("contract/gateway-v1.json"));
@@ -192,6 +193,8 @@ function makeNode(parsed) {
     node.writes.push(`on:${type}`);
     node.listeners.set(type, fn);
   };
+  // P3：panels.dispose() 要摘监听（可重入）；假件补同形成员
+  node.removeEventListener = (type) => node.listeners.delete(type);
   /** 触发一次委托事件（target 缺省即容器自身，模拟点在空白处） */
   node.fire = (type, target) => {
     const fn = node.listeners.get(type);
@@ -339,7 +342,7 @@ test("转义副本与上屏原件逐字同源（dom.ts ↔ feed/feed.ts，一处
     assert.ok(m, `${rel} 里提取不到 ${name} 的函数体`);
     return m[1].replace(/\s+/g, " ").trim();
   };
-  const ops = body("ops/dom.ts", "escapeOpsText");
+  const ops = body("legacy/ops/dom.ts", "escapeOpsText");
   const onAir = body("feed/feed.ts", "escapeText");
   assert.equal(ops, onAir, "本机层转义与上屏原件分叉（同一条 XSS 面要用两套规则）");
   // 反例：摘掉一条 replace 规则，本条用例必须响（字符串 needle，避开正则转义）
@@ -854,7 +857,7 @@ test("被拒来源 chip 仍是壳里的 hidden 占位：本棒不接、也不在
   const rejected = root.querySelector('[data-lh-ops="rejected"]');
   assert.equal(rejected.hidden, true, "本棒把被拒来源 chip 接上了（唯一源是 /status，属 T-2.7）");
   // 源码面锁：面板层与 DOM 底座都不出现这枚锚（注释里提到不算，已剥）
-  const code = stripComments(readSrc("ops/panels.ts") + readSrc("ops/dom.ts"));
+  const code = stripComments(readSrc("legacy/ops/panels.ts") + readSrc("legacy/ops/dom.ts"));
   assert.equal(
     code.includes("rejected"),
     false,
@@ -930,9 +933,12 @@ function walkFiles(dir) {
  * （P1 抽包后 styles / hud / frame / feed / link 等共享渲染核都在 stage）。
  */
 function viewerSourceFiles() {
-  const live = walkFiles(SRC)
-    .map((abs) => ({ abs, rel: norm(abs).slice(APP.length) }))
-    .filter((x) => !x.rel.startsWith("src/ops/"));
+  // 旧判据：扫 apps/live/src 除 src/ops/；新判据（P3）：ops 迁 console/legacy/ops 后观众可见层源码面
+  // 就是 apps/live/src + packages/stage/src（原样扫，不再需要排除源内 ops 目录）
+  const live = walkFiles(LIVE_SRC).map((abs) => ({
+    abs,
+    rel: "apps/live" + norm(abs).slice(join(REPO_ROOT, "apps", "live").length),
+  }));
   const stage = walkFiles(STAGE_SRC).map((abs) => ({
     abs,
     rel: "packages/stage" + norm(abs).slice(STAGE_SRC.length),
@@ -955,7 +961,8 @@ test("分区判据的对照臂：面板文本在本机层装配面确实 ≥1 �
   const model = createRundownModel();
   model.ingest(view([item("21:30", SENTINEL_TITLE, SENTINEL_NOTE)], 1));
   const assembled = [
-    readFileSync(join(APP, "ops.html"), "utf8"),
+    // 旧判据：读已删的 ops.html；新判据：读 OpsPage 容器标记（ops 入口现为 console 路由页）
+    readFileSync(join(SRC, "pages", "OpsPage.tsx"), "utf8"),
     opsShellMod.opsShell(),
     renderRundownShell(),
     renderRundownRows(model.rows(), { activeKey: model.rows()[0].key }),
@@ -974,10 +981,11 @@ test("分区判据的对照臂：面板文本在本机层装配面确实 ≥1 �
 test("清单文本与面板节点在观众可见层源码面 0 命中（T-2.2 判据③·源码面）", () => {
   const files = viewerSourceFiles();
   assert.ok(files.length >= 16, `上屏源码面只扫到 ${files.length} 个文件，枚举已失效`);
+  // 旧判据：排除 src/ops/ 前缀 → 新判据：观众可见层源码面不再含 ops 目录（已迁 console/legacy/ops）
   assert.equal(
-    files.some((f) => f.rel.startsWith("src/ops/")),
+    files.some((f) => f.rel.includes("/ops/")),
     false,
-    "src/ops 没被排除（扫错面）",
+    "观众可见层源码面混入了 ops 目录（扫错面）",
   );
   const offenders = [];
   for (const { abs, rel } of files) {
@@ -1028,7 +1036,7 @@ test("清单文本在上屏产物实际装载的 chunk 里 0 命中（T-2.2 判�
     "dist/live 不应再产出 ops.html（ops 归 apps/console，console-react 批）",
   );
   const opsHits = [];
-  const opsSource = walkFiles(join(SRC, "ops"))
+  const opsSource = walkFiles(join(SRC, "legacy", "ops"))
     .map((abs) => readFileSync(abs, "utf8"))
     .join("\n");
   for (const probe of PANEL_TEXTS) {

@@ -4,7 +4,7 @@
  * 三条纪律决定了这个文件长什么样：
  *  1. **物理分区**：ops 是独立 HTML 入口，与观众可见层主页不共享 DOM。因此这里的节点全部
  *     带 `lh-ops` 前缀 + 根标记 `data-lh-surface="ops"`——这两枚标记**只许**出现在本机层，
- *     上屏入口与上屏模块图命中数必须为 0（机检见 apps/live/test/ops-entry.test.mjs）。
+ *     上屏入口与上屏模块图命中数必须为 0（机检见 apps/console/test/ops-entry.test.mjs）。
  *     共享的是令牌与槽位表（@soforge/live-layout-stage/tokens/tokens.css 由 packages/shared 生成），不是 DOM。
  *  2. **来源门 ≠ 分区门**（DEC-44 登记的代价）：同端口下 overlay 页与 ops 页在网关
  *     loopback.ts 的 CONFIG_WRITE_ORIGINS 里是同一个源，来源门只挡「同机的另一个网页」，
@@ -93,7 +93,7 @@ function topbar(): string {
   return [
     '  <header class="lh-ops-top" data-lh-ops="top">',
     '    <span class="lh-ops-name">本机层运营视图</span>',
-    '    <span class="lh-ops-sub">ops.html · 独立入口 · 已落当日计划与弹幕两块面板</span>',
+    '    <span class="lh-ops-sub">#/ops · 控制台路由 · 已落当日计划与弹幕两块面板</span>',
     '    <span class="lh-ops-chip" data-lh-ops="view-decl">视图声明 <b>ops</b></span>',
     '    <span class="lh-ops-chip" data-lh-ops="dirty" hidden>待提交 <b data-lh-ops-value="dirty">0</b> 项</span>',
     '    <span class="lh-ops-chip lh-ops-chip--warn" data-lh-ops="rejected" hidden>',
@@ -170,8 +170,8 @@ export function opsShell(): string {
 }
 
 /** 挂载入口：把壳写进 #ops-root（与 probe/main.ts 同一形制：入口薄、壳纯） */
-export function mountOps(doc: Document): void {
-  const root = doc.getElementById("ops-root");
+export function mountOps(host: Document | HTMLElement): void {
+  const root = "getElementById" in host ? host.getElementById("ops-root") : host;
   if (!root) return;
   root.innerHTML = opsShell();
 }

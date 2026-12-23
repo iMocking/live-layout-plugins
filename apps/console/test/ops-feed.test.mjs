@@ -27,6 +27,7 @@ const REPO_ROOT = join(APP, "..", "..");
 const DIST = join(REPO_ROOT, "dist", "live");
 const norm = (p) => p.split(sep).join("/");
 
+const LIVE_SRC = join(REPO_ROOT, "apps", "live", "src");
 const STAGE_SRC = join(REPO_ROOT, "packages", "stage", "src");
 const srcUrl = (rel) => new URL(`../src/${rel}`, import.meta.url).href;
 const stageUrl = (rel) => new URL(`../../../packages/stage/src/${rel}`, import.meta.url).href;
@@ -37,11 +38,11 @@ const readSrc = (rel) => {
 const stripComments = (text) =>
   text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 
-const panelsMod = await import(srcUrl("ops/panels.ts"));
-const collectMod = await import(srcUrl("ops/collect.ts"));
-const feedlistMod = await import(srcUrl("ops/feedlist.ts"));
-const domMod = await import(srcUrl("ops/dom.ts"));
-const opsShellMod = await import(srcUrl("ops/ops.ts"));
+const panelsMod = await import(srcUrl("legacy/ops/panels.ts"));
+const collectMod = await import(srcUrl("legacy/ops/collect.ts"));
+const feedlistMod = await import(srcUrl("legacy/ops/feedlist.ts"));
+const domMod = await import(srcUrl("legacy/ops/dom.ts"));
+const opsShellMod = await import(srcUrl("legacy/ops/ops.ts"));
 const storeMod = await import(stageUrl("link/store.ts"));
 const composeMod = await import(stageUrl("compose.ts"));
 
@@ -140,6 +141,8 @@ function makeNode(parsed) {
   });
   node.querySelector = (sel) => findIn(node.kids, sel);
   node.addEventListener = (type, fn) => node.listeners.set(type, fn);
+  // P3：panels.dispose() 要摘监听（可重入）；假件补同形成员
+  node.removeEventListener = (type) => node.listeners.delete(type);
   node.fire = (type, target) => {
     const fn = node.listeners.get(type);
     if (!fn) throw new Error(`容器上没有 ${type} 监听器（委托没接上）`);
@@ -209,14 +212,14 @@ function mountFeed(opts = {}) {
  * ------------------------------------------------------------------ */
 
 test("面板层没有第二个容量数：feedlist.ts 无非零数字字面量，panels.ts 不自己读窗口", () => {
-  const list = stripComments(readSrc("ops/feedlist.ts"));
+  const list = stripComments(readSrc("legacy/ops/feedlist.ts"));
   assert.deepEqual(
     list.match(/[1-9]\d*/g) ?? [],
     [],
     `弹幕面板里出现非零数字字面量：${JSON.stringify(list.match(/[1-9]\d*/g))}（容量只许来自 windowState()）`,
   );
   assert.equal(list.includes("windowState()"), true, "面板没在读 windowState()：上界从哪来的？");
-  const wiring = stripComments(readSrc("ops/panels.ts"));
+  const wiring = stripComments(readSrc("legacy/ops/panels.ts"));
   assert.equal(
     wiring.includes("windowState("),
     false,
@@ -407,7 +410,7 @@ test("暂停期间上屏事件流条数不变（双投真 store + event.follow �
   assert.equal(store.feed().length, before.feed + 1, "对照臂没画上条目：本条用例的 0 命中无意义");
   assert.equal(h.feed.rows().length, before.ops, "可上屏事件混进了本机普通弹幕缓冲");
   // 源码面：本机层不调用上屏内存态
-  const code = stripComments(readSrc("ops/feedlist.ts") + readSrc("ops/panels.ts"));
+  const code = stripComments(readSrc("legacy/ops/feedlist.ts") + readSrc("legacy/ops/panels.ts"));
   assert.equal(code.includes("createStore"), false, "面板层直接构造了上屏内存态");
   assert.equal(/link\/store/.test(code), false, "面板层引用了上屏 store 模块");
 });
@@ -647,11 +650,14 @@ test("分区对照臂：弹幕面板字面在本机层装配面 ≥1 命中（0 
 });
 
 test("弹幕面板字面在观众可见层源码面与上屏渲染结果都 0 命中", () => {
-  // P1 抽包后观众可见层源码分住 apps/live/src（除 ops/）与 packages/stage/src 两处，两处都扫
+  // 旧判据（P1 抽包后）：apps/live/src 除 src/ops/ 之外 + packages/stage/src；新判据（P3）：
+  // ops 源码迁到 apps/console/src/legacy/ops，观众可见层源码面就是 apps/live/src + packages/stage/src，
+  // 天然不含 ops（不再需要排除前缀，扫描根也从 console/src 切回 apps/live/src）
   const files = [
-    ...walkFiles(SRC)
-      .map((abs) => ({ abs, rel: norm(abs).slice(APP.length) }))
-      .filter((x) => !x.rel.startsWith("src/ops/")),
+    ...walkFiles(LIVE_SRC).map((abs) => ({
+      abs,
+      rel: "apps/live" + norm(abs).slice(join(REPO_ROOT, "apps", "live").length),
+    })),
     ...walkFiles(STAGE_SRC).map((abs) => ({
       abs,
       rel: "packages/stage" + norm(abs).slice(STAGE_SRC.length),
@@ -701,7 +707,7 @@ test("弹幕面板字面在上屏产物实际装载的 chunk 里 0 命中（ops 
     "dist/live 不应再产出 ops.html（ops 归 apps/console，console-react 批）",
   );
   const opsHits = [];
-  const opsSource = walkFiles(join(SRC, "ops"))
+  const opsSource = walkFiles(join(SRC, "legacy", "ops"))
     .map((abs) => readFileSync(abs, "utf8"))
     .join("\n");
   for (const probe of FEED_TEXTS) {

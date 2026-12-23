@@ -1,0 +1,114 @@
+/*
+ * 控制台外壳（顶栏 + 内容区）样式：颜色一律来自生成的 tokens.css 令牌，
+ * 不出现色值字面量、外部样式导入、位图资源或常驻动画；与 legacy 页面共存时的尺寸适配也在这里。
+ */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+body {
+  background: var(--lh-color-surface);
+  color: var(--lh-ink-fill);
+  font-family: var(--lh-font-body);
+}
+
+.lh-console {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 100vh;
+  background: var(--lh-color-surface);
+  color: var(--lh-ink-fill);
+  font-family: var(--lh-font-body);
+}
+
+.lh-console-top {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 36px;
+  padding: 0 14px;
+  background: var(--lh-surface-alt-fill);
+  border-bottom: 1px solid var(--lh-hairline-stroke);
+  font-size: var(--lh-font-xs);
+}
+
+.lh-console-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lh-console-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--lh-radius-sm);
+  color: var(--lh-ink-dim-fill);
+  text-decoration: none;
+  line-height: 1.4;
+}
+.lh-console-link:hover {
+  color: var(--lh-ink-fill);
+  background: var(--lh-color-surface);
+}
+.lh-console-link--active {
+  color: var(--lh-color-primary);
+  background: var(--lh-color-surface);
+}
+.lh-console-link:focus-visible {
+  outline: 2px solid var(--lh-color-primary);
+  outline-offset: 1px;
+}
+
+.lh-console-title {
+  margin: 0;
+  font-size: var(--lh-font-sm);
+  font-weight: 600;
+  color: var(--lh-ink-fill);
+}
+
+.lh-console-outlet {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* editor 孤岛：.ed-app 原按独立页 100vh 设计，这里嵌在顶栏下占满剩余高度 */
+.lh-console-outlet > .lh-console-editor {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.lh-console-outlet .lh-console-editor > .ed-app {
+  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ops 孤岛：.lh-ops 原按独立页 min-height:100vh 设计，这里自身滚动 */
+.lh-console-outlet > .lh-ops {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.lh-console-notfound,
+.lh-console-error {
+  padding: 24px;
+}
+.lh-console-note,
+.lh-console-error-detail {
+  color: var(--lh-ink-dim-fill);
+  font-size: var(--lh-font-sm);
+}
+.lh-console-error .lh-console-link {
+  background: var(--lh-surface-alt-fill);
+}

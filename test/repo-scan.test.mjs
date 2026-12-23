@@ -547,12 +547,18 @@ test("浏览器面常驻循环闸门：按档位生效，网关心跳靠分档�
     `${LOOP_RULE} 不给任何目录开口子（豁免位一旦埋着，命中归零时也不会响）`,
   );
 
-  // 分档口径：browser 是附加档，不替换 source
-  assert.deepEqual([...BROWSER_SURFACE_PREFIXES], ["apps/live/src/", "packages/stage/src/"]);
+  // 分档口径：browser 是附加档，不替换 source（旧判据两项 → P3 起含 apps/console/src）
+  assert.deepEqual(
+    [...BROWSER_SURFACE_PREFIXES],
+    ["apps/live/src/", "apps/console/src/", "packages/stage/src/"],
+  );
   assert.equal(isBrowserSurface("apps/live/src/main.ts"), true);
+  assert.equal(isBrowserSurface("apps/console/src/legacy/ops/main.ts"), true);
+  assert.equal(isBrowserSurface("apps/console/src/pages/OpsPage.tsx"), true);
   assert.equal(isBrowserSurface("packages/stage/src/hud/hud.css"), true);
   assert.equal(isBrowserSurface("apps/gateway/src/server.ts"), false);
   assert.equal(isBrowserSurface("apps/live/test/lint-scan.test.mjs"), false);
+  assert.equal(isBrowserSurface("apps/console/test/ops-entry.test.mjs"), false);
   assert.equal(isBrowserSurface("packages/stage/test/link.test.mjs"), false);
   const cssScopes = scopesOf("packages/stage/src/hud/hud.css", "x");
   assert.ok(

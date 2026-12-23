@@ -12,6 +12,9 @@
  *
  * 本文件仍不 fetch `/status`：被拒来源计数（顶栏 `data-lh-ops="rejected"`）的唯一可消费源是
  * 那个只读端点，归 T-2.7（理由写在 panels.ts 文件头，本棒不自行发明口径）。
+ *
+ * P3 孤岛包装：顶层副作用收进 `mountOps(root)` 导出函数；返回清理函数（解绑面板监听 + 停连接），
+ * 可重入 mount → unmount → mount 不重复挂监听。
  */
 import "@soforge/live-layout-stage/tokens/tokens.css";
 import "./ops.css";
@@ -19,28 +22,8 @@ import { createLinkClient } from "@soforge/live-layout-stage/link/client.ts";
 import { resolveGatewayUrl } from "@soforge/live-layout-stage/link/endpoint.ts";
 import { createOpsCollector } from "./collect.ts";
 import type { OpsRoot } from "./dom.ts";
-import { mountOps } from "./ops.ts";
+import { mountOps as mountOpsShell } from "./ops.ts";
 import { mountOpsPanels } from "./panels.ts";
-
-mountOps(document);
-
-/**
- * 本机层的运行数据面：一条连接 + 一份内存态 + 两块面板。
- * 导出来是给控制台与后续切片直接取用（`opsCollector.subscribe(render)`），
- * 不是为了再挂一个全局——页面里没有第二个消费者。
- */
-export const opsCollector = createOpsCollector();
-
-export const opsLink = createLinkClient({
-  view: "ops",
-  url: resolveGatewayUrl(window.location.search, window.__LH_GATEWAY__),
-  onFrame: (envelope) => {
-    opsCollector.applyEnvelope(envelope);
-  },
-  onPhase: (change) => {
-    opsCollector.setPhase(change.phase);
-  },
-});
 
 /**
  * 剪贴板通道：本机层唯一直接依赖的浏览器能力，注入给面板，`panels.ts` 因此仍可在 Node 里断言。
@@ -58,12 +41,36 @@ function copyToClipboard(text: string): Promise<string> {
   );
 }
 
-export const opsPanels = mountOpsPanels({
-  root: document as unknown as OpsRoot,
-  collector: opsCollector,
-  send: (type, payload) => opsLink.send(type, payload),
-  phase: () => opsLink.phase,
-  clipboard: copyToClipboard,
-});
+/**
+ * 挂载运营台：写壳 → 建内存态 → 建连接 → 挂两块面板 → 开连接；返回清理函数。
+ * root 可以是元素（OpsPage 的 `#ops-root`）或 `document`（独立入口语义）。
+ */
+export function mountOps(root: Document | HTMLElement = document): () => void {
+  mountOpsShell(root);
 
-opsLink.start();
+  /** 本机层的运行数据面：一条连接 + 一份内存态 + 两块面板。 */
+  const opsCollector = createOpsCollector();
+  const opsLink = createLinkClient({
+    view: "ops",
+    url: resolveGatewayUrl(window.location.search, window.__LH_GATEWAY__),
+    onFrame: (envelope) => {
+      opsCollector.applyEnvelope(envelope);
+    },
+    onPhase: (change) => {
+      opsCollector.setPhase(change.phase);
+    },
+  });
+  const opsPanels = mountOpsPanels({
+    root: root as unknown as OpsRoot,
+    collector: opsCollector,
+    send: (type, payload) => opsLink.send(type, payload),
+    phase: () => opsLink.phase,
+    clipboard: copyToClipboard,
+  });
+
+  opsLink.start();
+  return () => {
+    opsPanels.dispose();
+    opsLink.stop();
+  };
+}

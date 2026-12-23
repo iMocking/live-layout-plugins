@@ -444,7 +444,12 @@ function urlTemplate(build, probePort) {
 
 function portsFamily() {
   return {
-    defaults: clone(shared.DEFAULT_PORTS),
+    // P3：shared.DEFAULT_PORTS 先加 console: 5174；契约件的 ports.defaults.console 与 Go 侧
+    // 端口常量同属 P4 才落，这里显式只投影现契约两枚，避免 gen:check 先于契约更新而红
+    defaults: {
+      gateway: clone(shared.DEFAULT_PORTS.gateway),
+      devServer: clone(shared.DEFAULT_PORTS.devServer),
+    },
     loopbackHost: shared.LOOPBACK_HOST,
     wsUrlTemplate: urlTemplate(shared.gatewayWsUrl, 9),
     devUrlTemplate: urlTemplate(shared.devServerUrl, 9),

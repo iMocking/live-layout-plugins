@@ -37,14 +37,19 @@ const MANIFESTS = new Set([
  * 为什么按「运行环境」再分一档，而不是给网关加 exemptFiles：`set` 与 `Interval` 相邻拼出的那个
  * 定时器调用形，其语义是「上屏面不许有常驻循环」，Node 侧的心跳定时器是合法实现。用豁免前缀表达等于
  * 给某个目录开口子（口子一旦埋下，服务 0 命中时它也不会响）；分档则是把规则的**适用面**
- * 写清楚：`scopes: ["browser"]` 的规则只会在下面的前缀数组上运行（apps/live/src/** 与 packages/stage/src/**）。
+ * 写清楚：`scopes: ["browser"]` 的规则只会在下面的前缀数组上运行（apps/live/src/**、
+ * apps/console/src/** 与 packages/stage/src/**；P3 起 console 三页孤岛也属浏览器实现面）。
  *
- * 刻意不含 `apps/live/test/**` 与 `packages/stage/test/**`：那边的静态闸门自带反例弹药（拼串的 `set` + `Interval`），
- * 把测试目录算进浏览器面会让仓库 lint 与局部闸门互相判红。也不含 apps/live/*.html
- * 入口：overlay 侧的 lint-scan.test.mjs 用 implFiles() 把 vite input 声明的全部 HTML 入口
- * 算进自己的扫描面（入口清单从配置提取，新增入口不会漏）。
+ * 刻意不含 `apps/live/test/**`、`apps/console/test/**` 与 `packages/stage/test/**`：那边的静态
+ * 闸门自带反例弹药（拼串的 `set` + `Interval`），把测试目录算进浏览器面会让仓库 lint 与局部
+ * 闸门互相判红。也不含 apps/live/*.html 入口：overlay 侧的 lint-scan.test.mjs 用 implFiles()
+ * 把 vite input 声明的全部 HTML 入口算进自己的扫描面（入口清单从配置提取，新增入口不会漏）。
  */
-export const BROWSER_SURFACE_PREFIXES = Object.freeze(["apps/live/src/", "packages/stage/src/"]);
+export const BROWSER_SURFACE_PREFIXES = Object.freeze([
+  "apps/live/src/",
+  "apps/console/src/",
+  "packages/stage/src/",
+]);
 
 /** rel 为相对仓库根的正斜杠路径 */
 export function isBrowserSurface(rel) {
