@@ -27,7 +27,7 @@ import (
 
 var usageLines = []string{
 	"用法：npm run stop",
-	"  收尾 npm run dev 记在账本里的进程（网关 + overlay dev server），并复测端口是否释放。",
+	"  收尾 npm run dev 记在账本里的进程（网关 + live / console 两枚 vite dev server），并复测端口是否释放。",
 	"  账本外的占用进程一律不动手，只报归属；--help 打本段。",
 }
 
@@ -138,6 +138,12 @@ func run(d deps, argv []string, out io.Writer) int {
 		}
 		res := d.kill(r.PID, true)
 		if !res.OK {
+			// lh-dev 与 stop 并存时，网关先被结束会让 dev 立即收掉其余子进程并删账本；
+			// stop 随后对这些 PID 的结束调用会报「找不到进程」——进程已不在不是拒绝动手。
+			if !d.alive(r.PID) {
+				p.log(fmt.Sprintf("   %s pid=%d 已不在 —— 无需结束（端口仍要复测）", r.Kind, r.PID))
+				continue
+			}
 			refused++
 			p.log(fmt.Sprintf("   %s pid=%d → 结束失败：%s", r.Kind, r.PID, res.Detail))
 			continue
@@ -189,7 +195,8 @@ func run(d deps, argv []string, out io.Writer) int {
 // 念到了东西就退非 0——否则下一条命令会把「什么都没结束」读成「已收尾」。
 func reportOrphans(p printer, d deps) int {
 	wanted := []launch.Role{
-		{Port: contract.DefaultDevServerPort, Host: contract.LoopbackHost, Role: "Vite dev server"},
+		{Port: contract.DefaultDevServerPort, Host: contract.LoopbackHost, Role: "live dev server"},
+		{Port: contract.DefaultConsolePort, Host: contract.LoopbackHost, Role: "console dev server"},
 		{Port: contract.DefaultGatewayPort, Host: contract.LoopbackHost, Role: "网关 WS"},
 	}
 	targets := make([]proc.Target, 0, len(wanted))
@@ -203,7 +210,7 @@ func reportOrphans(p printer, d deps) int {
 	}
 	busy := launch.OccupiedWithRole(wanted, checks)
 	if len(busy) == 0 {
-		p.ok("默认端口本就空闲，没有 dev 账本可收尾（两条服务都没在跑）")
+		p.ok("默认端口本就空闲，没有 dev 账本可收尾（三条服务都没在跑）")
 		return 0
 	}
 	for _, o := range busy {

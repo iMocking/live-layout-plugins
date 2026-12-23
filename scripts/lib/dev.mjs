@@ -9,15 +9,21 @@
  * 单一来源纪律（T-4.4 明文要求「不得各写一份」）：
  *  - 端口与主机：`packages/shared/src/ports.ts` 的 `DEFAULT_PORTS` / `LOOPBACK_HOST`
  *    （本文件**不出现任何端口字面量**，由用例 `dev 脚本面无裸端口常量` 锁住）；
- *  - 入口清单：`apps/live/vite.config.ts` 的 `build.rollupOptions.input` 表
- *    （提取形制与 apps/live/test/ops-entry.test.mjs、apps/live/test/lint-scan.test.mjs 同口径）；
+ *  - 入口清单：`apps/live/vite.config.ts` 与 `apps/console/vite.config.ts` 的 `input` 表 +
+ *    `apps/console/src/routes.tsx` 的页面路由（DEC-86：两枚 vite 共用一套启动器）；
  *  - 网关地址串：子进程自己那行横幅（`serveBanner()` 的产物），本文件只做**逐字搬运**，
  *    绝不自己拼 `/ws` —— 三处出口拼法不同，见 docs/02 §10 与 AC-A-56 第 ② 步。
  */
 import { tmpdir } from "node:os";
 
 /** vite 的说明符 arity：带值的旗标（值必须在它后面一位） */
-const VALUE_FLAGS = new Set(["--port", "--dev-port", "--gateway-port", "--source"]);
+const VALUE_FLAGS = new Set([
+  "--port",
+  "--dev-port",
+  "--gateway-port",
+  "--console-port",
+  "--source",
+]);
 /** 本脚本认的开关旗标；其余 `--*` 一律拒，不静默忽略（静默忽略正是旧缺陷的一半） */
 const BOOL_FLAGS = new Set(["--no-gateway", "--help", "-h"]);
 
@@ -42,6 +48,7 @@ export function splitArgs(argv) {
   const out = {
     devPort: undefined,
     gatewayPort: undefined,
+    consolePort: undefined,
     source: undefined,
     noGateway: false,
     help: false,
@@ -69,7 +76,7 @@ export function splitArgs(argv) {
     }
     if (!VALUE_FLAGS.has(a)) {
       throw new DevUsageError(
-        `dev 不认识旗标 ${a}；可用：--dev-port <n> / --gateway-port <n> / --source <stub|open|enhancer> / --no-gateway / --help`,
+        `dev 不认识旗标 ${a}；可用：--dev-port <n> / --console-port <n> / --gateway-port <n> / --source <stub|open|enhancer> / --no-gateway / --help`,
       );
     }
     const value = argv[i + 1];
@@ -80,6 +87,7 @@ export function splitArgs(argv) {
     seen.push(a);
     if (a === "--port" || a === "--dev-port") out.devPort = parsePort(a, value);
     if (a === "--gateway-port") out.gatewayPort = parsePort(a, value);
+    if (a === "--console-port") out.consolePort = parsePort(a, value);
     if (a === "--source") {
       const s = String(value);
       if (s !== "stub" && s !== "open" && s !== "enhancer") {
@@ -88,14 +96,21 @@ export function splitArgs(argv) {
       out.source = s;
     }
   }
-  if (
-    out.devPort !== undefined &&
-    out.gatewayPort !== undefined &&
-    out.devPort === out.gatewayPort
-  ) {
-    throw new DevUsageError(
-      `--dev-port 与 --gateway-port 不能同值（${out.devPort}）：两条进程要各占一枚端口`,
-    );
+  const ports = [
+    ["--dev-port", out.devPort],
+    ["--gateway-port", out.gatewayPort],
+    ["--console-port", out.consolePort],
+  ];
+  for (let i = 0; i < ports.length; i += 1) {
+    for (let j = i + 1; j < ports.length; j += 1) {
+      const [flagA, valueA] = ports[i];
+      const [flagB, valueB] = ports[j];
+      if (valueA !== undefined && valueB !== undefined && valueA === valueB) {
+        throw new DevUsageError(
+          `${flagA} 与 ${flagB} 不能同值（${valueA}）：三条进程要各占一枚端口`,
+        );
+      }
+    }
   }
   return { ...out, seen };
 }
@@ -120,7 +135,7 @@ export function parsePort(flag, raw) {
 // ---------------------------------------------------------------- 入口清单
 
 /**
- * 从 `apps/live/vite.config.ts` 的文本里取 HTML 入口表。
+ * 从 `vite.config.ts`（live 或 console）的文本里取 HTML 入口表。
  *
  * 只认**行首（可缩进）**的 `input: { … }` 声明、只认双引号字面量：注释里提到 input
  * 不会被算成入口（形制与 test/build-outdir.test.mjs 一致）。命中 0 条一律抛错而不是
@@ -140,12 +155,66 @@ export function parseOverlayEntries(viteConfigText) {
   return pairs.map((m) => ({ key: m[1], file: m[2] }));
 }
 
-/** 入口 → 可直接抄的完整地址；`file` 已是相对 root 的路径，前缀只加一次斜杠 */
-export function overlayUrls({ host, port, entries }) {
-  return entries.map((e) => ({
+/** console 路由表里的页面路径（去掉 `/` 根与 `*` 404，去前导斜杠，排序作稳定顺序） */
+export function parseConsoleRoutes(routesText) {
+  const paths = [...String(routesText).matchAll(/\bpath:\s*"([^"]+)"/g)].map((m) => m[1]);
+  const routes = [
+    ...new Set(
+      paths
+        .filter((p) => p !== "/" && p !== "*")
+        .map((p) => p.replace(/^\/+/, ""))
+        .filter((p) => p.length > 0),
+    ),
+  ].sort();
+  if (routes.length < 1) {
+    throw new DevUsageError("console 路由表里提取不到任何页面路径，第二枚 vite 的地址会静默少行");
+  }
+  return routes;
+}
+
+/**
+ * 两枚 vite 的入口表（DEC-86）：live 的 input 表 + console 的单入口 × 路由表。
+ * 每项带 `app`（live|console）与 `urlPath`（文件路径或 `#/route`），`file` 仍是相对各 app root 的 HTML。
+ */
+export function overlayEntriesFromConfigs({ liveViteText, consoleViteText, consoleRoutesText }) {
+  const live = parseOverlayEntries(liveViteText).map((e) => ({
     ...e,
-    url: `http://${host}:${port}/${String(e.file).replace(/^\/+/, "")}`,
+    app: "live",
+    urlPath: e.file,
   }));
+  const consoleBase = parseOverlayEntries(consoleViteText);
+  if (consoleBase.length !== 1) {
+    throw new DevUsageError(
+      `console vite.config.ts 应恰有一枚 HTML 入口（SPA 单页），实得 ${consoleBase.length} 枚`,
+    );
+  }
+  const consoleFile = consoleBase[0].file;
+  const consoleEntries = parseConsoleRoutes(consoleRoutesText).map((route) => ({
+    key: route,
+    file: consoleFile,
+    app: "console",
+    urlPath: `#/${route}`,
+  }));
+  return [...live, ...consoleEntries];
+}
+
+function entryPath(e) {
+  const raw = String(e.urlPath ?? e.file);
+  return raw.startsWith("#") ? `/${raw}` : `/${raw.replace(/^\/+/, "")}`;
+}
+
+/**
+ * 入口 → 可直接抄的完整地址；`file` / `urlPath` 已是相对 root 的路径，前缀只加一次斜杠。
+ * 两枚 vite 时传 `ports: { live, console }` 按 `entry.app` 选端口（DEC-86）。
+ */
+export function overlayUrls({ host, port, ports, entries }) {
+  return entries.map((e) => {
+    const p = ports ? (e.app === "console" ? ports.console : ports.live) : port;
+    return {
+      ...e,
+      url: `http://${host}:${p}${entryPath(e)}`,
+    };
+  });
 }
 
 // ---------------------------------------------------------------- 网关横幅
@@ -229,7 +298,8 @@ export function devStatePath(tmpRoot) {
 
 /** 状态文件里的进程指纹：收尾前用它确认「这枚 PID 还是我起的那条」，防 PID 复用误杀 */
 export function pidFingerprint(kind) {
-  // 网关那枚是 Go 产物名（§9.6 项 1）：与 internal/launch.PidFingerprint 同源，扩展名交给归一化轴
+  // 网关那枚是 Go 产物名（§9.6 项 2）：与 internal/launch.PidFingerprint 同源，扩展名交给归一化轴；
+  // live 与 console 的两枚 vite 指纹同为 "vite"（按 pid / 端口区分，账本不靠指纹区分两枚 vite）
   return kind === "gateway" ? "dist/gateway/lh-gateway" : "vite";
 }
 

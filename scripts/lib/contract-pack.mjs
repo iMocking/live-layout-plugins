@@ -26,7 +26,7 @@ import * as shared from "@soforge/live-layout-shared/server";
 import {
   devStatePath,
   gatewayServeArgs,
-  parseOverlayEntries,
+  overlayEntriesFromConfigs,
   pidFingerprint,
   splitArgs,
   viteServeArgs,
@@ -444,15 +444,15 @@ function urlTemplate(build, probePort) {
 
 function portsFamily() {
   return {
-    // P3：shared.DEFAULT_PORTS 先加 console: 5174；契约件的 ports.defaults.console 与 Go 侧
-    // 端口常量同属 P4 才落，这里显式只投影现契约两枚，避免 gen:check 先于契约更新而红
     defaults: {
       gateway: clone(shared.DEFAULT_PORTS.gateway),
       devServer: clone(shared.DEFAULT_PORTS.devServer),
+      console: clone(shared.DEFAULT_PORTS.console),
     },
     loopbackHost: shared.LOOPBACK_HOST,
     wsUrlTemplate: urlTemplate(shared.gatewayWsUrl, 9),
     devUrlTemplate: urlTemplate(shared.devServerUrl, 9),
+    consoleUrlTemplate: urlTemplate(shared.consoleUrl, 9),
     /** 端口区间与形制（lh-dev / lh-gateway 的 `--port` 判据同一条） */
     range: { min: 1, max: 65535, integerOnly: true, digitsOnly: true },
     singleSourceNote:
@@ -464,16 +464,16 @@ function portsFamily() {
  * ⑤ launchers（§9.2 / §9.3 / §9.6；入口清单从 vite input 表读，不从 Go 读）
  * ------------------------------------------------------------------ */
 
-/** 从 `scripts/dev.mjs` 取 `ROLE_BY_FILE` 的键序（那是第三份入口名单的诱惑，落成对账） */
+/** 从 `cmd/lh-dev/main.go` 取 `roleByKey` 的键序（那是第三份入口名单的诱惑，落成对账） */
 function extractRoleKeys(text) {
-  const decl = /^var roleByFile = map\[string\]string\{([\s\S]*?)\n\}/m.exec(text);
+  const decl = /^var roleByKey = map\[string\]string\{([\s\S]*?)\n\}/m.exec(text);
   if (!decl) {
     throw new Error(
-      "cmd/lh-dev/main.go 里找不到 `var roleByFile = map[string]string{`，提取谓词已过期",
+      "cmd/lh-dev/main.go 里找不到 `var roleByKey = map[string]string{`，提取谓词已过期",
     );
   }
   const keys = [...decl[1].matchAll(/^\s*"([^"]+)":/gm)].map((m) => m[1]);
-  if (keys.length < 1) throw new Error("roleByFile 提取到 0 个键，横幅角色表会静默变空");
+  if (keys.length < 1) throw new Error("roleByKey 提取到 0 个键，横幅角色表会静默变空");
   return keys;
 }
 
@@ -488,6 +488,7 @@ function trimSplit(res) {
   return {
     devPort: res.devPort ?? null,
     gatewayPort: res.gatewayPort ?? null,
+    consolePort: res.consolePort ?? null,
     source: res.source ?? null,
     noGateway: res.noGateway === true,
     help: res.help === true,
@@ -510,8 +511,15 @@ function rejectionVector(argv, keyword) {
 }
 
 function launchersFamily() {
-  const viteText = readFileSync(join(REPO_ROOT, "apps/live/vite.config.ts"), "utf8");
-  const entries = parseOverlayEntries(viteText);
+  const liveViteText = readFileSync(join(REPO_ROOT, "apps/live/vite.config.ts"), "utf8");
+  const consoleViteText = readFileSync(join(REPO_ROOT, "apps/console/vite.config.ts"), "utf8");
+  const consoleRoutesText = readFileSync(join(REPO_ROOT, "apps/console/src/routes.tsx"), "utf8");
+  // DEC-86：入口清单从两枚 vite + console 路由表现读（live 两枚 + console 三路由）
+  const entries = overlayEntriesFromConfigs({
+    liveViteText,
+    consoleViteText,
+    consoleRoutesText,
+  });
   // 角色表随 launch 面进 Go（cmd/lh-dev/main.go），生成器从那份现读而不是从已退出运行期的 .mjs
   const goDev = readFileSync(join(REPO_ROOT, "cmd/lh-dev/main.go"), "utf8");
   const injectText = readFileSync(
@@ -519,9 +527,11 @@ function launchersFamily() {
     "utf8",
   );
   const roleKeys = extractRoleKeys(goDev);
-  const unknown = entries.map((e) => e.file).filter((f) => !roleKeys.includes(f));
+  const unknown = entries.map((e) => e.key).filter((k) => !roleKeys.includes(k));
   if (unknown.length > 0) {
-    throw new Error(`入口清单与角色表分叉（${unknown.join(", ")}）—— 两条都得从 vite input 表现算`);
+    throw new Error(
+      `入口清单与角色表分叉（${unknown.join(", ")}）—— 两条都得从 vite input / 路由表现算`,
+    );
   }
   return {
     names: [...GO_COMMANDS],
@@ -551,27 +561,32 @@ function launchersFamily() {
       "--json",
     ],
     devFlags: {
-      value: ["--port", "--dev-port", "--gateway-port", "--source"],
+      value: ["--port", "--dev-port", "--gateway-port", "--console-port", "--source"],
       bool: ["--no-gateway", "--help", "-h"],
       portAlias: { "--port": "--dev-port" },
       sourceValues: clone(shared.SOURCE_KINDS),
     },
     stopFlags: ["--help", "-h"],
     doctorFlags: [],
-    /** 十枚拒参输入（`test/dev-entrypoint.test.mjs` 旧缺陷那条用例的同轴覆盖面） */
+    /** 拒参向量（位置参数 / 未知旗标 / 缺值 / 越界 / 三端口两两同值，`test/dev-entrypoint.test.mjs` 同轴覆盖） */
     rejections: [
       rejectionVector(["5174"], "不接受位置参数"),
       rejectionVector(["--dev-port", "5174", "5311"], "不接受位置参数"),
       rejectionVector(["--nope", "1"], "不认识旗标"),
       rejectionVector(["--dev-port"], "缺值"),
       rejectionVector(["--gateway-port", "-1"], "缺值"),
+      rejectionVector(["--console-port"], "缺值"),
       rejectionVector(["--host", "0.0.0.0"], "不接受 --host"),
       rejectionVector(["--host=0.0.0.0"], "不接受 --host"),
       rejectionVector(["--source", "official"], "只认 stub / open / enhancer"),
       rejectionVector(["--dev-port", "abc"], "纯数字端口"),
       rejectionVector(["--dev-port", "0"], "越界"),
       rejectionVector(["--dev-port", "70000"], "越界"),
+      rejectionVector(["--console-port", "abc"], "纯数字端口"),
+      rejectionVector(["--console-port", "0"], "越界"),
       rejectionVector(["--dev-port", "5174", "--gateway-port", "5174"], "不能同值"),
+      rejectionVector(["--dev-port", "5174", "--console-port", "5174"], "不能同值"),
+      rejectionVector(["--gateway-port", "5174", "--console-port", "5174"], "不能同值"),
     ],
     /**
      * `splitArgs` 的返回落进 JSON 的形制：未给的端口 / source 记 null（JSON 没有 undefined），
@@ -591,6 +606,10 @@ function launchersFamily() {
         argv: ["--gateway-port", "5311", "--source", "stub"],
         expect: { devPort: null, gatewayPort: 5311, source: "stub", noGateway: false, help: false },
       },
+      {
+        argv: ["--console-port", "5198"],
+        expect: { devPort: null, gatewayPort: null, source: null, noGateway: false, help: false },
+      },
     ].map((v) => ({ ...v, expect: trimSplit(splitArgs(v.argv)) })),
     gatewayServeArgs: {
       empty: clone(gatewayServeArgs({})),
@@ -604,17 +623,18 @@ function launchersFamily() {
       relativePath: "live-layout-dev/state.json",
       topKeys: ["version", "host", "startedAt", "root", "procs"],
       procKeys: ["kind", "pid", "port", "fingerprint"],
-      kinds: ["gateway", "overlay"],
+      kinds: ["gateway", "overlay", "console"],
       // 账本里没有命令行正文：`command` 由 stop 侧按 pid 现查，再与 fingerprint 比对
       commandSource: "按 pid 现查进程命令行，不在账本里",
       derivedFrom:
         "internal/launch（DevStatePath / LedgerRelativePath）+ cmd/lh-dev（recordLedger）",
     },
     pidFingerprint: {
-      // 网关那枚是 Go 产出物名（不带平台扩展名）：扩展名轴由 fingerprintNormalization 吃掉
+      // 网关那枚是 Go 产物名（不带平台扩展名）：扩展名轴由 fingerprintNormalization 吃掉
       gateway: goArtifactRel("lh-gateway", GO_OUTPUT_DIR, "posix"),
       overlay: pidFingerprint("overlay"),
-      note: "网关指纹 = Go 产物相对路径（无扩展名）；命令行里的 .exe 与反斜杠由归一化轴匹配",
+      console: pidFingerprint("console"),
+      note: "网关指纹 = Go 产物相对路径（无扩展名）；live / console 两枚 vite 同为 vite，按 pid / 端口区分；命令行里的 .exe 与反斜杠由归一化轴匹配",
     },
     fingerprintNormalization: {
       slashes: "反斜杠 → 正斜杠",
@@ -643,9 +663,9 @@ function launchersFamily() {
       forbiddenNote: "注入位不许有「关掉网关」的开关：那条口子会让 gateway-inject 的判据变成可选",
     },
     overlayEntries: entries.map((e) => ({ ...e })),
-    entryRoles: roleKeys.map((f) => ({ file: f, role: roleOf(goDev, f) })),
-    // 旧下限 4（DEC-61 五入口时代）→ DEC-83 起 live 只剩 index / probe 两枚入口，取结构值 2。
-    entryCountFloor: 2,
+    entryRoles: roleKeys.map((k) => ({ key: k, role: roleOf(goDev, k) })),
+    // DEC-86：live 两枚（index / probe）+ console 三路由（editor / ops / preview），取结构值 5。
+    entryCountFloor: 5,
   };
 }
 
@@ -775,7 +795,7 @@ function transportFamily() {
       enforcement: "frame-level",
       gatewayOriginTemplate: "http://{host}:{port}",
       ipv6HostRule: "先剥方括号，含冒号则重新包裹",
-      staticOrigins: [shared.devServerUrl()],
+      staticOrigins: [shared.devServerUrl(), shared.consoleUrl()],
       /** 名单按「实际服务端口」现算；向量喂的端口与主机就是这一对（不是写死的历史值） */
       evaluatedAgainst: {
         port: shared.DEFAULT_PORTS.gateway,
@@ -787,7 +807,16 @@ function transportFamily() {
       ],
       vectors: [
         { origin: null, expect: true, why: "非浏览器客户端（ws 脚本 / CLI 不带 Origin 头）" },
-        { origin: shared.devServerUrl(), expect: true, why: "静态成员：本机 Vite 源" },
+        {
+          origin: shared.devServerUrl(),
+          expect: true,
+          why: "静态成员：live 的 Vite 源（devServer）",
+        },
+        {
+          origin: shared.consoleUrl(),
+          expect: true,
+          why: "静态成员：console 的 Vite 源（DEC-44 修订 / DEC-86）",
+        },
         {
           origin: `http://localhost:${shared.DEFAULT_PORTS.devServer}`,
           expect: false,
@@ -1178,10 +1207,10 @@ function redactFamily() {
   };
 }
 
-function roleOf(goDevText, file) {
-  const re = new RegExp(`^\\s*"${file}":\\s*"([^"]+)"`, "m");
+function roleOf(goDevText, key) {
+  const re = new RegExp(`^\\s*"${key}":\\s*"([^"]+)"`, "m");
   const hit = re.exec(goDevText);
-  if (!hit) throw new Error(`roleByFile 里没有 ${file} 的角色名`);
+  if (!hit) throw new Error(`roleByKey 里没有 ${key} 的角色名`);
   return hit[1];
 }
 
@@ -1445,7 +1474,7 @@ export function buildContractPack() {
         pin: ["transport", "persist", "redact", "cli", "stub"],
         deriveSources: [
           "packages/shared（@soforge/live-layout-shared/server）",
-          "apps/live/vite.config.ts 的 input 表（入口清单的唯一来源）",
+          "apps/live/vite.config.ts 的 input 表 + apps/console/vite.config.ts 的单入口 + apps/console/src/routes.tsx 的页面路由（入口清单的唯一来源，DEC-86）",
           "scripts/lib/dev.mjs（dev 旗标与 splitArgs 形制）+ cmd/lh-dev/main.go（角色表）+ internal/launch（账本、指纹）",
           "packages/stage/src/vite/gateway-inject.ts（注入位的 env 键名）",
         ],

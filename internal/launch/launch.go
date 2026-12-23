@@ -10,7 +10,8 @@
 //
 // 单一来源纪律（与 JS 侧同源）：
 //   - 端口与主机：`internal/contract/ports.go`（本包**不出现端口字面量**，由 DEC-44 那条扩面机检锁住）；
-//   - 入口清单：`apps/live/vite.config.ts` 的 `build.rollupOptions.input` 表（现读，不另写名单）；
+//   - 入口清单：`apps/live/vite.config.ts` 与 `apps/console/vite.config.ts` 的
+//     `build.rollupOptions.input` 表 × `apps/console/src/routes.tsx`（现读，不另写名单；DEC-86）；
 //   - 网关地址串：子进程自己那行横幅（`cmd/lh-gateway` 的 ServeBanner 产物），本包只逐字搬运。
 package launch
 
@@ -20,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -27,7 +29,7 @@ import (
 )
 
 // ValueFlags 是带值旗标（值必须在它后面一位）。
-var ValueFlags = []string{"--port", "--dev-port", "--gateway-port", "--source"}
+var ValueFlags = []string{"--port", "--dev-port", "--gateway-port", "--console-port", "--source"}
 
 // BoolFlags 是本入口认的开关旗标；其余 `--*` 一律拒，不静默忽略（静默忽略正是旧缺陷的一半）。
 var BoolFlags = []string{"--no-gateway", "--help", "-h"}
@@ -38,10 +40,17 @@ var PortAlias = map[string]string{"--port": "--dev-port"}
 // LedgerRelativePath 是账本在临时目录下的相对路径（dev 与 stop 共用，§9.6 项 4）。
 const LedgerRelativePath = "live-layout-dev/state.json"
 
-// 账本里 kind 的两枚合法取值。
+// 账本里 kind 的三枚合法取值。
 const (
 	KindGateway = "gateway"
 	KindOverlay = "overlay"
+	KindConsole = "console"
+)
+
+// 入口所属应用（DEC-86：两枚 vite 共用一套启动器）。
+const (
+	AppLive    = "live"
+	AppConsole = "console"
 )
 
 // ErrUsage 标记「可执行报错」（对应 JS 的 DevUsageError）：调用方据此打用法并退 2，
@@ -65,15 +74,19 @@ func usage(format string, args ...any) error {
 type Args struct {
 	DevPort     *int
 	GatewayPort *int
+	ConsolePort *int
 	Source      *string
 	NoGateway   bool
 	Help        bool
 }
 
-// Entry 是 vite input 表里的一枚 HTML 入口。
+// Entry 是 vite input 表（或 console 路由表）里的一枚可抄入口。
+// App 为 live|console；URLPath 是相对各 vite root 的路径（文件或 `#/route`）。
 type Entry struct {
-	Key  string
-	File string
+	Key     string
+	File    string
+	App     string
+	URLPath string
 }
 
 // Addr 是入口 + 可直接抄的完整地址。
@@ -156,6 +169,12 @@ func SplitArgs(argv []string) (*Args, error) {
 				return nil, err
 			}
 			out.GatewayPort = &n
+		case "--console-port":
+			n, err := ParsePort(a, value)
+			if err != nil {
+				return nil, err
+			}
+			out.ConsolePort = &n
 		case "--source":
 			if !contract.ContainsAny(contract.SourceKinds, value) {
 				return nil, usage("--source 只认 %s，实得 %s", strings.Join(contract.SourceKinds, " / "), jsonQuote(value))
@@ -164,8 +183,22 @@ func SplitArgs(argv []string) (*Args, error) {
 			out.Source = &v
 		}
 	}
-	if out.DevPort != nil && out.GatewayPort != nil && *out.DevPort == *out.GatewayPort {
-		return nil, usage("--dev-port 与 --gateway-port 不能同值（%d）：两条进程要各占一枚端口", *out.DevPort)
+	type portArg struct {
+		flag  string
+		value *int
+	}
+	ports := []portArg{
+		{"--dev-port", out.DevPort},
+		{"--gateway-port", out.GatewayPort},
+		{"--console-port", out.ConsolePort},
+	}
+	for i := 0; i < len(ports); i++ {
+		for j := i + 1; j < len(ports); j++ {
+			if ports[i].value != nil && ports[j].value != nil && *ports[i].value == *ports[j].value {
+				return nil, usage("%s 与 %s 不能同值（%d）：三条进程要各占一枚端口",
+					ports[i].flag, ports[j].flag, *ports[i].value)
+			}
+		}
 	}
 	return out, nil
 }
@@ -176,7 +209,7 @@ func usageFlagList() string {
 	if _, ok := PortAlias["--port"]; !ok {
 		alias = ""
 	}
-	return "--dev-port" + alias + " <n> / --gateway-port <n> / --source <" +
+	return "--dev-port" + alias + " <n> / --console-port <n> / --gateway-port <n> / --source <" +
 		strings.Join(contract.SourceKinds, "|") + "> / --no-gateway / --help"
 }
 
@@ -201,6 +234,7 @@ func ParsePort(flag, raw string) (int, error) {
 
 var inputDecl = regexp.MustCompile(`(?m)^[ \t]*input:[ \t]*\{([^}]*)\}`)
 var entryPair = regexp.MustCompile(`([A-Za-z_$][A-Za-z0-9_$]*)[ \t]*:[ \t]*"([^"]+\.html)"`)
+var routePath = regexp.MustCompile(`\bpath:[ \t]*"([^"]+)"`)
 
 // ParseOverlayEntries 从 vite.config.ts 的文本里取 HTML 入口表。
 //
@@ -222,14 +256,99 @@ func ParseOverlayEntries(viteConfigText string) ([]Entry, error) {
 	return entries, nil
 }
 
-// OverlayURLs 把入口表算成可抄地址；`file` 已是相对 root 的路径，前缀只加一次斜杠。
+// ParseConsoleRoutes 从 console 路由表（routes.tsx）里取页面路径：去掉 `/` 根与 `*` 404，
+// 去前导斜杠后排序作稳定顺序（与 JS 侧 parseConsoleRoutes 同一形制）。
+func ParseConsoleRoutes(routesText string) ([]string, error) {
+	seen := map[string]bool{}
+	routes := []string{}
+	for _, m := range routePath.FindAllStringSubmatch(routesText, -1) {
+		p := m[1]
+		if p == "/" || p == "*" {
+			continue
+		}
+		p = strings.TrimLeft(p, "/")
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		routes = append(routes, p)
+	}
+	if len(routes) < 1 {
+		return nil, usage("console 路由表里提取不到任何页面路径，第二枚 vite 的地址会静默少行")
+	}
+	sort.Strings(routes)
+	return routes, nil
+}
+
+// BuildEntries 把两枚 vite 配置与 console 路由表拼成统一的入口表（DEC-86）：
+// live 的 input 表保持声明序；console 的 SPA 单入口按路由展开成 `#/route` 三枚。
+func BuildEntries(liveViteText, consoleViteText, consoleRoutesText string) ([]Entry, error) {
+	live, err := ParseOverlayEntries(liveViteText)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]Entry, 0, len(live)+3)
+	for _, e := range live {
+		e.App = AppLive
+		e.URLPath = e.File
+		entries = append(entries, e)
+	}
+	console, err := ParseOverlayEntries(consoleViteText)
+	if err != nil {
+		return nil, err
+	}
+	if len(console) != 1 {
+		return nil, usage("console vite.config.ts 应恰有一枚 HTML 入口（SPA 单页），实得 %d 枚", len(console))
+	}
+	routes, err := ParseConsoleRoutes(consoleRoutesText)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range routes {
+		entries = append(entries, Entry{
+			Key:     r,
+			File:    console[0].File,
+			App:     AppConsole,
+			URLPath: "#/" + r,
+		})
+	}
+	return entries, nil
+}
+
+func entryPath(e Entry) string {
+	raw := e.URLPath
+	if raw == "" {
+		raw = e.File
+	}
+	if strings.HasPrefix(raw, "#") {
+		return "/" + raw
+	}
+	return "/" + strings.TrimLeft(raw, "/")
+}
+
+// EntryURL 把一枚入口算成可抄地址（console 路由用 `/#/editor` 形制）。
+func EntryURL(host string, port int, e Entry) string {
+	return "http://" + host + ":" + strconv.Itoa(port) + entryPath(e)
+}
+
+// OverlayURLs 把入口表算成同一端口下的可抄地址（`file` / `urlPath` 前缀只加一次斜杠）。
 func OverlayURLs(host string, port int, entries []Entry) []Addr {
 	out := make([]Addr, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, Addr{
-			Entry: e,
-			URL:   "http://" + host + ":" + strconv.Itoa(port) + "/" + strings.TrimLeft(e.File, "/"),
-		})
+		out = append(out, Addr{Entry: e, URL: EntryURL(host, port, e)})
+	}
+	return out
+}
+
+// EntryURLs 按 entry.App 选端口：live 用 devPort，console 用 consolePort（DEC-86 两枚 vite）。
+func EntryURLs(host string, devPort, consolePort int, entries []Entry) []Addr {
+	out := make([]Addr, 0, len(entries))
+	for _, e := range entries {
+		port := devPort
+		if e.App == AppConsole {
+			port = consolePort
+		}
+		out = append(out, Addr{Entry: e, URL: EntryURL(host, port, e)})
 	}
 	return out
 }
@@ -354,6 +473,7 @@ func DevStatePath(tmpRoot string) string {
 const (
 	gatewayArtifactRel = "dist/gateway/lh-gateway"
 	overlayFingerprint = "vite"
+	consoleFingerprint = "vite"
 )
 
 // GatewayArtifact 是网关产物的仓库相对路径（不含扩展名）。dev 入口用它拼出要 spawn 的那条二进制，
@@ -364,10 +484,13 @@ func GatewayArtifact() string { return gatewayArtifactRel }
 //
 // switch-2 换轴（§9.6 项 1）：网关那一枚从 TS 产物名改成 **Go 产物名**，且**不带扩展名**——
 // Windows 实跑产物是 `lh-gateway.exe`、POSIX 上没有后缀，写死任一种都会让另一侧的复核失效，
-// 所以扩展名交给 CommandMatchesFingerprint 的归一化轴吃掉。overlay 那一枚仍是 "vite"。
+// 所以扩展名交给 CommandMatchesFingerprint 的归一化轴吃掉。live / console 两枚 vite 共用 "vite"。
 func PidFingerprint(kind string) string {
 	if kind == KindGateway {
 		return gatewayArtifactRel
+	}
+	if kind == KindConsole {
+		return consoleFingerprint
 	}
 	return overlayFingerprint
 }

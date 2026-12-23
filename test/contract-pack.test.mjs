@@ -10,7 +10,7 @@
  *
  * 两档取数在文件里就分好了（`meta.provenance.derive` / `.pin`）：
  * - 派生族（envelope / events / metrics / configFields / ports / launchers）的单一来源是
- *   `packages/shared`、`apps/live/vite.config.ts` 的 input 表与 `scripts/lib`，本件从
+ *   `packages/shared`、两枚 `vite.config.ts` 的 input 表 + console 路由表与 `scripts/lib`，本件从
  *   `@soforge/live-layout-shared/server`、`scripts/lib/dev.mjs`、`scripts/lib/go.mjs` 现读对账；
  *   端口与入口/角色另与 Go 侧 `internal/contract/ports.go` / `cmd/lh-dev/main.go` 做三值对账
  *   （`readdirSync` 枚举 `cmd/` + `internal/` 的 `.go` 扫描面，反空臂在案面上）。
@@ -60,7 +60,7 @@ import {
   commandMatchesFingerprint,
   devStatePath,
   gatewayServeArgs,
-  parseOverlayEntries,
+  overlayEntriesFromConfigs,
   pidFingerprint,
   splitArgs,
   viteServeArgs,
@@ -435,15 +435,22 @@ function renderTemplate(template, port) {
 }
 
 function checkPorts(p) {
-  // 旧判据：defaults 与 shared.DEFAULT_PORTS 整表相等 → 新判据：契约件现只有 gateway/devServer
-  // 两枚（P3 先给 shared 加 console: 5174；契约件与 Go 侧 console 端口属 P4，整表相等待 P4 恢复）
   eq(
     p.ports.defaults,
-    { gateway: shared.DEFAULT_PORTS.gateway, devServer: shared.DEFAULT_PORTS.devServer },
-    "DEFAULT_PORTS 两枚",
+    {
+      gateway: shared.DEFAULT_PORTS.gateway,
+      devServer: shared.DEFAULT_PORTS.devServer,
+      console: shared.DEFAULT_PORTS.console,
+    },
+    "DEFAULT_PORTS 三枚（gateway / devServer / console）",
   );
   eq(p.ports.loopbackHost, shared.LOOPBACK_HOST, "LOOPBACK_HOST");
-  for (const port of [p.ports.defaults.gateway, p.ports.defaults.devServer, 9]) {
+  for (const port of [
+    p.ports.defaults.gateway,
+    p.ports.defaults.devServer,
+    p.ports.defaults.console,
+    9,
+  ]) {
     eq(
       p.ports.wsUrlTemplate && renderTemplate(p.ports.wsUrlTemplate, port),
       shared.gatewayWsUrl(port),
@@ -452,7 +459,12 @@ function checkPorts(p) {
     eq(
       p.ports.devUrlTemplate && renderTemplate(p.ports.devUrlTemplate, port),
       shared.devServerUrl(port),
-      `Vite 源拼法 @${port}`,
+      `live Vite 源拼法 @${port}`,
+    );
+    eq(
+      p.ports.consoleUrlTemplate && renderTemplate(p.ports.consoleUrlTemplate, port),
+      shared.consoleUrl(port),
+      `console Vite 源拼法 @${port}`,
     );
   }
   eq(p.ports.range.integerOnly, true, "端口只认整数（件内自述）");
@@ -462,7 +474,7 @@ function checkPorts(p) {
   );
 }
 
-test("ports 族：两枚默认端口与 URL 模板由 shared 的拼法函数现场还原", () => {
+test("ports 族：三枚默认端口与 URL 模板由 shared 的拼法函数现场还原", () => {
   checkPorts(pack);
 });
 
@@ -505,23 +517,31 @@ function checkLaunchers(p) {
     assert.equal(rel.endsWith(p.launchers.platformSuffix.posix), true, "POSIX 产物名不该带后缀");
     assert.equal(rel.endsWith(".exe"), false, "POSIX 侧混进了 Windows 后缀");
   }
-  // 入口清单的唯一来源是 vite 的 input 表（边界 4：Go 侧不得再写一份）
-  const viteText = readFileSync(join(REPO_ROOT, "apps/live/vite.config.ts"), "utf8");
-  const entries = parseOverlayEntries(viteText);
+  // 入口清单的唯一来源是两枚 vite 的 input 表 + console 路由表（边界 4：Go 侧不得再写一份）
+  const entries = overlayEntriesFromConfigs({
+    liveViteText: readFileSync(join(REPO_ROOT, "apps/live/vite.config.ts"), "utf8"),
+    consoleViteText: readFileSync(join(REPO_ROOT, "apps/console/vite.config.ts"), "utf8"),
+    consoleRoutesText: readFileSync(join(REPO_ROOT, "apps/console/src/routes.tsx"), "utf8"),
+  });
   eq(
     p.launchers.overlayEntries,
-    entries.map((e) => ({ key: e.key, file: e.file })),
-    "overlay 入口清单（现读自 vite.config.ts 的 input 表）",
+    entries.map((e) => ({ key: e.key, file: e.file, app: e.app, urlPath: e.urlPath })),
+    "overlay 入口清单（现读自两枚 vite.config.ts 的 input 表与 console 路由表）",
   );
   eq(
-    p.launchers.entryRoles.map((r) => r.file),
-    entries.map((e) => e.file),
+    p.launchers.entryRoles.map((r) => r.key),
+    entries.map((e) => e.key),
     "入口清单与角色表同源（同一把尺，两处不许分叉）",
   );
   assert.equal(
-    entries.some((e) => e.file === "index.html"),
+    entries.some((e) => e.file === "index.html" && e.app === "live"),
     true,
-    "input 表里找不到 index.html——清单源变了",
+    "live input 表里找不到 index.html——清单源变了",
+  );
+  assert.equal(
+    entries.some((e) => e.file === "index.html" && e.app === "console"),
+    true,
+    "console 路由表里找不到扩展开的入口——第二枚 vite 的清单源变了",
   );
   // env 键名：注入位、契约件与 Go 启动器各写一次就变成两份真相
   const injectText = readFileSync(
@@ -547,6 +567,8 @@ function checkLaunchers(p) {
   );
   eq(p.launchers.pidFingerprint.gateway, pidFingerprint("gateway"), "网关的 pid 指纹字面");
   eq(p.launchers.pidFingerprint.overlay, pidFingerprint("overlay"), "overlay 的 pid 指纹字面");
+  eq(p.launchers.pidFingerprint.console, pidFingerprint("console"), "console 的 pid 指纹字面");
+  eq(p.launchers.pidFingerprint.console, p.launchers.pidFingerprint.overlay, "两枚 vite 指纹同源");
   for (const v of p.launchers.fingerprintNormalization.vectors) {
     eq(
       v.expect,
@@ -634,11 +656,14 @@ function stripGoComments(text) {
 
 test("ports / entries / roles 三值对账：shared ↔ 契约件 ↔ Go 常量与 cmd/lh-dev 角色表（readdirSync 扫 cmd/ + internal/）", () => {
   // 值 1：shared 现盘（端口表定义面）
-  // 旧判据：整表相等 → 新判据：契约件两枚与 shared 同源（console 枚 P4 才进契约件）
   eq(
     pack.ports.defaults,
-    { gateway: shared.DEFAULT_PORTS.gateway, devServer: shared.DEFAULT_PORTS.devServer },
-    "ports.defaults ↔ shared.DEFAULT_PORTS（现契约两枚）",
+    {
+      gateway: shared.DEFAULT_PORTS.gateway,
+      devServer: shared.DEFAULT_PORTS.devServer,
+      console: shared.DEFAULT_PORTS.console,
+    },
+    "ports.defaults ↔ shared.DEFAULT_PORTS（整表三枚）",
   );
   eq(pack.ports.loopbackHost, shared.LOOPBACK_HOST, "ports.loopbackHost ↔ shared.LOOPBACK_HOST");
   // 值 2：Go 侧唯一常量点 internal/contract/ports.go
@@ -652,6 +677,7 @@ test("ports / entries / roles 三值对账：shared ↔ 契约件 ↔ Go 常量�
   assert.ok(goHost, "ports.go 里找不到 const LoopbackHost");
   eq(pack.ports.defaults.gateway, goNum("DefaultGatewayPort"), "ports.gateway ↔ Go 常量");
   eq(pack.ports.defaults.devServer, goNum("DefaultDevServerPort"), "ports.devServer ↔ Go 常量");
+  eq(pack.ports.defaults.console, goNum("DefaultConsolePort"), "ports.console ↔ Go 常量");
   eq(pack.ports.loopbackHost, goHost[1], "ports.loopbackHost ↔ Go 常量");
 
   // 值 3：扫描面（readdirSync cmd/ + internal/，显式收 .go，不依赖 TEXT_EXT 闸门面）——
@@ -692,30 +718,33 @@ test("ports / entries / roles 三值对账：shared ↔ 契约件 ↔ Go 常量�
     "去注释谓词失效：注释被当成源码",
   );
 
-  // entries / roles 三值：vite input 表 ↔ 契约件 ↔ cmd/lh-dev 的 roleByFile
-  const viteText = readFileSync(join(REPO_ROOT, "apps/live/vite.config.ts"), "utf8");
-  const entries = parseOverlayEntries(viteText);
+  // entries / roles 三值：两枚 vite input 表 × console 路由表 ↔ 契约件 ↔ cmd/lh-dev 的 roleByKey
+  const entries = overlayEntriesFromConfigs({
+    liveViteText: readFileSync(join(REPO_ROOT, "apps/live/vite.config.ts"), "utf8"),
+    consoleViteText: readFileSync(join(REPO_ROOT, "apps/console/vite.config.ts"), "utf8"),
+    consoleRoutesText: readFileSync(join(REPO_ROOT, "apps/console/src/routes.tsx"), "utf8"),
+  });
   eq(
     pack.launchers.overlayEntries,
-    entries.map((e) => ({ key: e.key, file: e.file })),
-    "overlay 入口清单 ↔ vite input 表现读",
+    entries.map((e) => ({ key: e.key, file: e.file, app: e.app, urlPath: e.urlPath })),
+    "overlay 入口清单 ↔ 两枚 vite input 表与 console 路由表现读",
   );
   const goDev = readFileSync(join(REPO_ROOT, "cmd/lh-dev/main.go"), "utf8");
-  const decl = /^var roleByFile = map\[string\]string\{([\s\S]*?)\n\}/m.exec(goDev);
-  assert.ok(decl, "cmd/lh-dev/main.go 里找不到 roleByFile（角色表的单源换了形制）");
+  const decl = /^var roleByKey = map\[string\]string\{([\s\S]*?)\n\}/m.exec(goDev);
+  assert.ok(decl, "cmd/lh-dev/main.go 里找不到 roleByKey（角色表的单源换了形制）");
   const roles = [...decl[1].matchAll(/^\s*"([^"]+)":\s*"([^"]+)",?/gm)].map((m) => ({
-    file: m[1],
+    key: m[1],
     role: m[2],
   }));
-  eq(pack.launchers.entryRoles, roles, "entryRoles ↔ cmd/lh-dev 的 roleByFile 现读");
+  eq(pack.launchers.entryRoles, roles, "entryRoles ↔ cmd/lh-dev 的 roleByKey 现读");
   eq(
-    roles.map((r) => r.file),
-    entries.map((e) => e.file),
-    "roleByFile 键序 ↔ vite input 表的入口顺序",
+    roles.map((r) => r.key),
+    entries.map((e) => e.key),
+    "roleByKey 键序 ↔ 入口表的 key 顺序",
   );
   assert.ok(
     roles.length >= 1 && roles.every((r) => r.role.length > 0),
-    "roleByFile 提取到 0 枚或出现空角色名——角色表会静默变空",
+    "roleByKey 提取到 0 枚或出现空角色名——角色表会静默变空",
   );
 });
 
@@ -808,6 +837,12 @@ const MUTATIONS = [
     check: checkConfigFields,
   },
   { name: "网关默认端口", path: ["ports", "defaults", "gateway"], to: 5311, check: checkPorts },
+  {
+    name: "console 默认端口",
+    path: ["ports", "defaults", "console"],
+    to: 5175,
+    check: checkPorts,
+  },
   {
     name: "overlay 入口清单的一枚文件",
     path: ["launchers", "overlayEntries", 0, "file"],

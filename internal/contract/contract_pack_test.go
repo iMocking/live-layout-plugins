@@ -59,10 +59,12 @@ type contractPack struct {
 		Defaults struct {
 			Gateway   int `json:"gateway"`
 			DevServer int `json:"devServer"`
+			Console   int `json:"console"`
 		} `json:"defaults"`
-		LoopbackHost   string `json:"loopbackHost"`
-		WsURLTemplate  string `json:"wsUrlTemplate"`
-		DevURLTemplate string `json:"devUrlTemplate"`
+		LoopbackHost       string `json:"loopbackHost"`
+		WsURLTemplate      string `json:"wsUrlTemplate"`
+		DevURLTemplate     string `json:"devUrlTemplate"`
+		ConsoleURLTemplate string `json:"consoleUrlTemplate"`
 	} `json:"ports"`
 	Launchers struct {
 		Names          []string `json:"names"`
@@ -338,9 +340,11 @@ func TestPackGoConstants(t *testing.T) {
 		t.Errorf("禁列键集件内与 Go 不符")
 	}
 
-	if p.Ports.Defaults.Gateway != contract.DefaultGatewayPort || p.Ports.Defaults.DevServer != contract.DefaultDevServerPort {
-		t.Errorf("默认端口件内 %d/%d，Go %d/%d", p.Ports.Defaults.Gateway, p.Ports.Defaults.DevServer,
-			contract.DefaultGatewayPort, contract.DefaultDevServerPort)
+	if p.Ports.Defaults.Gateway != contract.DefaultGatewayPort ||
+		p.Ports.Defaults.DevServer != contract.DefaultDevServerPort ||
+		p.Ports.Defaults.Console != contract.DefaultConsolePort {
+		t.Errorf("默认端口件内 %d/%d/%d，Go %d/%d/%d", p.Ports.Defaults.Gateway, p.Ports.Defaults.DevServer,
+			p.Ports.Defaults.Console, contract.DefaultGatewayPort, contract.DefaultDevServerPort, contract.DefaultConsolePort)
 	}
 	if p.Ports.LoopbackHost != contract.LoopbackHost {
 		t.Errorf("环回主机件内 %q，Go %q", p.Ports.LoopbackHost, contract.LoopbackHost)
@@ -351,6 +355,9 @@ func TestPackGoConstants(t *testing.T) {
 	}
 	if strings.ReplaceAll(p.Ports.DevURLTemplate, "{port}", "9") != contract.DevServerURL(9) {
 		t.Errorf("dev URL 模板件内 %q，Go 现算 %q", p.Ports.DevURLTemplate, contract.DevServerURL(9))
+	}
+	if strings.ReplaceAll(p.Ports.ConsoleURLTemplate, "{port}", "9") != contract.ConsoleURL(9) {
+		t.Errorf("console URL 模板件内 %q，Go 现算 %q", p.Ports.ConsoleURLTemplate, contract.ConsoleURL(9))
 	}
 
 	tp := p.Transport.Paths
@@ -393,7 +400,7 @@ func strconvOf(n json.Number) (int, error) {
 	return int(i), err
 }
 
-// TestPackOriginVectors 重跑 Origin 五向量 + 同源不变量：判定发生在帧级，名单由现端口算。
+// TestPackOriginVectors 重跑 Origin 向量 + 同源不变量：判定发生在帧级，名单由现端口算。
 func TestPackOriginVectors(t *testing.T) {
 	p, _ := loadPack(t)
 	at := p.Transport.Origin.EvaluatedAt

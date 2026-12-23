@@ -101,7 +101,7 @@ func TestStopNoLedgerBusyPortReportsOwnerOnly(t *testing.T) {
 	d.probe = func(list []proc.Target) []proc.Check {
 		res := make([]proc.Check, len(list))
 		for i, t := range list {
-			// 只让网关那枚忙，另一枚空闲
+			// 只让网关那枚忙，另两枚空闲
 			busy := t.Port == contract.DefaultGatewayPort
 			res[i] = proc.Check{Port: t.Port, Host: t.Host, Free: !busy}
 			if busy {
@@ -142,12 +142,14 @@ func TestStopLedgerKillsAndVerifiesPorts(t *testing.T) {
 		return ledgerState(
 			proc.RawRecord{Kind: launch.KindGateway, PID: float64(111), Port: float64(5175), Fingerprint: launch.PidFingerprint(launch.KindGateway)},
 			proc.RawRecord{Kind: launch.KindOverlay, PID: float64(222), Port: float64(5174), Fingerprint: launch.PidFingerprint(launch.KindOverlay)},
+			proc.RawRecord{Kind: launch.KindConsole, PID: float64(333), Port: float64(5176), Fingerprint: launch.PidFingerprint(launch.KindConsole)},
 		)
 	}
 	d.alive = func(int) bool { return true }
 	cmdLines := map[int]string{
 		111: `D:\repo\dist\gateway\lh-gateway.exe --serve --port 5175`,
 		222: `node D:\repo\node_modules\vite\bin\vite.js --port 5174`,
+		333: `node D:\repo\node_modules\vite\bin\vite.js --port 5176`,
 	}
 	d.command = func(pid int) string { return cmdLines[pid] }
 	var out bytes.Buffer
@@ -155,14 +157,14 @@ func TestStopLedgerKillsAndVerifiesPorts(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("账本收尾闭合应退 0，实得 %d：%s", rc, out.String())
 	}
-	if len(*killed) != 2 {
-		t.Errorf("应结束 2 个账本进程，实得 %d", len(*killed))
+	if len(*killed) != 3 {
+		t.Errorf("应结束 3 个账本进程，实得 %d", len(*killed))
 	}
 	if *clearCalled == 0 || !*cleared {
 		t.Error("收尾后应删账本")
 	}
 	text := out.String()
-	for _, needle := range []string{"已结束", "端口 5175 已释放", "端口 5174 已释放", "账本已删除"} {
+	for _, needle := range []string{"已结束", "端口 5175 已释放", "端口 5174 已释放", "端口 5176 已释放", "账本已删除"} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("收尾输出缺 %q：%s", needle, text)
 		}
@@ -244,6 +246,38 @@ func TestStopLedgerWithInvalidPidsTreatedAsNoLedger(t *testing.T) {
 		t.Errorf("缺「按无账本处理」：%s", out.String())
 	}
 	_ = clearCalled
+}
+
+func TestStopKillFailureAfterProcessGoneIsNotRefusal(t *testing.T) {
+	d, _, _, _ := fakeStop()
+	d.read = func(string) *proc.RawState {
+		return ledgerState(
+			proc.RawRecord{Kind: launch.KindOverlay, PID: float64(555), Port: float64(5174), Fingerprint: launch.PidFingerprint(launch.KindOverlay)},
+		)
+	}
+	aliveCalls := 0
+	d.alive = func(int) bool {
+		aliveCalls++
+		return aliveCalls == 1 // 预检时还在，kill 前被 lh-dev 的连带收尾带走
+	}
+	d.command = func(int) string { return `node D:\repo\node_modules\vite\bin\vite.js --port 5174` }
+	d.kill = func(int, bool) proc.KillResult {
+		return proc.KillResult{OK: false, Detail: "taskkill rc=128: 没有找到进程"}
+	}
+	var out bytes.Buffer
+	rc := run(d, nil, &out)
+	if rc != 0 {
+		t.Errorf("进程已不在且端口已释放应退 0，实得 %d：%s", rc, out.String())
+	}
+	text := out.String()
+	for _, needle := range []string{"已不在 —— 无需结束", "端口 5174 已释放"} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("缺 %q：%s", needle, text)
+		}
+	}
+	if strings.Contains(text, "拒绝动手") || strings.Contains(text, "未闭合") {
+		t.Errorf("进程已不在不应记成拒绝动手或未闭合：%s", text)
+	}
 }
 
 func TestStopStillListeningAfterKillIsNotClosed(t *testing.T) {

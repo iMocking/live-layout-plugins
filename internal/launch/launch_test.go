@@ -54,6 +54,7 @@ type launchPack struct {
 		PidFingerprint struct {
 			Gateway string `json:"gateway"`
 			Overlay string `json:"overlay"`
+			Console string `json:"console"`
 		} `json:"pidFingerprint"`
 		FingerprintNormalization struct {
 			Vectors []struct {
@@ -62,11 +63,13 @@ type launchPack struct {
 			} `json:"vectors"`
 		} `json:"fingerprintNormalization"`
 		OverlayEntries []struct {
-			Key  string `json:"key"`
-			File string `json:"file"`
+			Key     string `json:"key"`
+			File    string `json:"file"`
+			App     string `json:"app"`
+			URLPath string `json:"urlPath"`
 		} `json:"overlayEntries"`
 		EntryRoles []struct {
-			File string `json:"file"`
+			Key  string `json:"key"`
 			Role string `json:"role"`
 		} `json:"entryRoles"`
 		EntryCountFloor int `json:"entryCountFloor"`
@@ -88,8 +91,8 @@ func loadLaunchPack(t *testing.T) *launchPack {
 
 func TestSplitArgsRejectionsFromPack(t *testing.T) {
 	p := loadLaunchPack(t)
-	if len(p.Launchers.Rejections) < 12 {
-		t.Fatalf("rejections 只有 %d 条，§9.2 定的是 12 条", len(p.Launchers.Rejections))
+	if len(p.Launchers.Rejections) < 17 {
+		t.Fatalf("rejections 只有 %d 条，DEC-86 扩到 17 条（含 --console-port 拒收向量）", len(p.Launchers.Rejections))
 	}
 	for _, v := range p.Launchers.Rejections {
 		_, err := SplitArgs(v.Argv)
@@ -108,7 +111,7 @@ func TestSplitArgsRejectionsFromPack(t *testing.T) {
 
 func projectionOf(a *Args) map[string]any {
 	out := map[string]any{
-		"devPort": nil, "gatewayPort": nil, "source": nil,
+		"devPort": nil, "gatewayPort": nil, "consolePort": nil, "source": nil,
 		"noGateway": a.NoGateway, "help": a.Help,
 	}
 	if a.DevPort != nil {
@@ -116,6 +119,9 @@ func projectionOf(a *Args) map[string]any {
 	}
 	if a.GatewayPort != nil {
 		out["gatewayPort"] = float64(*a.GatewayPort)
+	}
+	if a.ConsolePort != nil {
+		out["consolePort"] = float64(*a.ConsolePort)
 	}
 	if a.Source != nil {
 		out["source"] = *a.Source
@@ -219,8 +225,8 @@ func TestLedgerShapeFromPack(t *testing.T) {
 	if got, want := DevStatePath(tmp), strings.Replace(l.PathTemplate, "{tmp}", tmp, 1); got != want {
 		t.Errorf("DevStatePath(%q) = %q，件内模板算得 %q", tmp, got, want)
 	}
-	if !reflect.DeepEqual([]string{KindGateway, KindOverlay}, l.Kinds) {
-		t.Errorf("账本 kind 取值 = %v，件内 %v", []string{KindGateway, KindOverlay}, l.Kinds)
+	if !reflect.DeepEqual([]string{KindGateway, KindOverlay, KindConsole}, l.Kinds) {
+		t.Errorf("账本 kind 取值 = %v，件内 %v", []string{KindGateway, KindOverlay, KindConsole}, l.Kinds)
 	}
 	// 账本键序：与 internal/proc 的写入形制比对（同字段名不同文件）在这里只锁路径与相对形制
 	_ = l.TopKeys
@@ -258,6 +264,12 @@ func TestPidFingerprintAndNormalizationFromPack(t *testing.T) {
 	}
 	if PidFingerprint(KindOverlay) != fp.Overlay {
 		t.Errorf("PidFingerprint(overlay) = %q，件内 %q", PidFingerprint(KindOverlay), fp.Overlay)
+	}
+	if PidFingerprint(KindConsole) != fp.Console {
+		t.Errorf("PidFingerprint(console) = %q，件内 %q", PidFingerprint(KindConsole), fp.Console)
+	}
+	if fp.Console != fp.Overlay {
+		t.Errorf("两枚 vite 的指纹应同为 %q，件内 console=%q", fp.Overlay, fp.Console)
 	}
 	if PidFingerprint("别的") != fp.Overlay {
 		t.Error("未知 kind 应落到 overlay 指纹")
@@ -301,13 +313,21 @@ func TestPidFingerprintAndNormalizationFromPack(t *testing.T) {
 
 func TestOverlayEntriesFromViteConfigMatchPack(t *testing.T) {
 	p := loadLaunchPack(t)
-	raw, err := os.ReadFile(filepath.Join("..", "..", "apps", "live", "vite.config.ts"))
+	live, err := os.ReadFile(filepath.Join("..", "..", "apps", "live", "vite.config.ts"))
 	if err != nil {
-		t.Fatalf("读不到 vite.config.ts：%v", err)
+		t.Fatalf("读不到 live vite.config.ts：%v", err)
 	}
-	entries, err := ParseOverlayEntries(string(raw))
+	console, err := os.ReadFile(filepath.Join("..", "..", "apps", "console", "vite.config.ts"))
 	if err != nil {
-		t.Fatalf("ParseOverlayEntries 报错：%v", err)
+		t.Fatalf("读不到 console vite.config.ts：%v", err)
+	}
+	routes, err := os.ReadFile(filepath.Join("..", "..", "apps", "console", "src", "routes.tsx"))
+	if err != nil {
+		t.Fatalf("读不到 console routes.tsx：%v", err)
+	}
+	entries, err := BuildEntries(string(live), string(console), string(routes))
+	if err != nil {
+		t.Fatalf("BuildEntries 报错：%v", err)
 	}
 	if len(entries) < p.Launchers.EntryCountFloor {
 		t.Fatalf("入口表只有 %d 条，下限 %d", len(entries), p.Launchers.EntryCountFloor)
@@ -316,17 +336,23 @@ func TestOverlayEntriesFromViteConfigMatchPack(t *testing.T) {
 		t.Fatalf("入口表 %d 条，件内 %d 条", len(entries), len(p.Launchers.OverlayEntries))
 	}
 	for i, want := range p.Launchers.OverlayEntries {
-		if entries[i].Key != want.Key || entries[i].File != want.File {
-			t.Errorf("入口[%d] = %+v，件内 %+v", i, entries[i], want)
+		got := entries[i]
+		if got.Key != want.Key || got.File != want.File || got.App != want.App || got.URLPath != want.URLPath {
+			t.Errorf("入口[%d] = %+v，件内 %+v", i, got, want)
 		}
 	}
-	urls := OverlayURLs("127.0.0.1", 5174, entries)
+	urls := EntryURLs("127.0.0.1", 5173, 5174, entries)
 	for i, u := range urls {
-		if !strings.HasPrefix(u.URL, "http://127.0.0.1:5174/"+p.Launchers.OverlayEntries[i].File) {
-			t.Errorf("入口 URL = %q", u.URL)
+		want := p.Launchers.OverlayEntries[i]
+		wantURL := "http://127.0.0.1:5173/" + want.URLPath
+		if want.App == AppConsole {
+			wantURL = "http://127.0.0.1:5174/" + want.URLPath
 		}
-		if strings.Contains(u.URL, "apps/live") {
-			t.Errorf("URL 里出现 apps/live 前缀：%q", u.URL)
+		if u.URL != wantURL {
+			t.Errorf("入口 URL = %q，应为 %q", u.URL, wantURL)
+		}
+		if strings.Contains(u.URL, "apps/") {
+			t.Errorf("URL 里出现 apps/ 前缀：%q", u.URL)
 		}
 	}
 }
@@ -337,17 +363,21 @@ func TestEntryRolesMatchPack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读不到 cmd/lh-dev/main.go：%v", err)
 	}
-	re := regexp.MustCompile(`"([a-z]+\.html)":\s*"([^"]+)"`)
+	block := regexp.MustCompile(`(?s)var roleByKey = map\[string\]string\{(.*?)\n\}`).FindStringSubmatch(string(raw))
+	if block == nil {
+		t.Fatal("cmd/lh-dev/main.go 里找不到 roleByKey 映射块")
+	}
+	re := regexp.MustCompile(`"([a-z]+)":\s*"([^"]+)"`)
 	got := map[string]string{}
-	for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+	for _, m := range re.FindAllStringSubmatch(block[1], -1) {
 		got[m[1]] = m[2]
 	}
 	if len(got) != len(p.Launchers.EntryRoles) {
 		t.Fatalf("cmd/lh-dev 角色表 %d 条，件内 %d 条", len(got), len(p.Launchers.EntryRoles))
 	}
 	for _, want := range p.Launchers.EntryRoles {
-		if got[want.File] != want.Role {
-			t.Errorf("角色[%s] = %q，件内 %q", want.File, got[want.File], want.Role)
+		if got[want.Key] != want.Role {
+			t.Errorf("角色[%s] = %q，件内 %q", want.Key, got[want.Key], want.Role)
 		}
 	}
 }

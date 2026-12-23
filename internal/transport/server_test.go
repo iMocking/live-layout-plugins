@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1845,12 +1846,18 @@ func (m *manualScheduler) ClearTimeout(handle int) {
 	delete(m.pending, handle)
 }
 
-// tick 跑掉当前全部待办并返回跑了几个（回调可能再排新的，由外层循环继续推）。
+// tick 跑掉当前全部待办并返回跑了几个（按登记序，即时间线步骤序；回调可能再排新的，由外层循环继续推）。
+// 不能直接 range map：Go 的随机遍历会让 metric.live started 落在部分 chat 之后，把候选表清空（假红）。
 func (m *manualScheduler) tick() int {
 	m.mu.Lock()
-	fns := make([]func(), 0, len(m.pending))
-	for _, fn := range m.pending {
-		fns = append(fns, fn)
+	handles := make([]int, 0, len(m.pending))
+	for h := range m.pending {
+		handles = append(handles, h)
+	}
+	sort.Ints(handles)
+	fns := make([]func(), 0, len(handles))
+	for _, h := range handles {
+		fns = append(fns, m.pending[h])
 	}
 	m.pending = map[int]func(){}
 	m.mu.Unlock()

@@ -171,8 +171,9 @@ func TestWorkspaceExpectedKeepsGateway(t *testing.T) {
 		t.Errorf("workspaces 期望表丢了网关包：%v", seen)
 	}
 	if seen["@soforge/live-layout-overlay"] != "apps/live" ||
-		seen["@soforge/live-layout-shared"] != "packages/shared" {
-		t.Errorf("workspaces 期望表与 DEC-14 不符：%v", seen)
+		seen["@soforge/live-layout-shared"] != "packages/shared" ||
+		seen["@soforge/live-layout-console"] != "apps/console" {
+		t.Errorf("workspaces 期望表与 DEC-14 / DEC-86 不符：%v", seen)
 	}
 }
 

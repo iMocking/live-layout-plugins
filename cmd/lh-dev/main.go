@@ -1,4 +1,4 @@
-// Package main 是 `lh-dev`：一键起「网关 + overlay dev server」并打照抄区。
+// Package main 是 `lh-dev`：一键起「网关 + live / console 两枚 vite dev server」并打照抄区。
 //
 // 对应 scripts/dev.mjs（规格 §9.2 / §9.5 / §9.6）。三件事决定它的形制：
 //  1. **旗标与消息是契约**：拒收清单与文案落进 `contract/gateway-v1.json` 的 rejections 族，
@@ -55,20 +55,24 @@ const (
 // 只藏在 splitArgs 里等于「能用但没人知道」，而不知道的人下一步就是塞裸位置参数——那是旧缺陷。
 var usageLines = []string{
 	"用法：npm run dev -- [flags]",
-	"  --dev-port <n>      overlay dev server 端口（默认 DEFAULT_PORTS.devServer）；别名 --port 同义；换端口会点名白名单代价",
+	"  --dev-port <n>      live dev server 端口（默认 DEFAULT_PORTS.devServer）；别名 --port 同义；换端口会点名白名单代价",
+	"  --console-port <n>  console dev server 端口（默认 DEFAULT_PORTS.console；DEC-86 第二枚 vite）",
 	"  --gateway-port <n>  网关端口（默认 DEFAULT_PORTS.gateway）",
 	"  --source <s>        事件源 stub | open | enhancer，透传给网关（docs/03 T-4.4 的「仅桩」即 --source stub）",
-	"  --no-gateway        只起 overlay dev server（修好转发后的 npm run dev:overlay 就是这个形制）",
+	"  --no-gateway        只起 live / console 两枚 vite dev server（修好转发后的 npm run dev:overlay 就是这个形制）",
 	"  --help              本段",
 	"收尾：本终端 Ctrl-C，或另开终端 npm run stop。",
 	"不接受 --host 与裸位置参数：dev 只按 docs/02 §6 的端口表绑环回（DEC-18），且裸数字会被 vite 当成项目 root。",
 }
 
-// roleByFile 是入口 → 角色的对照（播报用）。清单仍只从 vite 的 input 表现读，这里不另写名单。
-// DEC-83（P2）起 live 只有 index / probe 两枚入口；ops / preview / editor 随 console-react 批迁走。
-var roleByFile = map[string]string{
-	"index.html": "观众可见层画面",
-	"probe.html": "B-1 alpha 探针",
+// roleByKey 是入口 key → 角色的对照（播报用）。清单仍只从两枚 vite 的 input 表与 console 路由表现读，这里不另写名单。
+// DEC-86：live 两枚（index / probe）+ console 三路由（editor / ops / preview）；键是入口 key（file 不再唯一）。
+var roleByKey = map[string]string{
+	"index":   "观众可见层画面",
+	"probe":   "B-1 alpha 探针",
+	"editor":  "主题编辑器（console #/editor）",
+	"ops":     "运营台（console #/ops）",
+	"preview": "主题预览（console #/preview）",
 }
 
 // child 是一条被托管的子进程：输出进缓冲（横幅要从里面逐字取），退出被记账。
@@ -125,6 +129,7 @@ type childReq struct {
 type deps struct {
 	root      string
 	overlay   string
+	console   string
 	statePath string
 	exists    func(string) bool
 	readText  func(string) (string, error)
@@ -147,6 +152,7 @@ func realDeps() deps {
 	return deps{
 		root:      root,
 		overlay:   filepath.Join(root, "apps", "live"),
+		console:   filepath.Join(root, "apps", "console"),
 		statePath: launch.DevStatePath(""),
 		exists:    func(p string) bool { _, err := os.Stat(p); return err == nil },
 		readText: func(p string) (string, error) {
@@ -287,20 +293,45 @@ func run(d deps, argv []string, out io.Writer) int {
 	host := contract.LoopbackHost
 	devPort := derefInt(args.DevPort, contract.DefaultDevServerPort)
 	gatewayPort := derefInt(args.GatewayPort, contract.DefaultGatewayPort)
+	consolePort := derefInt(args.ConsolePort, contract.DefaultConsolePort)
 
-	// 入口清单只从 vite 的 input 表读（T-4.4「不得各写一份」）
+	// 入口清单只从两枚 vite 的 input 表与 console 路由表读（DEC-86；T-4.4「不得各写一份」）
 	viteConfig := filepath.Join(d.overlay, "vite.config.ts")
-	text, err := d.readText(viteConfig)
+	liveText, err := d.readText(viteConfig)
 	if err != nil {
 		p.fail("读不到 "+rel(d.root, viteConfig)+"："+err.Error(), "下一步：确认 apps/live/vite.config.ts 存在")
 		return 1
 	}
-	entries, err := launch.ParseOverlayEntries(text)
+	consoleConfig := filepath.Join(d.console, "vite.config.ts")
+	consoleText, err := d.readText(consoleConfig)
 	if err != nil {
-		p.fail(err.Error(), "下一步：确认 apps/live/vite.config.ts 的 build.rollupOptions.input 形制未改")
+		p.fail("读不到 "+rel(d.root, consoleConfig)+"："+err.Error(), "下一步：确认 apps/console/vite.config.ts 存在")
 		return 1
 	}
-	urls := launch.OverlayURLs(host, devPort, entries)
+	consoleRoutes := filepath.Join(d.console, "src", "routes.tsx")
+	routesText, err := d.readText(consoleRoutes)
+	if err != nil {
+		p.fail("读不到 "+rel(d.root, consoleRoutes)+"："+err.Error(), "下一步：确认 apps/console/src/routes.tsx 存在")
+		return 1
+	}
+	entries, err := launch.BuildEntries(liveText, consoleText, routesText)
+	if err != nil {
+		p.fail(err.Error(), "下一步：确认两枚 vite.config.ts 的 input 表与 apps/console/src/routes.tsx 路由形制未改")
+		return 1
+	}
+	urls := launch.EntryURLs(host, devPort, consolePort, entries)
+	liveCount, consoleCount := 0, 0
+	consoleHome := ""
+	for _, u := range urls {
+		if u.App == launch.AppConsole {
+			consoleCount++
+			if consoleHome == "" {
+				consoleHome = u.URL
+			}
+		} else {
+			liveCount++
+		}
+	}
 
 	if st := proc.ReadState(d.statePath); st != nil {
 		var live []string
@@ -320,7 +351,10 @@ func run(d deps, argv []string, out io.Writer) int {
 		_ = proc.ClearState(d.statePath)
 	}
 
-	wanted := []launch.Role{{Port: devPort, Host: host, Role: "Vite dev server"}}
+	wanted := []launch.Role{
+		{Port: devPort, Host: host, Role: "live dev server"},
+		{Port: consolePort, Host: host, Role: "console dev server"},
+	}
 	if !args.NoGateway {
 		wanted = append(wanted, launch.Role{Port: gatewayPort, Host: host, Role: "网关 WS"})
 	}
@@ -354,7 +388,8 @@ func run(d deps, argv []string, out io.Writer) int {
 	}
 
 	p.log("本机一键启动（npm run dev · " + filepath.ToSlash(d.root) + "）")
-	p.log(fmt.Sprintf("· dev server 绑 %s:%d——%d 枚入口共用它（DEC-83 起 index / probe）", host, devPort, len(urls)))
+	p.log(fmt.Sprintf("· 两枚 vite 均绑 %s：live dev server :%d（%d 枚入口）/ console dev server :%d（%d 个路由，DEC-86）",
+		host, devPort, liveCount, consolePort, consoleCount))
 
 	children := []*child{}
 	defer func() {
@@ -400,13 +435,33 @@ func run(d deps, argv []string, out io.Writer) int {
 	}, func() bool { return v.exited() }, viteWaitMs)
 	if !ready {
 		tail := tailLines(v.text(), 8)
-		p.fail(fmt.Sprintf("dev server 在 %ds 内没在 %s:%d 上应答（exit=%s）", viteWaitMs/1000, host, devPort, v.exitText()),
+		p.fail(fmt.Sprintf("live dev server 在 %ds 内没在 %s:%d 上应答（exit=%s）", viteWaitMs/1000, host, devPort, v.exitText()),
 			"其输出尾部：", tail,
 			"下一步：npm run doctor 看端口；被别的 vite 占着就 npm run dev -- --dev-port <n>（白名单代价会打在面上）")
 		return 1
 	}
 
-	recordLedger(p, d, host, devPort, gatewayPort, children)
+	cv := d.spawn(childReq{
+		kind: launch.KindConsole,
+		exe:  "node",
+		args: append([]string{viteBin}, launch.ViteServeArgs(host, consolePort)...),
+		cwd:  d.console,
+		env:  append(os.Environ(), contract.GatewayPortEnv+"="+strconv.Itoa(gatewayPort)),
+	})
+	children = append(children, cv)
+	ready = waitFor(func() bool {
+		code, _, err := d.get(consoleHome)
+		return err == nil && code >= 200 && code < 400
+	}, func() bool { return cv.exited() }, viteWaitMs)
+	if !ready {
+		tail := tailLines(cv.text(), 8)
+		p.fail(fmt.Sprintf("console dev server 在 %ds 内没在 %s:%d 上应答（exit=%s）", viteWaitMs/1000, host, consolePort, cv.exitText()),
+			"其输出尾部：", tail,
+			"下一步：npm run doctor 看端口；被别的 vite 占着就 npm run dev -- --console-port <n>（白名单代价会打在面上）")
+		return 1
+	}
+
+	recordLedger(p, d, host, devPort, gatewayPort, consolePort, children)
 
 	var configOrigins []string
 	if banner != nil {
@@ -419,7 +474,7 @@ func run(d deps, argv []string, out io.Writer) int {
 	p.log("──── 照抄区（直播姬「素材 → 添加素材 → 浏览器」逐字抄，别手拼路径） ────")
 	for _, u := range urls {
 		code, bytes, err := d.get(u.URL)
-		role := roleByFile[u.File]
+		role := roleByKey[u.Key]
 		if role == "" {
 			role = "入口"
 		}
@@ -457,11 +512,12 @@ func run(d deps, argv []string, out io.Writer) int {
 	}
 	if len(configOrigins) > 0 {
 		p.log(launch.OriginMismatchNotice(host, devPort, configOrigins)...)
-	} else if !args.NoGateway && devPort != contract.DefaultDevServerPort {
-		p.log("⚠ 未能核对 config.apply 来源白名单（/status 现读失败）——ops 页保存被帧级拒时先查这一项")
+		p.log(launch.OriginMismatchNotice(host, consolePort, configOrigins)...)
+	} else if !args.NoGateway && (devPort != contract.DefaultDevServerPort || consolePort != contract.DefaultConsolePort) {
+		p.log("⚠ 未能核对 config.apply 来源白名单（/status 现读失败）——console 页保存被帧级拒时先查这一项")
 	}
 	p.log("")
-	p.log("· 两条进程的输出会接在这里（前台常驻，Ctrl-C 收尾；另开终端可跑 npm run stop）")
+	p.log("· 子进程的输出会接在这里（前台常驻，Ctrl-C 收尾；另开终端可跑 npm run stop）")
 
 	waitResident(children)
 	return 0
@@ -513,12 +569,15 @@ func reportOccupied(p printer, d deps, occupied []launch.Occupied) {
 }
 
 // recordLedger 写 dev 账本（键序与路径都是契约：lh-stop 按同一份读）。
-func recordLedger(p printer, d deps, host string, devPort, gatewayPort int, children []*child) {
+func recordLedger(p printer, d deps, host string, devPort, gatewayPort, consolePort int, children []*child) {
 	recs := make([]proc.Record, 0, len(children))
 	for _, c := range children {
 		port := devPort
-		if c.kind == launch.KindGateway {
+		switch c.kind {
+		case launch.KindGateway:
 			port = gatewayPort
+		case launch.KindConsole:
+			port = consolePort
 		}
 		recs = append(recs, proc.Record{Kind: c.kind, PID: c.pid, Port: port,
 			Fingerprint: launch.PidFingerprint(c.kind)})

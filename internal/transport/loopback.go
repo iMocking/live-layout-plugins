@@ -184,7 +184,7 @@ func StatusAllowed(remoteAddress string) bool { return IsLoopbackAddress(remoteA
 // LoopbackOnlyNote 是状态端点与索引页上那句限定说明（逐字）。
 const LoopbackOnlyNote = "本端点只绑 127.0.0.1；非环回对端一律拒绝（docs/04 AC-A-23 / AC-A-28）"
 
-/* ---------------- 配置写入的来源准入（REQ-47 / DEC-37 / AC-A-54） ---------------- */
+/* ---------------- 配置写入的来源准入（REQ-47 / DEC-37 / DEC-86 / AC-A-54） ---------------- */
 
 // ConfigWriteStaticOrigins 是允许发 `config.apply` 的静态来源白名单 —— 增删成员只在这里做。
 //
@@ -196,12 +196,18 @@ const LoopbackOnlyNote = "本端点只绑 127.0.0.1；非环回对端一律拒�
 // 改动 REQ-23 的三档视图与 MAX_UNDECLARED_CONNECTIONS 那套既有判据，用户 2026-12-15 已驳回该备选
 // （docs/04 AC-A-54 记着两条被驳的形制）。
 //
-// 与 DEC-18 同一口径：只认环回字面量，`http://localhost:5173` 不在名单内。
+// DEC-86（修订 DEC-44）：ops / editor / preview 随 console 迁到 5174，静态名单两枚：
+// live 的 Vite 源 + console 的 Vite 源，顺序即对账顺序。
+//
+// 与 DEC-18 同一口径：只认环回字面量，`http://localhost:5173` / `http://localhost:5174` 不在名单内。
 //
 // ⚠ 清单已知不全：直播姬内嵌页那个 Origin 尚未实测（A-2 / A-12 一族）。实测到之后往这里加一条，
 // 别在别处再抄一份字面量；在它进名单之前 AC-A-54 按未闭合处理。
 func ConfigWriteStaticOrigins() []string {
-	return []string{contract.DevServerURL(contract.DefaultDevServerPort)}
+	return []string{
+		contract.DevServerURL(contract.DefaultDevServerPort),
+		contract.ConsoleURL(contract.DefaultConsolePort),
+	}
 }
 
 // GatewayConfigOrigin 拼本进程自己托管页面的源（`/` 索引页与探针与实际服务端口同源，

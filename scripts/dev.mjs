@@ -1,11 +1,10 @@
 #!/usr/bin/env node
 /**
- * 一键启动（docs/03 T-4.4 · AC-A-02 / AC-A-56）
+ * 一键启动（docs/03 T-4.4 · AC-A-02 / AC-A-56 / DEC-86）
  *
- * 一条命令把「网关 + overlay dev server」起起来，并把能直接抄进直播姬的地址打在面上。
- * 端点只有这些：各 HTML 入口（清单只从 vite 的 input 表读，不在此另写名单）**共用同一枚
- * dev server**，加网关的 ws 与 status（DEC-44：ops 不新开端口）。`apps/console`（M2b）不存在，
- * 这里不为它预留假端点。
+ * 一条命令把「网关 + live / console 两枚 vite dev server」起起来，并把能直接抄进直播姬的地址
+ * 打在面上。端点只有这些：live 的 HTML 入口（清单从 apps/live/vite.config.ts 的 input 表读）与
+ * console 的 Hash 路由（apps/console/vite.config.ts 单入口 × routes.tsx），加网关的 ws 与 status。
  *
  * 三条设计取舍，都是被现盘缺陷逼出来的，别再改回去：
  *  1. **直接 spawn vite 可执行文件**（root 走 cwd），不再 `npm run dev --workspace … -- --port`。
@@ -31,10 +30,10 @@ import {
   devStatePath,
   gatewayServeArgs,
   occupiedWithRole,
+  overlayEntriesFromConfigs,
   overlayUrls,
   originMismatchNotice,
   parseGatewayBanner,
-  parseOverlayEntries,
   pidFingerprint,
   splitArgs,
   viteServeArgs,
@@ -52,27 +51,34 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OVERLAY_DIR = join(ROOT, "apps", "live");
-const GATEWAY_ENTRY = join(ROOT, "dist", "gateway", "main.js");
+const CONSOLE_DIR = join(ROOT, "apps", "console");
+const GATEWAY_ENTRY = join(
+  ROOT,
+  "dist",
+  "gateway",
+  `lh-gateway${process.platform === "win32" ? ".exe" : ""}`,
+);
 const VITE_BIN = join(ROOT, "node_modules", "vite", "bin", "vite.js");
 const GATEWAY_WAIT_MS = 20000;
 const VITE_WAIT_MS = 40000;
 const PROBE_TIMEOUT_MS = 5000;
 const STATE_PATH = devStatePath();
 
-const ROLE_BY_FILE = {
-  "index.html": "观众可见层画面",
-  "probe.html": "B-1 alpha 探针",
-  "ops.html": "本机运营面",
-  "preview.html": "主题实时预览（编辑器 iframe / 独立打开）",
-  "editor.html": "主题编辑器（所见即所得）",
+const ROLE_BY_KEY = {
+  index: "观众可见层画面",
+  probe: "B-1 alpha 探针",
+  editor: "主题编辑器（console #/editor）",
+  ops: "运营台（console #/ops）",
+  preview: "主题预览（console #/preview）",
 };
 
 const USAGE_LINES = [
   "用法：npm run dev -- [flags]",
-  "  --dev-port <n>      overlay dev server 端口（默认 DEFAULT_PORTS.devServer）；换端口会点名白名单代价",
+  "  --dev-port <n>      live dev server 端口（默认 DEFAULT_PORTS.devServer）；换端口会点名白名单代价",
+  "  --console-port <n>  console dev server 端口（默认 DEFAULT_PORTS.console；DEC-86 第二枚 vite）",
   "  --gateway-port <n>  网关端口（默认 DEFAULT_PORTS.gateway）",
   "  --source <s>        事件源 stub | open | enhancer，透传给网关（docs/03 T-4.4 的「仅桩」即 --source stub）",
-  "  --no-gateway        只起 overlay dev server（修好转发后的 npm run dev:overlay 就是这个形制）",
+  "  --no-gateway        只起 live / console 两枚 vite dev server（修好转发后的 npm run dev:overlay 就是这个形制）",
   "  --help              本段",
   "收尾：本终端 Ctrl-C，或另开终端 npm run stop。",
   "不接受 --host 与裸位置参数：dev 只按 docs/02 §6 的端口表绑环回（DEC-18），且裸数字会被 vite 当成项目 root。",
@@ -174,10 +180,11 @@ async function reportOccupied(list, { allowDevPortFlag }) {
 }
 
 function spawnProc(kind, args, opts) {
-  const child = spawn(process.execPath, args, {
+  const { exe = process.execPath, ...spawnOpts } = opts;
+  const child = spawn(exe, args, {
     shell: false,
     stdio: ["ignore", "pipe", "pipe"],
-    ...opts,
+    ...spawnOpts,
   });
   const rec = {
     kind,
@@ -259,7 +266,8 @@ async function wsHandshake(url) {
   });
 }
 
-function recordState(host, devPort, gatewayPort) {
+function recordState(host, devPort, gatewayPort, consolePort) {
+  const portByKind = { gateway: gatewayPort, console: consolePort };
   const payload = {
     version: 1,
     host,
@@ -268,7 +276,7 @@ function recordState(host, devPort, gatewayPort) {
     procs: procs.map((p) => ({
       kind: p.kind,
       pid: p.pid,
-      port: p.kind === "gateway" ? gatewayPort : devPort,
+      port: portByKind[p.kind] ?? devPort,
       fingerprint: p.fingerprint,
     })),
   };
@@ -319,19 +327,29 @@ async function main() {
   const ports = shared.DEFAULT_PORTS;
   const devPort = args.devPort ?? ports.devServer;
   const gatewayPort = args.gatewayPort ?? ports.gateway;
+  const consolePort = args.consolePort ?? ports.console;
 
-  // 入口清单只从 vite 的 input 表读（T-4.4「不得各写一份」）；提取形制与 overlay 侧用例同口径
+  // 入口清单只从两枚 vite 的 input 表与 console 路由表读（DEC-86；T-4.4「不得各写一份」）
   let urls;
   try {
-    const entries = parseOverlayEntries(readFileSync(join(OVERLAY_DIR, "vite.config.ts"), "utf8"));
-    urls = overlayUrls({ host, port: devPort, entries });
+    const entries = overlayEntriesFromConfigs({
+      liveViteText: readFileSync(join(OVERLAY_DIR, "vite.config.ts"), "utf8"),
+      consoleViteText: readFileSync(join(CONSOLE_DIR, "vite.config.ts"), "utf8"),
+      consoleRoutesText: readFileSync(join(CONSOLE_DIR, "src", "routes.tsx"), "utf8"),
+    });
+    urls = overlayUrls({
+      host,
+      ports: { live: devPort, console: consolePort },
+      entries,
+    });
   } catch (e) {
     fail(
       e instanceof Error ? e.message : String(e),
-      "下一步：确认 apps/live/vite.config.ts 的 build.rollupOptions.input 形制未改",
+      "下一步：确认两枚 vite.config.ts 的 input 表与 apps/console/src/routes.tsx 路由形制未改",
     );
     return 1;
   }
+  const consoleHome = urls.find((u) => u.app === "console")?.url;
 
   const existing = readState(STATE_PATH);
   const live = (existing?.procs ?? []).filter((p) => pidAlive(p.pid));
@@ -344,7 +362,10 @@ async function main() {
   }
   if (existing) clearState(STATE_PATH);
 
-  const wanted = [{ port: devPort, host, role: "Vite dev server" }];
+  const wanted = [
+    { port: devPort, host, role: "live dev server" },
+    { port: consolePort, host, role: "console dev server" },
+  ];
   if (!args.noGateway) wanted.push({ port: gatewayPort, host, role: "网关 WS" });
   const occupied = occupiedWithRole(wanted, await probePorts(wanted));
   if (occupied.length > 0) {
@@ -359,15 +380,18 @@ async function main() {
   if (!args.noGateway && !ensureGatewayEntry()) return 1;
 
   log(`本机一键启动（npm run dev · ${ROOT.split("\\").join("/")}）`);
-  log(`· dev server 绑 ${host}:${devPort}——${urls.length} 枚入口共用它，ops 不新开端口（DEC-44）`);
+  log(
+    `· 两枚 vite 均绑 ${host}：live dev server :${devPort} / console dev server :${consolePort}（DEC-86）`,
+  );
 
   let banner = null;
   if (!args.noGateway) {
     const g = spawnProc(
       "gateway",
-      [GATEWAY_ENTRY, ...gatewayServeArgs({ port: gatewayPort, source: args.source })],
+      [...gatewayServeArgs({ port: gatewayPort, source: args.source })],
       {
         cwd: ROOT,
+        exe: GATEWAY_ENTRY,
       },
     );
     banner = await waitFor(() => parseGatewayBanner(g.chunks.join("")), GATEWAY_WAIT_MS);
@@ -391,9 +415,10 @@ async function main() {
   // `npm run dev -- --gateway-port <n>` 会把页面指回端口表里 gateway 的默认值（横幅、注入位、
   // /status 三处就该分叉成两个数）。这里不出现端口字面——T-4.4 只许有一份端口表。
   // 键名与 packages/stage/src/vite/gateway-inject.ts 的 GATEWAY_PORT_ENV 同源，漂移由用例机检。
+  const viteEnv = { ...process.env, LH_GATEWAY_PORT: String(gatewayPort) };
   const v = spawnProc("overlay", [VITE_BIN, ...viteServeArgs({ host, port: devPort })], {
     cwd: OVERLAY_DIR,
-    env: { ...process.env, LH_GATEWAY_PORT: String(gatewayPort) },
+    env: viteEnv,
   });
   const ready = await waitFor(async () => {
     if (v.spawnError || v.exit) return "dead";
@@ -404,16 +429,39 @@ async function main() {
     const tail = v.chunks.join("").split(/\r?\n/).slice(-8).join("\n");
     fail(
       v.spawnError
-        ? `dev server 起不来：${v.spawnError}`
-        : `dev server 在 ${VITE_WAIT_MS / 1000}s 内没在 ${host}:${devPort} 上应答（exit=${JSON.stringify(v.exit)}）`,
+        ? `live dev server 起不来：${v.spawnError}`
+        : `live dev server 在 ${VITE_WAIT_MS / 1000}s 内没在 ${host}:${devPort} 上应答（exit=${JSON.stringify(v.exit)}）`,
       "其输出尾部：",
       tail,
       "下一步：npm run doctor 看端口；被别的 vite 占着就 npm run dev -- --dev-port <n>（白名单代价会打在面上）",
     );
-    shutdown("dev server 未就绪");
+    shutdown("live dev server 未就绪");
     return 1;
   }
-  recordState(host, devPort, gatewayPort);
+
+  const cv = spawnProc("console", [VITE_BIN, ...viteServeArgs({ host, port: consolePort })], {
+    cwd: CONSOLE_DIR,
+    env: viteEnv,
+  });
+  const consoleReady = await waitFor(async () => {
+    if (cv.spawnError || cv.exit) return "dead";
+    const r = await httpStatus(consoleHome);
+    return r.ok ? r : null;
+  }, VITE_WAIT_MS);
+  if (!consoleReady || consoleReady === "dead") {
+    const tail = cv.chunks.join("").split(/\r?\n/).slice(-8).join("\n");
+    fail(
+      cv.spawnError
+        ? `console dev server 起不来：${cv.spawnError}`
+        : `console dev server 在 ${VITE_WAIT_MS / 1000}s 内没在 ${host}:${consolePort} 上应答（exit=${JSON.stringify(cv.exit)}）`,
+      "其输出尾部：",
+      tail,
+      "下一步：npm run doctor 看端口；被别的 vite 占着就 npm run dev -- --console-port <n>（白名单代价会打在面上）",
+    );
+    shutdown("console dev server 未就绪");
+    return 1;
+  }
+  recordState(host, devPort, gatewayPort, consolePort);
 
   // 白名单现读自活进程，不在脚本里抄第二份；网关没起就没法核对，如实说
   let configOrigins = null;
@@ -431,7 +479,7 @@ async function main() {
   for (const u of urls) {
     const r = await httpStatus(u.url);
     log(
-      `  ${r.ok ? "✓" : "✗"} ${u.url}   ${ROLE_BY_FILE[u.file] ?? "入口"}（${r.ok ? `${r.code} · ${r.bytes} B` : `${r.code ?? r.error}`}）`,
+      `  ${r.ok ? "✓" : "✗"} ${u.url}   ${ROLE_BY_KEY[u.key] ?? "入口"}（${r.ok ? `${r.code} · ${r.bytes} B` : `${r.code ?? r.error}`}）`,
     );
   }
   if (banner) {
@@ -450,11 +498,14 @@ async function main() {
   }
   if (configOrigins) {
     for (const line of originMismatchNotice({ host, port: devPort, configOrigins })) log(line);
-  } else if (!args.noGateway && devPort !== ports.devServer) {
-    log("⚠ 未能核对 config.apply 来源白名单（/status 现读失败）——ops 页保存被帧级拒时先查这一项");
+    for (const line of originMismatchNotice({ host, port: consolePort, configOrigins })) log(line);
+  } else if (!args.noGateway && (devPort !== ports.devServer || consolePort !== ports.console)) {
+    log(
+      "⚠ 未能核对 config.apply 来源白名单（/status 现读失败）——console 页保存被帧级拒时先查这一项",
+    );
   }
   log("");
-  log("· 两条进程的输出会接在这里（前台常驻，Ctrl-C 收尾；另开终端可跑 npm run stop）");
+  log("· 子进程的输出会接在这里（前台常驻，Ctrl-C 收尾；另开终端可跑 npm run stop）");
 
   await new Promise((done) => {
     let finishing = false;

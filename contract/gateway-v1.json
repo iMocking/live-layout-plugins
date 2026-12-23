@@ -27,7 +27,7 @@
       ],
       "deriveSources": [
         "packages/shared（@soforge/live-layout-shared/server）",
-        "apps/live/vite.config.ts 的 input 表（入口清单的唯一来源）",
+        "apps/live/vite.config.ts 的 input 表 + apps/console/vite.config.ts 的单入口 + apps/console/src/routes.tsx 的页面路由（入口清单的唯一来源，DEC-86）",
         "scripts/lib/dev.mjs（dev 旗标与 splitArgs 形制）+ cmd/lh-dev/main.go（角色表）+ internal/launch（账本、指纹）",
         "packages/stage/src/vite/gateway-inject.ts（注入位的 env 键名）"
       ],
@@ -2587,11 +2587,13 @@
   "ports": {
     "defaults": {
       "gateway": 5310,
-      "devServer": 5173
+      "devServer": 5173,
+      "console": 5174
     },
     "loopbackHost": "127.0.0.1",
     "wsUrlTemplate": "ws://127.0.0.1:{port}",
     "devUrlTemplate": "http://127.0.0.1:{port}",
+    "consoleUrlTemplate": "http://127.0.0.1:{port}",
     "range": {
       "min": 1,
       "max": 65535,
@@ -2649,6 +2651,7 @@
         "--port",
         "--dev-port",
         "--gateway-port",
+        "--console-port",
         "--source"
       ],
       "bool": [
@@ -2722,6 +2725,15 @@
       },
       {
         "argv": [
+          "--console-port"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "缺值"
+        }
+      },
+      {
+        "argv": [
           "--host",
           "0.0.0.0"
         ],
@@ -2781,9 +2793,53 @@
       },
       {
         "argv": [
+          "--console-port",
+          "abc"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "纯数字端口"
+        }
+      },
+      {
+        "argv": [
+          "--console-port",
+          "0"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "越界"
+        }
+      },
+      {
+        "argv": [
           "--dev-port",
           "5174",
           "--gateway-port",
+          "5174"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不能同值"
+        }
+      },
+      {
+        "argv": [
+          "--dev-port",
+          "5174",
+          "--console-port",
+          "5174"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不能同值"
+        }
+      },
+      {
+        "argv": [
+          "--gateway-port",
+          "5174",
+          "--console-port",
           "5174"
         ],
         "expect": {
@@ -2804,6 +2860,7 @@
         "expect": {
           "devPort": null,
           "gatewayPort": null,
+          "consolePort": null,
           "source": null,
           "noGateway": false,
           "help": false
@@ -2817,6 +2874,7 @@
         "expect": {
           "devPort": 5199,
           "gatewayPort": null,
+          "consolePort": null,
           "source": null,
           "noGateway": false,
           "help": false
@@ -2832,7 +2890,22 @@
         "expect": {
           "devPort": null,
           "gatewayPort": 5311,
+          "consolePort": null,
           "source": "stub",
+          "noGateway": false,
+          "help": false
+        }
+      },
+      {
+        "argv": [
+          "--console-port",
+          "5198"
+        ],
+        "expect": {
+          "devPort": null,
+          "gatewayPort": null,
+          "consolePort": 5198,
+          "source": null,
           "noGateway": false,
           "help": false
         }
@@ -2874,7 +2947,8 @@
       ],
       "kinds": [
         "gateway",
-        "overlay"
+        "overlay",
+        "console"
       ],
       "commandSource": "按 pid 现查进程命令行，不在账本里",
       "derivedFrom": "internal/launch（DevStatePath / LedgerRelativePath）+ cmd/lh-dev（recordLedger）"
@@ -2882,7 +2956,8 @@
     "pidFingerprint": {
       "gateway": "dist/gateway/lh-gateway",
       "overlay": "vite",
-      "note": "网关指纹 = Go 产物相对路径（无扩展名）；命令行里的 .exe 与反斜杠由归一化轴匹配"
+      "console": "vite",
+      "note": "网关指纹 = Go 产物相对路径（无扩展名）；live / console 两枚 vite 同为 vite，按 pid / 端口区分；命令行里的 .exe 与反斜杠由归一化轴匹配"
     },
     "fingerprintNormalization": {
       "slashes": "反斜杠 → 正斜杠",
@@ -2916,24 +2991,58 @@
     "overlayEntries": [
       {
         "key": "index",
-        "file": "index.html"
+        "file": "index.html",
+        "app": "live",
+        "urlPath": "index.html"
       },
       {
         "key": "probe",
-        "file": "probe.html"
+        "file": "probe.html",
+        "app": "live",
+        "urlPath": "probe.html"
+      },
+      {
+        "key": "editor",
+        "file": "index.html",
+        "app": "console",
+        "urlPath": "#/editor"
+      },
+      {
+        "key": "ops",
+        "file": "index.html",
+        "app": "console",
+        "urlPath": "#/ops"
+      },
+      {
+        "key": "preview",
+        "file": "index.html",
+        "app": "console",
+        "urlPath": "#/preview"
       }
     ],
     "entryRoles": [
       {
-        "file": "index.html",
+        "key": "index",
         "role": "观众可见层画面"
       },
       {
-        "file": "probe.html",
+        "key": "probe",
         "role": "B-1 alpha 探针"
+      },
+      {
+        "key": "editor",
+        "role": "主题编辑器（console #/editor）"
+      },
+      {
+        "key": "ops",
+        "role": "运营台（console #/ops）"
+      },
+      {
+        "key": "preview",
+        "role": "主题预览（console #/preview）"
       }
     ],
-    "entryCountFloor": 2
+    "entryCountFloor": 5
   },
   "transport": {
     "paths": {
@@ -3087,7 +3196,8 @@
       "gatewayOriginTemplate": "http://{host}:{port}",
       "ipv6HostRule": "先剥方括号，含冒号则重新包裹",
       "staticOrigins": [
-        "http://127.0.0.1:5173"
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174"
       ],
       "evaluatedAgainst": {
         "port": 5310,
@@ -3114,7 +3224,12 @@
         {
           "origin": "http://127.0.0.1:5173",
           "expect": true,
-          "why": "静态成员：本机 Vite 源"
+          "why": "静态成员：live 的 Vite 源（devServer）"
+        },
+        {
+          "origin": "http://127.0.0.1:5174",
+          "expect": true,
+          "why": "静态成员：console 的 Vite 源（DEC-44 修订 / DEC-86）"
         },
         {
           "origin": "http://localhost:5173",

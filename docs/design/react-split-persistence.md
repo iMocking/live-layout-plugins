@@ -600,6 +600,8 @@ PG 实机自动化测试、WS / SSE 推送、查询 UI、DELETE、全文搜索�
 
 **落地号注（2026-12-23，live-react P2）**：本表是设计草稿预留号，落地按 `docs/` 现读最大号 +1 取号——本批实际用 **DEC-82**（双工程边界，对应本表 DEC-81 行）与 **DEC-83**（体积门禁换形制，对应本表 DEC-83 行），另新增 **AC-A-65**（现读最大号 AC-A-64 + 1）；两枚 DEC 已写入 `docs/02-技术方案.md`，AC-A-65 已写入 `docs/04-验收清单.md`。后续 console / persist 批的 DEC / REQ / AC 号以开工时 `docs/` 现读最大号 +1 为准，不照抄本表（本表预留号自 DEC-82 起已整体错位）。
 
+**落地号注（2026-12-23，console-react P4）**：P4 实际取 DEC-86 / AC-A-66 / AC-A-67（现盘开工时 DEC-84 / DEC-85 已被 YAML 化两批占用），已写入 `docs/02-技术方案.md` 与 `docs/04-验收清单.md`。
+
 | 预留 | 归属批 | 标题（一句话） |
 | --- | --- | --- |
 | DEC-81 | live-react | 双工程边界：`apps/live`（index + probe）与 `apps/console`（SPA）；共享核 `packages/stage`；`dist/live` + `dist/console` |

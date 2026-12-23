@@ -1,5 +1,5 @@
 // cmd/lh-dev 的判据：拒收、占用播报、账本冲突/陈旧、旗标转发、照抄区逐字取横幅，
-// 以及一条真起两条进程的实跑臂（§9.6 项 1：旧 Node 侧两条实跑臂整体搬进 Go）。
+// 以及一条真起三条进程（网关 + live/console 两枚 vite）的实跑臂（§9.6 项 1 / DEC-86）。
 package main
 
 import (
@@ -38,6 +38,26 @@ const miniViteConfig = `export default {
 }
 `
 
+const miniConsoleViteConfig = `export default {
+  build: {
+    rollupOptions: {
+      input: {
+        index: "index.html",
+      },
+    },
+  },
+}
+`
+
+const miniConsoleRoutes = `export const routes = [
+  { path: "/", element: null },
+  { path: "/editor", element: null },
+  { path: "/ops", element: null },
+  { path: "/preview", element: null },
+  { path: "*", element: null },
+]
+`
+
 // fakeEnv 是假 deps 场景：网关横幅里的 ws/status 指到一枚真 httptest 服务，
 // 所以 wsHandshake 与 fetchConfigOrigins 走真网络；其余全为假件。
 type fakeEnv struct {
@@ -52,11 +72,12 @@ type fakeEnv struct {
 	ledgerRaw   *[]byte
 	devPort     int
 	gatewayPort int
+	consolePort int
 }
 
-func newFakeEnv(t *testing.T, devPort, gatewayPort int) *fakeEnv {
+func newFakeEnv(t *testing.T, devPort, gatewayPort, consolePort int) *fakeEnv {
 	t.Helper()
-	const defaultOrigins = `["http://127.0.0.1:5173","http://localhost:5173"]`
+	const defaultOrigins = `["http://127.0.0.1:5173","http://127.0.0.1:5174"]`
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/status":
@@ -97,6 +118,7 @@ func newFakeEnv(t *testing.T, devPort, gatewayPort int) *fakeEnv {
 		statusURL:   ts.URL + "/status",
 		devPort:     devPort,
 		gatewayPort: gatewayPort,
+		consolePort: consolePort,
 	}
 	reqs := []childReq{}
 	killed := []int{}
@@ -105,9 +127,20 @@ func newFakeEnv(t *testing.T, devPort, gatewayPort int) *fakeEnv {
 	env.d = deps{
 		root:      env.root,
 		overlay:   filepath.Join(env.root, "apps", "live"),
+		console:   filepath.Join(env.root, "apps", "console"),
 		statePath: env.statePath,
 		exists:    func(string) bool { return true },
-		readText:  func(string) (string, error) { return miniViteConfig, nil },
+		readText: func(p string) (string, error) {
+			slash := filepath.ToSlash(p)
+			switch {
+			case strings.HasSuffix(slash, "/apps/console/src/routes.tsx"):
+				return miniConsoleRoutes, nil
+			case strings.HasSuffix(slash, "/apps/console/vite.config.ts"):
+				return miniConsoleViteConfig, nil
+			default:
+				return miniViteConfig, nil
+			}
+		},
 		probe: func(list []proc.Target) []proc.Check {
 			res := make([]proc.Check, len(list))
 			for i, t2 := range list {
@@ -125,12 +158,16 @@ func newFakeEnv(t *testing.T, devPort, gatewayPort int) *fakeEnv {
 		spawn: func(r childReq) *child {
 			reqs = append(reqs, r)
 			c := &child{kind: r.kind}
-			if r.kind == launch.KindGateway {
+			switch r.kind {
+			case launch.KindGateway:
 				c.pid = 111
 				c.write([]byte(banner))
-			} else {
-				c.pid = 222
+			case launch.KindConsole:
+				c.pid = 333
 				c.setExit("退出码 0") // 让 waitResident 立刻返回（本臂只判到照抄区）
+			default:
+				c.pid = 222
+				c.setExit("退出码 0")
 			}
 			return c
 		},
@@ -148,13 +185,13 @@ func newFakeEnv(t *testing.T, devPort, gatewayPort int) *fakeEnv {
 }
 
 func TestDevHelpAndRejections(t *testing.T) {
-	env := newFakeEnv(t, 5174, 5175)
+	env := newFakeEnv(t, 5174, 5175, 5176)
 	var out bytes.Buffer
 	if rc := run(env.d, []string{"--help"}, &out); rc != 0 {
 		t.Errorf("--help 应退 0，实得 %d", rc)
 	}
 	text := out.String()
-	for _, needle := range []string{"用法：npm run dev -- [flags]", "别名 --port", "npm run stop", "--no-gateway", "--source"} {
+	for _, needle := range []string{"用法：npm run dev -- [flags]", "别名 --port", "npm run stop", "--no-gateway", "--source", "--console-port"} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("--help 文案缺 %q：%s", needle, text)
 		}
@@ -163,6 +200,11 @@ func TestDevHelpAndRejections(t *testing.T) {
 		{"5174"},
 		{"--host", "0.0.0.0"},
 		{"--dev-port", "abc"},
+		{"--console-port"},
+		{"--console-port", "abc"},
+		{"--console-port", "0"},
+		{"--dev-port", "5174", "--console-port", "5174"},
+		{"--gateway-port", "5175", "--console-port", "5175"},
 	} {
 		out.Reset()
 		rc := run(env.d, argv, &out)
@@ -185,7 +227,7 @@ func TestDevHelpAndRejections(t *testing.T) {
 }
 
 func TestDevOccupiedPortReportedWithoutSpawning(t *testing.T) {
-	env := newFakeEnv(t, 5174, 5175)
+	env := newFakeEnv(t, 5174, 5175, 5176)
 	env.d.probe = func(list []proc.Target) []proc.Check {
 		res := make([]proc.Check, len(list))
 		for i, t2 := range list {
@@ -205,7 +247,7 @@ func TestDevOccupiedPortReportedWithoutSpawning(t *testing.T) {
 	}
 	env.d.command = func(int) string { return "node scripts/dev.mjs --serve" }
 	var out bytes.Buffer
-	rc := run(env.d, []string{"--dev-port", "5174", "--gateway-port", "5175"}, &out)
+	rc := run(env.d, []string{"--dev-port", "5174", "--gateway-port", "5175", "--console-port", "5176"}, &out)
 	if rc != 1 {
 		t.Errorf("端口被占应退 1，实得 %d", rc)
 	}
@@ -227,7 +269,7 @@ func TestDevOccupiedPortReportedWithoutSpawning(t *testing.T) {
 }
 
 func TestDevLiveLedgerBlocksStart(t *testing.T) {
-	env := newFakeEnv(t, 5174, 5175)
+	env := newFakeEnv(t, 5174, 5175, 5176)
 	if err := proc.WriteState(env.statePath, proc.State{
 		Version: 1, Host: "127.0.0.1", StartedAt: "2026-12-23T00:00:00.000Z", Root: "C:/repo",
 		Procs: []proc.Record{{Kind: launch.KindGateway, PID: 777, Port: 5175, Fingerprint: launch.PidFingerprint(launch.KindGateway)}},
@@ -236,7 +278,7 @@ func TestDevLiveLedgerBlocksStart(t *testing.T) {
 	}
 	env.d.alive = func(pid int) bool { return pid == 777 }
 	var out bytes.Buffer
-	rc := run(env.d, []string{"--dev-port", "5174", "--gateway-port", "5175"}, &out)
+	rc := run(env.d, []string{"--dev-port", "5174", "--gateway-port", "5175", "--console-port", "5176"}, &out)
 	if rc != 1 {
 		t.Errorf("已有活账本应退 1，实得 %d：%s", rc, out.String())
 	}
@@ -255,7 +297,7 @@ func TestDevLiveLedgerBlocksStart(t *testing.T) {
 }
 
 func TestDevHappyPathWritesLedgerAndCopyArea(t *testing.T) {
-	env := newFakeEnv(t, 5199, 5175)
+	env := newFakeEnv(t, 5199, 5175, 5198)
 	// 陈旧账本（PID 已不在）：应被清掉并按新进程重写，不挡启动
 	if err := proc.WriteState(env.statePath, proc.State{
 		Version: 1, Host: "127.0.0.1", StartedAt: "old", Root: "C:/old",
@@ -264,16 +306,16 @@ func TestDevHappyPathWritesLedgerAndCopyArea(t *testing.T) {
 		t.Fatalf("写陈旧账本失败：%v", err)
 	}
 	var out bytes.Buffer
-	rc := run(env.d, []string{"--dev-port", "5199", "--gateway-port", "5175", "--source", "stub"}, &out)
+	rc := run(env.d, []string{"--dev-port", "5199", "--gateway-port", "5175", "--console-port", "5198", "--source", "stub"}, &out)
 	if rc != 0 {
 		t.Fatalf("happy path 应退 0，实得 %d：%s", rc, out.String())
 	}
 	text := out.String()
 
-	if len(*env.reqs) != 2 {
-		t.Fatalf("应 spawn 2 条子进程，实得 %d", len(*env.reqs))
+	if len(*env.reqs) != 3 {
+		t.Fatalf("应 spawn 3 条子进程（网关 + 两枚 vite），实得 %d", len(*env.reqs))
 	}
-	gw, ov := (*env.reqs)[0], (*env.reqs)[1]
+	gw, ov, cs := (*env.reqs)[0], (*env.reqs)[1], (*env.reqs)[2]
 	if gw.kind != launch.KindGateway {
 		t.Errorf("第一条应是 gateway：%s", gw.kind)
 	}
@@ -294,10 +336,10 @@ func TestDevHappyPathWritesLedgerAndCopyArea(t *testing.T) {
 	viteBin := filepath.Join(env.root, "node_modules", "vite", "bin", "vite.js")
 	wantViteArgs := []string{viteBin, "--host", "127.0.0.1", "--port", "5199", "--strictPort"}
 	if strings.Join(ov.args, " ") != strings.Join(wantViteArgs, " ") {
-		t.Errorf("vite argv = %v，应为 %v", ov.args, wantViteArgs)
+		t.Errorf("live vite argv = %v，应为 %v", ov.args, wantViteArgs)
 	}
 	if ov.cwd != env.d.overlay {
-		t.Errorf("vite cwd = %q，应为 %q", ov.cwd, env.d.overlay)
+		t.Errorf("live vite cwd = %q，应为 %q", ov.cwd, env.d.overlay)
 	}
 	foundEnv := false
 	for _, e := range ov.env {
@@ -306,7 +348,26 @@ func TestDevHappyPathWritesLedgerAndCopyArea(t *testing.T) {
 		}
 	}
 	if !foundEnv {
-		t.Errorf("vite env 缺 %s=5175", contract.GatewayPortEnv)
+		t.Errorf("live vite env 缺 %s=5175", contract.GatewayPortEnv)
+	}
+	if cs.kind != launch.KindConsole || cs.exe != "node" {
+		t.Errorf("第三条应是 console/node：%+v", cs)
+	}
+	wantConsoleArgs := []string{viteBin, "--host", "127.0.0.1", "--port", "5198", "--strictPort"}
+	if strings.Join(cs.args, " ") != strings.Join(wantConsoleArgs, " ") {
+		t.Errorf("console vite argv = %v，应为 %v", cs.args, wantConsoleArgs)
+	}
+	if cs.cwd != env.d.console {
+		t.Errorf("console vite cwd = %q，应为 %q", cs.cwd, env.d.console)
+	}
+	foundConsoleEnv := false
+	for _, e := range cs.env {
+		if e == contract.GatewayPortEnv+"=5175" {
+			foundConsoleEnv = true
+		}
+	}
+	if !foundConsoleEnv {
+		t.Errorf("console vite env 缺 %s=5175", contract.GatewayPortEnv)
 	}
 
 	// 账本快照（照抄区渲染时抓的）
@@ -317,14 +378,15 @@ func TestDevHappyPathWritesLedgerAndCopyArea(t *testing.T) {
 	if err := json.Unmarshal(*env.ledgerRaw, &st); err != nil {
 		t.Fatalf("账本 JSON 不可解：%v", err)
 	}
-	if st.Version != 1 || st.Host != "127.0.0.1" || st.StartedAt != "2026-12-23T00:00:00.000Z" || len(st.Procs) != 2 {
+	if st.Version != 1 || st.Host != "127.0.0.1" || st.StartedAt != "2026-12-23T00:00:00.000Z" || len(st.Procs) != 3 {
 		t.Errorf("账本头不符：%+v", st)
 	}
 	wantProcs := []proc.Record{
 		{Kind: launch.KindGateway, PID: 111, Port: 5175, Fingerprint: launch.PidFingerprint(launch.KindGateway)},
 		{Kind: launch.KindOverlay, PID: 222, Port: 5199, Fingerprint: launch.PidFingerprint(launch.KindOverlay)},
+		{Kind: launch.KindConsole, PID: 333, Port: 5198, Fingerprint: launch.PidFingerprint(launch.KindConsole)},
 	}
-	if len(st.Procs) == 2 {
+	if len(st.Procs) == 3 {
 		for i := range wantProcs {
 			if st.Procs[i] != wantProcs[i] {
 				t.Errorf("账本条目[%d] = %+v，应为 %+v", i, st.Procs[i], wantProcs[i])
@@ -334,18 +396,23 @@ func TestDevHappyPathWritesLedgerAndCopyArea(t *testing.T) {
 
 	for _, needle := range []string{
 		"本机一键启动（npm run dev · " + filepath.ToSlash(env.root) + "）",
+		"· 两枚 vite 均绑 127.0.0.1：live dev server :5199（2 枚入口）/ console dev server :5198（3 个路由，DEC-86）",
 		"· 网关已就绪：" + env.wsURL,
 		"──── 照抄区（直播姬「素材 → 添加素材 → 浏览器」逐字抄，别手拼路径） ────",
 		"✓ http://127.0.0.1:5199/index.html   观众可见层画面（200 · 1234 B）",
 		"✓ http://127.0.0.1:5199/probe.html   B-1 alpha 探针（200 · 1234 B）",
+		"✓ http://127.0.0.1:5198/#/editor   主题编辑器（console #/editor）（200 · 1234 B）",
+		"✓ http://127.0.0.1:5198/#/ops   运营台（console #/ops）（200 · 1234 B）",
+		"✓ http://127.0.0.1:5198/#/preview   主题预览（console #/preview）（200 · 1234 B）",
 		"✓ " + env.wsURL + "   网关事件流 ws（逐字取自下方网关横幅；握手成功",
-		"✓ " + env.statusURL + "   状态端点（configOrigins http://127.0.0.1:5173 / http://localhost:5173）",
+		"✓ " + env.statusURL + "   状态端点（configOrigins http://127.0.0.1:5173 / http://127.0.0.1:5174）",
 		"网关自带横幅原文（ws: / status: / logs: / source: 就是照抄区的出处）：",
 		"  ws:     " + env.wsURL,
 		"  status: " + env.statusURL,
-		"⚠ 当前 dev 源 http://127.0.0.1:5199 不在网关的 config.apply 白名单里（现读 http://127.0.0.1:5173 / http://localhost:5173）",
+		"⚠ 当前 dev 源 http://127.0.0.1:5199 不在网关的 config.apply 白名单里（现读 http://127.0.0.1:5173 / http://127.0.0.1:5174）",
+		"⚠ 当前 dev 源 http://127.0.0.1:5198 不在网关的 config.apply 白名单里（现读 http://127.0.0.1:5173 / http://127.0.0.1:5174）",
 		"dev 账本",
-		"· 两条进程的输出会接在这里",
+		"· 子进程的输出会接在这里",
 	} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("输出缺 %q：\n%s", needle, text)
@@ -360,17 +427,21 @@ func TestDevHappyPathWritesLedgerAndCopyArea(t *testing.T) {
 }
 
 func TestDevNoGatewaySkipsGatewayChild(t *testing.T) {
-	env := newFakeEnv(t, 5198, 5310)
+	env := newFakeEnv(t, 5198, 5310, 5197)
 	var out bytes.Buffer
-	rc := run(env.d, []string{"--no-gateway", "--dev-port", "5198"}, &out)
+	rc := run(env.d, []string{"--no-gateway", "--dev-port", "5198", "--console-port", "5197"}, &out)
 	if rc != 0 {
 		t.Fatalf("--no-gateway 应退 0，实得 %d：%s", rc, out.String())
 	}
-	if len(*env.reqs) != 1 || (*env.reqs)[0].kind != launch.KindOverlay {
-		t.Fatalf("--no-gateway 只应 spawn overlay：%+v", *env.reqs)
+	if len(*env.reqs) != 2 || (*env.reqs)[0].kind != launch.KindOverlay || (*env.reqs)[1].kind != launch.KindConsole {
+		t.Fatalf("--no-gateway 应 spawn overlay + console 两枚 vite：%+v", *env.reqs)
 	}
 	text := out.String()
-	for _, needle := range []string{"网关未起（--no-gateway）", "✓ http://127.0.0.1:5198/index.html"} {
+	for _, needle := range []string{
+		"网关未起（--no-gateway）",
+		"✓ http://127.0.0.1:5198/index.html",
+		"✓ http://127.0.0.1:5197/#/ops",
+	} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("输出缺 %q：%s", needle, text)
 		}
@@ -385,13 +456,15 @@ func TestDevNoGatewaySkipsGatewayChild(t *testing.T) {
 	if err := json.Unmarshal(*env.ledgerRaw, &st); err != nil {
 		t.Fatalf("账本 JSON 不可解：%v", err)
 	}
-	if len(st.Procs) != 1 || st.Procs[0].Kind != launch.KindOverlay || st.Procs[0].Port != 5198 {
-		t.Errorf("--no-gateway 账本应只记 overlay：%+v", st.Procs)
+	if len(st.Procs) != 2 ||
+		st.Procs[0].Kind != launch.KindOverlay || st.Procs[0].Port != 5198 ||
+		st.Procs[1].Kind != launch.KindConsole || st.Procs[1].Port != 5197 {
+		t.Errorf("--no-gateway 账本应记 overlay + console：%+v", st.Procs)
 	}
 }
 
 func TestEnsureGatewayArtifactArms(t *testing.T) {
-	env := newFakeEnv(t, 5174, 5175)
+	env := newFakeEnv(t, 5174, 5175, 5176)
 	gatewayBin := filepath.Join(env.root, "dist", "gateway", "lh-gateway"+exeSuffix())
 	var out bytes.Buffer
 
@@ -428,12 +501,12 @@ func TestEnsureGatewayArtifactArms(t *testing.T) {
 }
 
 func TestFetchConfigOriginsAndWsHandshake(t *testing.T) {
-	env := newFakeEnv(t, 5174, 5175)
+	env := newFakeEnv(t, 5174, 5175, 5176)
 	origins, err := fetchConfigOrigins(env.statusURL)
 	if err != nil {
 		t.Fatalf("fetchConfigOrigins 失败：%v", err)
 	}
-	if strings.Join(origins, " ") != "http://127.0.0.1:5173 http://localhost:5173" {
+	if strings.Join(origins, " ") != "http://127.0.0.1:5173 http://127.0.0.1:5174" {
 		t.Errorf("configOrigins = %v", origins)
 	}
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -519,8 +592,8 @@ func repoRoot(t *testing.T) string {
 	return abs
 }
 
-// TestDevRealRunWithStop 是一条真起两条进程的实跑：lh-dev 起网关 + vite dev server，
-// 照抄区每串都可达，ws 与网关横幅字面相同，lh-stop 释放端口并退 0。
+// TestDevRealRunWithStop 是一条真起三条进程（网关 + live/console 两枚 vite）的实跑：
+// 照抄区每串都可达，ws 与网关横幅字面相同，lh-stop 释放三枚端口并退 0。
 func TestDevRealRunWithStop(t *testing.T) {
 	root := repoRoot(t)
 	if _, err := os.Stat(filepath.Join(root, "node_modules", "vite", "bin", "vite.js")); err != nil {
@@ -544,12 +617,14 @@ func TestDevRealRunWithStop(t *testing.T) {
 		buildOne(gwBin, "./cmd/lh-gateway")
 	}
 
-	devPort := freeTestPort(t, contract.DefaultDevServerPort, contract.DefaultGatewayPort)
-	gatewayPort := freeTestPort(t, contract.DefaultDevServerPort, contract.DefaultGatewayPort, devPort)
+	devPort := freeTestPort(t, contract.DefaultDevServerPort, contract.DefaultGatewayPort, contract.DefaultConsolePort)
+	gatewayPort := freeTestPort(t, contract.DefaultDevServerPort, contract.DefaultGatewayPort, contract.DefaultConsolePort, devPort)
+	consolePort := freeTestPort(t, contract.DefaultDevServerPort, contract.DefaultGatewayPort, contract.DefaultConsolePort, devPort, gatewayPort)
 	statePath := launch.DevStatePath("")
 	_ = proc.ClearState(statePath)
 
-	cmd := exec.Command(devBin, "--dev-port", strconv.Itoa(devPort), "--gateway-port", strconv.Itoa(gatewayPort), "--source", "stub")
+	cmd := exec.Command(devBin, "--dev-port", strconv.Itoa(devPort), "--gateway-port", strconv.Itoa(gatewayPort),
+		"--console-port", strconv.Itoa(consolePort), "--source", "stub")
 	cmd.Dir = root
 	buf := &lockedBuffer{}
 	cmd.Stdout = buf
@@ -579,7 +654,7 @@ func TestDevRealRunWithStop(t *testing.T) {
 	ready := false
 	for time.Now().Before(deadline) {
 		text := buf.String()
-		if strings.Contains(text, "· 两条进程的输出会接在这里") {
+		if strings.Contains(text, "· 子进程的输出会接在这里") {
 			ready = true
 			break
 		}
@@ -596,13 +671,13 @@ func TestDevRealRunWithStop(t *testing.T) {
 	}
 	out := buf.String()
 
-	// 账本：两条进程、端口、指纹、活着、命令行复核
+	// 账本：三条进程（网关 + live/console 两枚 vite）、端口、指纹、活着、命令行复核
 	st := proc.ReadState(statePath)
 	if st == nil {
 		t.Fatalf("dev 起来了却没写账本：\n%s", out)
 	}
-	if len(st.Procs) != 2 {
-		t.Fatalf("账本应记 2 条：%+v", st.Procs)
+	if len(st.Procs) != 3 {
+		t.Fatalf("账本应记 3 条：%+v", st.Procs)
 	}
 	seen := map[string]bool{}
 	for _, r := range st.Procs {
@@ -614,8 +689,11 @@ func TestDevRealRunWithStop(t *testing.T) {
 		}
 		port, _ := proc.PositiveInt(r.Port)
 		wantPort := devPort
-		if r.Kind == launch.KindGateway {
+		switch r.Kind {
+		case launch.KindGateway:
 			wantPort = gatewayPort
+		case launch.KindConsole:
+			wantPort = consolePort
 		}
 		if port != wantPort {
 			t.Errorf("%s 端口 %d ≠ %d", r.Kind, port, wantPort)
@@ -627,7 +705,7 @@ func TestDevRealRunWithStop(t *testing.T) {
 			t.Errorf("%s 命令行与指纹不匹配：%s", r.Kind, cl)
 		}
 	}
-	if !seen[launch.KindGateway] || !seen[launch.KindOverlay] {
+	if !seen[launch.KindGateway] || !seen[launch.KindOverlay] || !seen[launch.KindConsole] {
 		t.Errorf("账本缺 kind：%v", seen)
 	}
 
@@ -639,18 +717,29 @@ func TestDevRealRunWithStop(t *testing.T) {
 			copyLines = append(copyLines, l)
 		}
 	}
-	// DEC-83 换形制：旧五枚入口（index / probe / ops / preview / editor）+ ws + status = 7 行；
-	// 现 live 只留 index / probe 两枚 + ws + status = **4 行**（ops / preview / editor 迁 console 批）。
-	if len(copyLines) < 4 {
+	// 五枚入口（live index/probe + console editor/ops/preview）+ ws + status = **7 行**（DEC-86）
+	if len(copyLines) < 7 {
 		t.Errorf("照抄区只有 %d 行可抄地址：\n%s", len(copyLines), strings.Join(copyLines, "\n"))
 	}
-	portAlt := strconv.Itoa(devPort) + "|" + strconv.Itoa(gatewayPort)
+	baseDev := "http://127.0.0.1:" + strconv.Itoa(devPort)
+	baseConsole := "http://127.0.0.1:" + strconv.Itoa(consolePort)
+	for _, want := range []string{
+		baseDev + "/index.html",
+		baseDev + "/probe.html",
+		baseConsole + "/#/editor",
+		baseConsole + "/#/ops",
+		baseConsole + "/#/preview",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("照抄区缺入口地址 %s：\n%s", want, out)
+		}
+	}
+	portAlt := strconv.Itoa(devPort) + "|" + strconv.Itoa(gatewayPort) + "|" + strconv.Itoa(consolePort)
 	stopClass := `[^\s（）)"'，,]*`
 	httpRe := regexp.MustCompile(`https?://127\.0\.0\.1:(?:` + portAlt + `)/` + stopClass)
 	httpUrls := uniqueStrings(httpRe.FindAllString(out, -1))
-	// 旧下限 4（五入口时 index / probe / ops / preview / editor 同在 devPort 之外还有 status 等）；
-	// 现盘 2 枚入口 + status = 3 枚。
-	if len(httpUrls) < 3 {
+	// 五枚入口 + status = 至少 6 枚本端口对上的 http 地址。
+	if len(httpUrls) < 6 {
 		t.Errorf("只提取到 %d 枚本端口对上的 http 地址：%v", len(httpUrls), httpUrls)
 	}
 	client := &http.Client{Timeout: 10 * time.Second}
@@ -700,6 +789,9 @@ func TestDevRealRunWithStop(t *testing.T) {
 	if !strings.Contains(out, "不在网关的 config.apply 白名单里") {
 		t.Errorf("非默认 dev 端口应点名白名单代价：\n%s", out)
 	}
+	if !strings.Contains(out, "⚠ 当前 dev 源 "+baseConsole+" 不在网关的 config.apply 白名单里") {
+		t.Errorf("非默认 console 端口应点名白名单代价：\n%s", out)
+	}
 
 	// 收尾交给 lh-stop
 	stopCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -719,6 +811,7 @@ func TestDevRealRunWithStop(t *testing.T) {
 	checks := proc.ProbePorts([]proc.Target{
 		{Port: devPort, Host: contract.LoopbackHost},
 		{Port: gatewayPort, Host: contract.LoopbackHost},
+		{Port: consolePort, Host: contract.LoopbackHost},
 	})
 	for _, c := range checks {
 		if !c.Free {

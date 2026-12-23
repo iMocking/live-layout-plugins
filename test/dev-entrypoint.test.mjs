@@ -8,9 +8,10 @@
  *  1. **根脚本表**：五枚启动器键必须指向仓内薄壳（`node scripts/run-go.mjs <子命令>`），谓词仍命中
  *     `/^node scripts\/[a-z-]+\.mjs/`（§9.5 形制 b 保住这条）；`stub` 显式带 `--source stub`；
  *     `start:gateway` 保留 `--serve`（DEC-43 的假成功面，丢了 = 只打印状态）。
- *  2. **入口清单与 launchers 族同源**：五枚 overlay 入口由 `contract/gateway-v1.json` 的
+ *  2. **入口清单与 launchers 族同源**：五枚入口由 `contract/gateway-v1.json` 的
  *     `launchers.overlayEntries` 承载（Go 侧 `internal/launch` 的同一提取谓词已对账），
- *     Node 侧再与 `apps/live/vite.config.ts` 现读对账——两边都得是现算，不得各写一份名单。
+ *     Node 侧再与两枚 `vite.config.ts` 的 input 表 + console 路由表现读对账——两边都得是现算，
+ *     不得各写一份名单（DEC-86）。
  *  3. **端口三值对账 + `.go` 扫描面**：`packages/shared/src/ports.ts`（定义面）↔ 契约件 `ports` 族 ↔
  *     `internal/contract/ports.go`（Go 侧唯一常量点）三处逐值相等；再由本用例自己 `readdirSync`
  *     枚举 `cmd/` + `internal/` 的**非测试 `.go`** 源码，除 `ports.go` 外不得出现默认端口字面
@@ -32,7 +33,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { overlayUrls, parseOverlayEntries } from "../scripts/lib/dev.mjs";
+import { overlayEntriesFromConfigs, overlayUrls, splitArgs } from "../scripts/lib/dev.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -92,46 +93,79 @@ test("根脚本表：五枚启动器键指向仓内薄壳（run-go.mjs），stub
 
 // ---------------------------------------------------------------- ② 入口清单
 
-test("入口清单与 launchers 族同源：两枚 live 入口从 vite input 现算，不带 /apps/live 前缀（DEC-83）", () => {
-  const entries = parseOverlayEntries(runnerText("apps/live/vite.config.ts"));
+test("入口清单与 launchers 族同源：五枚入口从两枚 vite input 表与 console 路由表现算（DEC-86）", () => {
+  const entries = overlayEntriesFromConfigs({
+    liveViteText: runnerText("apps/live/vite.config.ts"),
+    consoleViteText: runnerText("apps/console/vite.config.ts"),
+    consoleRoutesText: runnerText("apps/console/src/routes.tsx"),
+  });
   assert.deepEqual(
     entries.map((e) => e.key),
-    ["index", "probe"],
-    "入口表键集变了：横幅会少一行，用户照抄就抄不到（DEC-83 起 live 只有 index / probe；ops / preview / editor 随 console-react 批迁至 apps/console）",
+    ["index", "probe", "editor", "ops", "preview"],
+    "入口表键集变了：live 两枚 + console 三路由（DEC-86）",
   );
   // 契约件 launchers 族里的那份必须与现读逐项相等（Go 侧同一提取谓词已在 internal/launch 对账）
   assert.deepEqual(
     pack.launchers.overlayEntries,
-    entries.map((e) => ({ key: e.key, file: e.file })),
-    "契约件 launchers.overlayEntries 与 vite.config.ts 现读分叉——得重新跑 npm run gen，或入口表被改了一处",
+    entries.map((e) => ({ key: e.key, file: e.file, app: e.app, urlPath: e.urlPath })),
+    "契约件 launchers.overlayEntries 与两枚 vite.config.ts / routes.tsx 现读分叉——得重新跑 npm run gen，或清单源被改了一处",
   );
   assert.ok(
     pack.launchers.overlayEntries.length >= pack.launchers.entryCountFloor,
     `入口数 ${pack.launchers.overlayEntries.length} 低于下限 ${pack.launchers.entryCountFloor}`,
   );
-  // 角色表逐枚覆盖入口文件（第三份入口名单的诱惑钉成契约件里的对账）
-  const roleFiles = pack.launchers.entryRoles.map((r) => r.file).sort();
+  // 角色表逐枚覆盖入口 key（同一把尺，两处不许分叉）
   assert.deepEqual(
-    roleFiles,
-    entries.map((e) => e.file).sort(),
-    "entryRoles 的文件集与 overlayEntries 不一致（横幅角色表会漏行）",
+    pack.launchers.entryRoles.map((r) => r.key).sort(),
+    entries.map((e) => e.key).sort(),
+    "entryRoles 的键集与 overlayEntries 不一致（横幅角色表会漏行）",
   );
   for (const r of pack.launchers.entryRoles) {
-    assert.ok(r.role && r.role.length > 0, `${r.file} 的角色名是空的`);
+    assert.ok(r.role && r.role.length > 0, `${r.key} 的角色名是空的`);
   }
-  const urls = overlayUrls({ host: "127.0.0.1", port: 5173, entries });
-  assert.ok(urls.length >= 2, `只算出 ${urls.length} 条入口地址`);
+  const urls = overlayUrls({
+    host: "127.0.0.1",
+    ports: { live: 5173, console: 5174 },
+    entries,
+  });
+  assert.equal(urls.length, 5, `入口地址应为 5 条，实得 ${urls.length}`);
   for (const u of urls) {
     assert.equal(
       u.url,
-      `http://127.0.0.1:5173/${u.file}`,
-      `${u.key} 的地址不是「dev server 根 + 入口文件名」`,
+      `http://127.0.0.1:${u.app === "console" ? 5174 : 5173}/${u.urlPath}`,
+      `${u.key} 的地址不是「对应 vite 根 + urlPath」`,
     );
     assert.equal(
-      u.url.includes("/apps/live/"),
+      u.url.includes("/apps/"),
       false,
       `${u.url} 带上了仓库根前缀——那是 root=仓根的错绑法，实测 404`,
     );
+  }
+});
+
+test("console 臂：--console-port 进放行投影，缺值 / 非数字 / 越界 / 同值全拒（DEC-86）", () => {
+  const parsed = splitArgs(["--console-port", "5198"]);
+  assert.equal(parsed.consolePort, 5198);
+  assert.equal(parsed.devPort, undefined);
+  assert.equal(parsed.gatewayPort, undefined);
+  assert.equal(parsed.seen.includes("--console-port"), true);
+  // pack 里所有 console 相关拒收向量必须逐条在这条臂上咬住
+  const vectors = pack.launchers.rejections.filter((v) => v.argv.includes("--console-port"));
+  assert.ok(vectors.length >= 4, `console 拒收向量只有 ${vectors.length} 条`);
+  for (const v of vectors) {
+    assert.throws(
+      () => splitArgs(v.argv),
+      (error) => String(error.message).includes(v.expect.messageIncludes),
+      `${v.argv.join(" ")} 未按件内拒因拒收`,
+    );
+  }
+  // 三端口两两同值都拒（dev/gateway 旧臂 + dev/console、gateway/console 新臂）
+  for (const pair of [
+    ["--dev-port", "5174", "--gateway-port", "5174"],
+    ["--dev-port", "5174", "--console-port", "5174"],
+    ["--gateway-port", "5174", "--console-port", "5174"],
+  ]) {
+    assert.throws(() => splitArgs(pair), /不能同值/, `${pair.join(" ")} 应因同值被拒`);
   }
 });
 
@@ -169,7 +203,10 @@ test("端口三值对账：ports.ts ↔ 契约件 ports 族 ↔ internal/contrac
   const map = Object.fromEntries(
     [...block[1].matchAll(/^[ \t]*([A-Za-z][\w$]*):\s*(\d{2,5}),/gm)].map((m) => [m[1], m[2]]),
   );
-  assert.ok(map.gateway && map.devServer, `DEFAULT_PORTS 现读键=${Object.keys(map).join(",")}`);
+  assert.ok(
+    map.gateway && map.devServer && map.console,
+    `DEFAULT_PORTS 现读键=${Object.keys(map).join(",")}`,
+  );
   const host = /export const LOOPBACK_HOST = "([^"]+)"/.exec(portsSrc);
   assert.ok(host, "ports.ts 里找不到 LOOPBACK_HOST");
   // 值 2：契约件 ports 族
@@ -183,9 +220,15 @@ test("端口三值对账：ports.ts ↔ 契约件 ports 族 ↔ internal/contrac
     map.devServer,
     "契约件 ports.devServer 与 ports.ts 分叉",
   );
+  assert.equal(
+    String(pack.ports.defaults.console),
+    map.console,
+    "契约件 ports.console 与 ports.ts 分叉",
+  );
   assert.equal(pack.ports.loopbackHost, host[1], "契约件 ports.loopbackHost 与 ports.ts 分叉");
   assert.equal(pack.ports.wsUrlTemplate, `ws://${host[1]}:{port}`);
   assert.equal(pack.ports.devUrlTemplate, `http://${host[1]}:{port}`);
+  assert.equal(pack.ports.consoleUrlTemplate, `http://${host[1]}:{port}`);
   // 值 3：Go 侧常量（唯一持有者 internal/contract/ports.go）
   const goPorts = runnerText("internal/contract/ports.go");
   const goNum = (name) => {
@@ -204,6 +247,11 @@ test("端口三值对账：ports.ts ↔ 契约件 ports 族 ↔ internal/contrac
     goNum("DefaultDevServerPort"),
     map.devServer,
     "Go 常量 DefaultDevServerPort 与 ports.ts 分叉",
+  );
+  assert.equal(
+    goNum("DefaultConsolePort"),
+    map.console,
+    "Go 常量 DefaultConsolePort 与 ports.ts 分叉",
   );
   assert.equal(goHost[1], host[1], "Go 常量 LoopbackHost 与 ports.ts 分叉");
 

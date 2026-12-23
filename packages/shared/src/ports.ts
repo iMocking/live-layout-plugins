@@ -9,7 +9,7 @@ export const DEFAULT_PORTS = Object.freeze({
   gateway: 5310,
   /** Vite 开发服务器：直播姬「素材 → 浏览器」填这个地址（docs/02 §1 图） */
   devServer: 5173,
-  /** 控制台 SPA（editor / ops / preview）开发服务器（DEC-44 修订，P4 才进 Go 侧与契约件） */
+  /** 控制台 SPA（editor / ops / preview）开发服务器（DEC-44 修订 / DEC-86） */
   console: 5174,
 });
 
