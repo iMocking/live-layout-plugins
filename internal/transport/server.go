@@ -186,7 +186,7 @@ func Start(o Options) (*Server, *StartFailure) {
 	if scheduler == nil {
 		scheduler = source.NewRealScheduler()
 	}
-	effective := runtimecfg.EffectiveFromConfig(boot.Config, p.FilterFile)
+	effective := runtimecfg.EffectiveFromConfig(boot.Config)
 	if o.Seed != nil {
 		effective.Seed = *o.Seed
 	}
@@ -222,8 +222,8 @@ func Start(o Options) (*Server, *StartFailure) {
 			logger.Debug("source.stub", "时间线步骤 "+role, fields)
 		},
 	})
-	s.filter = runtimecfg.LoadFilterList(effective.FilterPath, runtimecfg.FilterLoadOptions{
-		Now: now, ConfigDir: p.ConfigDir,
+	s.filter = runtimecfg.LoadFilterList(filterRulesOf(boot.Config), runtimecfg.FilterLoadOptions{
+		Now: now,
 	})
 	s.configDoc = cloneObject(boot.Config)
 	s.themeState = initialThemeState(boot.Config)
@@ -521,15 +521,38 @@ func (a inboundAPI) ApplyConfig(patch *contract.Value) *contract.Object {
 	if !result.OK {
 		return contract.ObjectOf("ok", false, "issues", issuesValue(result.IssueObjects()))
 	}
+	wantsReload := filterReloadRequested(patch)
+	var reloadedFilter runtimecfg.FilterLoad
+	var reloadedConfig *contract.Object
+	if wantsReload {
+		// filter.reload=true：先从盘上重读模板 + 本机覆盖并校验，失败整帧拒、旧生效值与旧名单都不动
+		boot := runtimecfg.LoadBootstrap(s.paths)
+		if boot.Config == nil {
+			issues := boot.Issues
+			if len(issues) == 0 {
+				issues = []contract.Issue{{
+					Path: "(file)", Code: "type", Message: boot.Message,
+					Expected: "config", Received: string(boot.State),
+				}}
+			}
+			s.log.Warn("config", "名单重读失败：在盘配置不可用", logging.Fields(
+				"state", string(boot.State), "issues", joinIssuePaths(issues)))
+			return contract.ObjectOf("ok", false, "issues", issuesValue(runtimecfg.IssueObjects(issues)))
+		}
+		reloadedFilter = runtimecfg.LoadFilterList(filterRulesOf(boot.Config), runtimecfg.FilterLoadOptions{Now: s.now})
+		reloadedConfig = cloneObject(boot.Config)
+	}
 	s.mu.Lock()
 	s.effective = result.Effective
+	if wantsReload {
+		s.filter = reloadedFilter
+		s.configDoc = reloadedConfig
+	}
 	s.mu.Unlock()
 	s.registry.SetGiftCoin(result.Effective.GiftCoin)
 	s.registry.SetEnhancer(result.Effective.Enhancer.Enabled)
-	if jsTruthy(patch.Get("filter")) {
-		// 传 configDir 是让热改侧的名单路径也过 realpath 限域（REQ-46 / DEC-37）
-		s.reloadFilter()
-		filter := s.filterSnapshot()
+	if wantsReload {
+		filter := reloadedFilter
 		s.log.Info("config", "不上屏名单已重读", logging.Fields(
 			"exists", filter.Exists,
 			"rules", len(filter.Terms),
@@ -585,22 +608,102 @@ func (a inboundAPI) SaveRundown(rev, items *contract.Value) *contract.Object {
 
 func (a inboundAPI) AppendFilterLine(line *contract.Value) *contract.Object {
 	s := a.s
-	result := persist.AppendFilterLine(s.effectiveFilterPath(), line, s.paths.ConfigDir)
-	if !result.OK {
-		s.log.Warn("filter", "名单追加被拒绝（"+result.ReasonCode+"）",
-			logging.Fields("detail", result.Detail))
-		return contract.ObjectOf("ok", false, "reasonCode", result.ReasonCode, "detail", result.Detail)
+	plan := persist.PlanFilterAppend(s.effectiveFilterRules(), line)
+	if !plan.OK {
+		s.log.Warn("filter", "名单追加被拒绝（"+plan.ReasonCode+"）",
+			logging.Fields("detail", plan.Detail))
+		return contract.ObjectOf("ok", false, "reasonCode", plan.ReasonCode, "detail", plan.Detail)
 	}
-	// 写完走**既有装载路径**（DEC-51 第 3 项）：追加成功即等于生效，因此不需要回执帧
-	s.reloadFilter()
-	filter := s.filterSnapshot()
+	s.mu.Lock()
+	base := s.paths.ConfigBaseFile
+	localFile := s.paths.ConfigLocalFile
+	s.mu.Unlock()
+	baseRead := paths.ReadYAMLFile(base)
+	if !baseRead.OK {
+		detail := "入库配置不可用（" + baseRead.Reason + "）"
+		s.log.Warn("filter", "名单追加被拒绝（read-failed）", logging.Fields("detail", detail))
+		return appendFailure(persist.FilterReadFailed(detail))
+	}
+	if baseRead.Value == nil || baseRead.Value.Kind != contract.KindObject || baseRead.Value.Obj == nil {
+		detail := "入库配置不可用（invalid-fields）"
+		s.log.Warn("filter", "名单追加被拒绝（read-failed）", logging.Fields("detail", detail))
+		return appendFailure(persist.FilterReadFailed(detail))
+	}
+
+	created := !paths.FileExists(localFile)
+	var doc *yaml.Node
+	data, err := os.ReadFile(localFile)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) && !os.IsNotExist(err) {
+			detail := "本机覆盖配置无法读取（" + paths.ReasonUnreadable + "）"
+			s.log.Warn("filter", "名单追加被拒绝（read-failed）", logging.Fields("detail", detail))
+			return appendFailure(persist.FilterReadFailed(detail))
+		}
+		doc = newLocalConfigDocForFilter(plan.NextRules)
+	} else {
+		parsed, _, parseErr := paths.ParseYAMLNode(data)
+		if parseErr != nil || ensureYAMLDocumentMapping(parsed) != nil || setYAMLFilterRules(parsed, plan.NextRules) != nil {
+			detail := "本机覆盖配置无法读取（" + paths.ReasonInvalidYAML + "）"
+			s.log.Warn("filter", "名单追加被拒绝（read-failed）", logging.Fields("detail", detail))
+			return appendFailure(persist.FilterReadFailed(detail))
+		}
+		doc = parsed
+	}
+	localValue, err := paths.YAMLNodeValue(doc)
+	if err != nil {
+		detail := "本机覆盖配置无法读取（" + paths.ReasonInvalidYAML + "）"
+		s.log.Warn("filter", "名单追加被拒绝（read-failed）", logging.Fields("detail", detail))
+		return appendFailure(persist.FilterReadFailed(detail))
+	}
+	merged := runtimecfg.DeepMerge(baseRead.Value, localValue)
+	if merged == nil || merged.Kind != contract.KindObject || merged.Obj == nil {
+		detail := "合并后配置不可用（invalid-fields）"
+		s.log.Warn("filter", "名单追加被拒绝（read-failed）", logging.Fields("detail", detail))
+		return appendFailure(persist.FilterReadFailed(detail))
+	}
+	merged.Obj.Delete("secrets")
+	verdict := contract.ValidateOverlayConfig(merged)
+	if !verdict.OK {
+		detail := "合并后配置字段非法：" + joinIssuePaths(verdict.Issues)
+		s.log.Warn("filter", "名单追加被拒绝（read-failed）", logging.Fields("detail", detail))
+		return appendFailure(persist.FilterReadFailed(detail))
+	}
+	yamlBytes, err := encodeYAMLDoc(doc)
+	if err != nil {
+		detail := "本机覆盖配置无法编码"
+		s.log.Warn("filter", "名单追加被拒绝（read-failed）", logging.Fields("detail", detail))
+		return appendFailure(persist.FilterReadFailed(detail))
+	}
+	wrote := persist.WriteAtomic(localFile, string(yamlBytes))
+	if !wrote.OK {
+		s.log.Warn("filter", "名单追加写盘失败（"+wrote.ReasonCode+"）",
+			logging.Fields("detail", wrote.Detail))
+		return contract.ObjectOf("ok", false, "reasonCode", wrote.ReasonCode, "detail", wrote.Detail)
+	}
+	// 写完走**既有装载路径**：追加成功即等于生效，因此不需要回执帧（DEC-51 / DEC-85）
+	boot := runtimecfg.LoadBootstrap(s.paths)
+	if boot.Config == nil {
+		detail := "本机配置不可用，追加已写盘但未重读"
+		s.log.Warn("filter", "名单追加后重读失败（read-failed）", logging.Fields("detail", detail))
+		return appendFailure(persist.FilterReadFailed(detail))
+	}
+	filter := runtimecfg.LoadFilterList(filterRulesOf(boot.Config), runtimecfg.FilterLoadOptions{Now: s.now})
+	s.mu.Lock()
+	s.filter = filter
+	s.configDoc = cloneObject(boot.Config)
+	s.mu.Unlock()
 	s.log.Info("filter", "名单已追加并重读", logging.Fields(
 		"rules", len(filter.Terms),
 		"skipped", len(filter.ParseErrors),
-		"created", result.Created,
-		"bytes", result.Bytes,
+		"created", created,
+		"bytes", wrote.Bytes,
 	))
 	return contract.ObjectOf("ok", true)
+}
+
+// appendFailure 把 persist 的拒绝结果落成线上回执（ok/reasonCode/detail 三键）。
+func appendFailure(result persist.AppendResult) *contract.Object {
+	return contract.ObjectOf("ok", false, "reasonCode", result.ReasonCode, "detail", result.Detail)
 }
 
 func (a inboundAPI) ThemeState() *contract.Object {
@@ -1363,22 +1466,35 @@ func (s *Server) filterSnapshot() runtimecfg.FilterLoad {
 	return s.filter
 }
 
-func (s *Server) effectiveFilterPath() string {
+// effectiveFilterRules 返回当前生效的 filter.rules 正文（来自合并后的 configDoc）。
+func (s *Server) effectiveFilterRules() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.effective.FilterPath
+	return filterRulesOf(s.configDoc)
 }
 
-func (s *Server) reloadFilter() {
-	s.mu.Lock()
-	effective := s.effective
-	s.mu.Unlock()
-	filter := runtimecfg.LoadFilterList(effective.FilterPath, runtimecfg.FilterLoadOptions{
-		Now: s.now, ConfigDir: s.paths.ConfigDir,
-	})
-	s.mu.Lock()
-	s.filter = filter
-	s.mu.Unlock()
+// filterRulesOf 从合并后的配置取 filter.rules 正文；缺键或非字符串一律按空串。
+func filterRulesOf(config *contract.Object) string {
+	if config == nil {
+		return ""
+	}
+	if v := config.Get("filter").Get("rules"); v.IsString() {
+		return v.Str
+	}
+	return ""
+}
+
+// filterReloadRequested 只认 filter.reload === true（DEC-85）：缺失 / false / 其它形状都不触发重读。
+func filterReloadRequested(patch *contract.Value) bool {
+	if patch == nil || patch.Kind != contract.KindObject || patch.Obj == nil {
+		return false
+	}
+	filterPatch := patch.Obj.Get("filter").ObjOrNil()
+	if filterPatch == nil {
+		return false
+	}
+	reload := filterPatch.Get("reload")
+	return reload != nil && reload.IsBool() && reload.Bool
 }
 
 func gatewayURLOf(config *contract.Object) string {
@@ -1458,27 +1574,6 @@ func joinIssuePaths(issues []contract.Issue) string {
 		parts = append(parts, issue.Path)
 	}
 	return strings.Join(parts, ",")
-}
-
-// jsTruthy 是 JS 真值判定在 *Value 上的投影（missing / null / "" / 0 / false 为假）。
-func jsTruthy(v *contract.Value) bool {
-	if v == nil {
-		return false
-	}
-	switch v.Kind {
-	case contract.KindMissing, contract.KindNull:
-		return false
-	case contract.KindBool:
-		return v.Bool
-	case contract.KindNumber:
-		return v.Num != 0
-	case contract.KindString:
-		return v.Str != ""
-	case contract.KindArray:
-		return len(v.Arr) > 0
-	default:
-		return v.Obj != nil
-	}
 }
 
 func valueText(v *contract.Value) string {

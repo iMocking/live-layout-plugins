@@ -847,22 +847,3 @@ func jsSliceStart(length int, k float64) int {
 	}
 	return start
 }
-
-// jsTruthy 复刻 TS 里 `if (patch.filter)` 的真值判定（JS 而非 Go 的零值语义）。
-func jsTruthy(v *contract.Value) bool {
-	if v == nil {
-		return false
-	}
-	switch v.Kind {
-	case contract.KindMissing, contract.KindNull:
-		return false
-	case contract.KindBool:
-		return v.Bool
-	case contract.KindNumber:
-		return !math.IsNaN(v.Num) && v.Num != 0
-	case contract.KindString:
-		return v.Str != ""
-	default:
-		return true
-	}
-}

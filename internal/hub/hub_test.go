@@ -902,7 +902,7 @@ func TestConfigApplyCounters(t *testing.T) {
 
 	out := fx.send(1, "config.apply", contract.ObjectOf("patch", contract.ObjectOf(
 		"source", contract.ObjectOf("seed", 7),
-		"filter", contract.ObjectOf("path", "config/danmaku-filter.local.txt"),
+		"filter", contract.ObjectOf("reload", true),
 	)))
 	if !out.OK {
 		t.Fatalf("配置结局 = %+v", out)
@@ -940,6 +940,14 @@ func TestConfigApplyCounters(t *testing.T) {
 		contract.ObjectOf("source", contract.ObjectOf("seed", 8))))
 	if fx.hub.CountersView().Get("filterReloaded").Num != 1 {
 		t.Fatal("filterReloaded 被无端加了")
+	}
+	// filter.reload=false（以及只有 filter 对象）不该计 reloaded（DEC-85）
+	fx.send(1, "config.apply", contract.ObjectOf("patch",
+		contract.ObjectOf("filter", contract.ObjectOf("reload", false))))
+	fx.send(1, "config.apply", contract.ObjectOf("patch",
+		contract.ObjectOf("filter", contract.NewObject())))
+	if fx.hub.CountersView().Get("filterReloaded").Num != 1 {
+		t.Fatal("filter.reload 非 true 也计了 filterReloaded")
 	}
 	// patch 缺省 ⇒ 按空对象派发（TS 的 `payload.patch ?? {}`），不是不派发
 	fx.api.calls = map[string]int{}

@@ -2,7 +2,6 @@
 package runtimecfg
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -41,7 +40,7 @@ func assertIssues(t *testing.T, got []contract.Issue, want []wantIssue) {
 	}
 }
 
-func base() *Effective { return EffectiveFromConfig(nil, "danmaku-filter.local.txt") }
+func base() *Effective { return EffectiveFromConfig(nil) }
 
 // 九枚可热改路径：逐条过校验、逐条落到扁平生效值上，且不动其它字段。
 func TestValidatePatchLeafTargets(t *testing.T) {
@@ -78,9 +77,6 @@ func TestValidatePatchLeafTargets(t *testing.T) {
 			t.Errorf("%s 没有落到扁平生效值上：%+v", c.patch, result.Effective)
 		}
 		// 写入只碰目标字段：其它字段必须与基线一致（TS 侧靠「不长出野键」表达同一条）
-		if result.Effective.FilterPath != base().FilterPath {
-			t.Errorf("%s 动了名单路径：%q", c.patch, result.Effective.FilterPath)
-		}
 		if result.Effective.MaxItems != base().MaxItems && c.label != "feed.maxItems" {
 			t.Errorf("%s 串改了 feed.maxItems", c.patch)
 		}
@@ -158,7 +154,6 @@ func TestValidatePatchNotAnObject(t *testing.T) {
 }
 
 func TestValidatePatchFilterBranch(t *testing.T) {
-	hint := filterPathHint
 	cases := []struct {
 		patch string
 		want  []wantIssue
@@ -167,87 +162,24 @@ func TestValidatePatchFilterBranch(t *testing.T) {
 		{`{"filter":null}`, []wantIssue{{"filter", "type", "filter 必须是对象", "object", "object"}}},
 		{`{"filter":[1]}`, []wantIssue{{"filter", "type", "filter 必须是对象", "object", "array"}}},
 		{`{"filter":{"nope":1,"reload":"yes"}}`, []wantIssue{
-			{"filter.nope", "unknown-key", "filter 只支持 reload / path", "reload / path", "nope"},
+			{"filter.nope", "unknown-key", "filter 只支持 reload", "reload", "nope"},
 			{"filter.reload", "type", "必须是布尔", "boolean", "string"},
 		}},
-		{`{"filter":{"path":5}}`, []wantIssue{{"filter.path", "type", "必须是字符串", "danmaku-filter.local.txt", "number"}}},
-		{`{"filter":{"path":""}}`, []wantIssue{{"filter.path", "pattern", hint, "danmaku-filter.local.txt", ""}}},
-		{`{"filter":{"path":"nope.md"}}`, []wantIssue{{"filter.path", "pattern", hint, "danmaku-filter.local.txt", "nope.md"}}},
+		{`{"filter":{"rules":"甲"}}`, []wantIssue{
+			{"filter.rules", "unknown-key", "filter 只支持 reload", "reload", "rules"},
+		}},
 	}
 	for _, c := range cases {
 		assertIssues(t, ValidatePatch(mustParse(t, c.patch), "").Issues, c.want)
 	}
 	for _, ok := range []string{
 		`{"filter":{"reload":true}}`,
-		`{"filter":{"path":"names.private.txt"}}`,
-		`{"filter":{"path":"./ok.txt"}}`,
-		`{"filter":{"path":"sub/names.private.txt"}}`,
+		`{"filter":{"reload":false}}`,
+		`{"filter":{}}`,
 	} {
 		if report := ValidatePatch(mustParse(t, ok), ""); len(report.Issues) != 0 {
 			t.Errorf("%s 不该被拒：%+v", ok, report.Issues)
 		}
-	}
-}
-
-// filter.path 的限域：目录内通过、含 `..` 拒（词法逃逸那一步）、绝对路径也拒；
-// 拒绝理由只给拒因文案，绝不回显解析后的绝对落点。
-func TestValidatePatchFilterConfinement(t *testing.T) {
-	drive := volumeName()
-	outside := drive + "/outside-of-config.txt"
-	dotdot := "../escape.txt"
-
-	report := ValidatePatch(mustParse(t, `{"filter":{"path":"`+dotdot+`"}}`), "")
-	if len(report.Issues) != 1 {
-		t.Fatalf("`..` 段必须被拒，得 %+v", report.Issues)
-	}
-	issue := report.Issues[0]
-	if issue.Path != "filter.path" || issue.Code != "pattern" {
-		t.Errorf("拒绝的 path/code 不符：%+v", issue)
-	}
-	if !strings.Contains(issue.Message, "名单路径越出配置目录：路径含上级目录段") {
-		t.Errorf("拒绝文案没指词法逃逸那一步：%q", issue.Message)
-	}
-	if !strings.Contains(issue.Message, filterPathHint) {
-		t.Errorf("拒绝理由没带上契约声明：%q", issue.Message)
-	}
-	if issue.Expected != filterPathHint {
-		t.Errorf("限域拒绝的 expected 应是声明提示，得 %q", issue.Expected)
-	}
-	// AC-A-53：回显补丁原值而不是解析结果，拒绝文案里不出现绝对路径
-	if issue.Received != dotdot {
-		t.Errorf("received 应回显补丁原值，得 %q", issue.Received)
-	}
-
-	noAnchor := ValidatePatch(mustParse(t, `{"filter":{"path":"`+outside+`"}}`), "")
-	if len(noAnchor.Issues) != 1 {
-		t.Fatalf("目录外的绝对路径必须被拒，得 %+v", noAnchor.Issues)
-	}
-	absIssue := noAnchor.Issues[0]
-	// 现盘上字段表的名单形状 `^[A-Za-z0-9._/-]{1,120}\.txt$` 不吃 `:`，也不吃行首 `/`，
-	// 所以绝对路径先被形状轴挡下（no-anchor 那一步无从触发）；探针（dist/gateway）同此行为。
-	// 形状轴一旦放宽到放行绝对路径，这里立刻改判锚点拒因，不给静默漏检留余地。
-	// no-anchor / outside-config-dir 两条拒因本身在 TestLoadFilterListConfinement 里钉死。
-	shapeOK := matchPattern(leafField("filter", "path").Pattern, outside)
-	if !shapeOK {
-		if absIssue.Code != "pattern" || absIssue.Message != filterPathHint {
-			t.Errorf("绝对路径应先吃形状拒因：%+v", absIssue)
-		}
-		if absIssue.Received != outside {
-			t.Errorf("received 应回显补丁原值，得 %q", absIssue.Received)
-		}
-	} else {
-		if !strings.Contains(absIssue.Message,
-			"名单路径越出配置目录：未提供配置目录锚点，绝对路径无从判定落点") {
-			t.Errorf("无锚点的绝对路径应给 no-anchor，得 %+v", absIssue)
-		}
-	}
-	anchored := ValidatePatch(mustParse(t, `{"filter":{"path":"`+outside+`"}}`), "anywhere/config")
-	if len(anchored.Issues) != 1 {
-		t.Fatalf("带锚点的目录外路径必须被拒，得 %+v", anchored.Issues)
-	}
-	if shapeOK && !strings.Contains(anchored.Issues[0].Message,
-		"名单路径越出配置目录：解析后落在配置目录之外") {
-		t.Errorf("带锚点的目录外路径应给落点拒因，得 %+v", anchored.Issues)
 	}
 }
 
@@ -267,8 +199,8 @@ func TestApplyPatchRestartSource(t *testing.T) {
 		{`{"feed":{"opsBuffer":60}}`, []string{"feed.opsBuffer"}, false},
 		{`{"source":{"enhancer":{"enabled":true}}}`, []string{"source.enhancer.enabled"}, false},
 		{`{"source":{"enhancer":{"ackRisk":true}}}`, []string{"source.enhancer.ackRisk"}, false},
-		{`{"filter":{"path":"names.private.txt"}}`, []string{"filter.path"}, false},
 		{`{"filter":{"reload":true}}`, []string{}, false},
+		{`{"filter":{"reload":false}}`, []string{}, false},
 		// 同值补丁不谎报变化，也就不触发重放
 		{`{"audio":{"volume":0.4}}`, []string{}, false},
 		{`{"thresholds":{"giftCoin":5000}}`, []string{}, false},
@@ -332,24 +264,17 @@ func TestApplyPatchCopiesBase(t *testing.T) {
 	}
 }
 
-func TestApplyPatchFilterPathStaysRawAndRefusedKeepsOld(t *testing.T) {
+func TestApplyPatchFilterRulesRejectedKeepsBase(t *testing.T) {
 	original := base()
-	moved := ApplyPatch(original, mustParse(t, `{"filter":{"path":"names.private.txt","reload":true}}`), "")
-	if !moved.OK || moved.Effective.FilterPath != "names.private.txt" {
-		t.Fatalf("换名单没落到生效值上：%+v", moved)
+	blocked := ApplyPatch(original, mustParse(t, `{"filter":{"rules":"甲"}}`), "")
+	if blocked.OK || blocked.Effective != nil {
+		t.Fatalf("filter.rules 不可热改，必须按未知键拒绝：%+v", blocked)
 	}
-	if moved.Effective == original {
-		t.Error("生效值应是新对象")
-	}
-	if original.FilterPath != "danmaku-filter.local.txt" {
-		t.Error("入参被就地改写")
-	}
-	blocked := ApplyPatch(original, mustParse(t, `{"filter":{"path":"../escape.txt"}}`), "")
-	if blocked.OK {
-		t.Fatal("越界名单路径必须被拒")
-	}
-	if original.FilterPath != "danmaku-filter.local.txt" {
-		t.Errorf("被拒的补丁改动了生效路径：%q", original.FilterPath)
+	assertIssues(t, blocked.Issues, []wantIssue{{
+		"filter.rules", "unknown-key", "filter 只支持 reload", "reload", "rules",
+	}})
+	if original.Volume != 0.4 || original.MaxItems != 8 {
+		t.Errorf("被拒的补丁改动了生效值：%+v", original)
 	}
 }
 
@@ -358,7 +283,7 @@ func TestEffectiveViewKeyOrder(t *testing.T) {
 	e.Volume = 0.75
 	e.GiftCoin = 8001
 	view := EffectiveView(e)
-	wantTop := []string{"source", "thresholds", "audio", "feed", "filter"}
+	wantTop := []string{"source", "thresholds", "audio", "feed"}
 	if strings.Join(view.Keys(), ",") != strings.Join(wantTop, ",") {
 		t.Errorf("顶层键序不符：%v（期望顺序比对，不是集合比对）", view.Keys())
 	}
@@ -380,14 +305,11 @@ func TestEffectiveViewKeyOrder(t *testing.T) {
 	if got := view.Get("thresholds").Obj.Keys(); strings.Join(got, ",") != "giftCoin" {
 		t.Errorf("thresholds 键序不符：%v", got)
 	}
-	if got := view.Get("filter").Obj.Keys(); strings.Join(got, ",") != "path" {
-		t.Errorf("filter 键序不符：%v", got)
+	if view.Has("filter") || strings.Contains(contract.Encode(view), "filter") {
+		t.Errorf("投影不得带 filter（rules 原文不入状态端点与快照，DEC-85）：%s", contract.Encode(view))
 	}
 	if view.Get("audio").Obj.Get("volume").Num != 0.75 || view.Get("thresholds").Obj.Get("giftCoin").Num != 8001 {
 		t.Errorf("投影值不符：%s", contract.Encode(view))
-	}
-	if view.Get("filter").Obj.Get("path").Str != "danmaku-filter.local.txt" {
-		t.Error("投影没带名单路径")
 	}
 	// 投影里不出现扁平字段名（快照与状态端点吃的是契约分段形状）
 	if view.Has("volume") || view.Has("audioEnabled") || view.Has("giftCoin") {
@@ -405,24 +327,16 @@ func TestEffectiveFromConfigDefaults(t *testing.T) {
 		e.Enhancer.Enabled || e.Enhancer.AckRisk {
 		t.Errorf("出厂默认不符：%+v", e)
 	}
-	if Defaults().FilterPath != "" {
-		t.Error("Defaults() 不该凭空造名单路径")
-	}
 	config, err := contract.Parse(contract.Encode(contract.ExampleConfigObject()))
 	if err != nil {
 		t.Fatalf("示例配置解析失败：%v", err)
 	}
-	// 名单路径入参只验「随参数走」这一条，不写死宿主绝对路径
-	filterFile := filepath.Join("data", "names.private.txt")
-	fromExample := EffectiveFromConfig(config.ObjOrNil(), filterFile)
+	fromExample := EffectiveFromConfig(config.ObjOrNil())
 	if fromExample.GiftCoin != float64(contract.DefaultGiftCoin) || fromExample.MaxItems != 8 ||
 		fromExample.Volume != 0.4 || !fromExample.AudioEnabled || fromExample.Active != "stub" {
 		t.Errorf("从示例配置派生不符：%+v", fromExample)
 	}
-	if fromExample.FilterPath != filterFile {
-		t.Error("名单路径没随参数走")
-	}
-	if EffectiveFromConfig(contract.NewObject(), "f.txt").Active != "stub" {
+	if EffectiveFromConfig(contract.NewObject()).Active != "stub" {
 		t.Error("空配置应全部回落出厂默认")
 	}
 }

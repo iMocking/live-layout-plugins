@@ -3,10 +3,8 @@
 //
 // 分层（规格 §1.2）：本包只允许 import contract / paths / redact，且不得被 contract、paths 反向引用。
 //
-// 名单路径的限域（confineFilterPath / FILTER_RULE_MAX_CHARS）在 TS 侧虽住在本文件，
-// 但规格 §1.2 的依赖表里没有 `persist → runtimecfg` 这条边，因此那段纯路径逻辑已落到
-// internal/paths/confine.go（paths.ConfineFilterPath / paths.FilterRuleMaxChars）。
-// 本包只调用它，不再实现第二份判定；下面的 FilterRuleMaxChars 只是同值别名（唯一来源仍在 paths）。
+// 单条规则上限 FilterRuleMaxChars（唯一来源 paths.FilterRuleMaxChars，DEC-51 / DEC-85）：
+// 本包只具名转出，不再实现第二份数字。名单正文内联在 config.local.yaml 的 filter.rules（DEC-85）。
 //
 // 取值范围一律从共享包的字段表读（contract.OverlayConfigFields），不在这里重写数字：
 // 阈值上限改一处就同时生效于配置校验与热加载校验，避免两套真相。
@@ -46,8 +44,6 @@ type Effective struct {
 	MaxItems     float64
 	OpsBuffer    float64
 	Enhancer     EnhancerSwitches
-	// FilterPath 是名单文件路径（出厂默认下来自 paths.FilterFile，绝对）。
-	FilterPath string
 }
 
 // Clone 复刻 TS 的 `{ ...base, enhancer: { ...base.enhancer } }`：嵌套的 enhancer 也要拷一份，
@@ -61,14 +57,14 @@ func (e *Effective) Clone() *Effective {
 	return &out
 }
 
-// Defaults 给出厂默认（缺配置时也要能演示，REQ-27）；名单路径留空，由调用方按 paths 填。
-func Defaults() *Effective { return EffectiveFromConfig(nil, "") }
+// Defaults 给出厂默认（缺配置时也要能演示，REQ-27）。
+func Defaults() *Effective { return EffectiveFromConfig(nil) }
 
 // EffectiveFromConfig 从落盘配置得到运行期有效值（缺配置时用出厂默认，REQ-27）。
 //
 // config 为 nil 对应 TS 的 `undefined`。逐字段只在「键存在且形制对」时取值，
 // 与 TS 的 `??` 在已通过 validateOverlayConfig 的配置上等价（合法配置里不会出现 null 或错型）。
-func EffectiveFromConfig(config *contract.Object, filterFile string) *Effective {
+func EffectiveFromConfig(config *contract.Object) *Effective {
 	e := &Effective{
 		Active:       "stub",
 		Seed:         0,
@@ -78,7 +74,6 @@ func EffectiveFromConfig(config *contract.Object, filterFile string) *Effective 
 		MaxItems:     8,
 		OpsBuffer:    200,
 		Enhancer:     EnhancerSwitches{Enabled: false, AckRisk: false},
-		FilterPath:   filterFile,
 	}
 	if config == nil {
 		return e
@@ -122,7 +117,8 @@ func EffectiveFromConfig(config *contract.Object, filterFile string) *Effective 
 // EffectiveView 是生效值的脱敏投影（session.snapshot 的 config 扩展字段与状态端点共用）。
 //
 // 键序是契约：source{active,seed,enhancer{enabled,ackRisk}} / thresholds{giftCoin} /
-// audio{volume,enabled} / feed{maxItems,opsBuffer} / filter{path}，逐字照 TS 的对象字面量。
+// audio{volume,enabled} / feed{maxItems,opsBuffer}，逐字照 TS 的对象字面量。
+// 不列 filter：rules 原文绝不进状态端点或快照投影（REQ-34 / DEC-85），名单状态只走 /status.filter。
 func EffectiveView(e *Effective) *contract.Object {
 	if e == nil {
 		// TS 侧传 undefined 会抛 TypeError；Go 侧不留 panic 面，回一份空投影。
@@ -137,7 +133,6 @@ func EffectiveView(e *Effective) *contract.Object {
 		"thresholds", contract.ObjectOf("giftCoin", contract.Num(e.GiftCoin)),
 		"audio", contract.ObjectOf("volume", contract.Num(e.Volume), "enabled", e.AudioEnabled),
 		"feed", contract.ObjectOf("maxItems", contract.Num(e.MaxItems), "opsBuffer", contract.Num(e.OpsBuffer)),
-		"filter", contract.ObjectOf("path", e.FilterPath),
 	)
 }
 
@@ -402,20 +397,11 @@ type ValidateReport struct {
 // Objects 给出线上形制的 issue 序列（键序固定）。
 func (r *ValidateReport) Objects() []*contract.Object { return IssueObjects(r.Issues) }
 
-// filterPathHint 取字段表里名单路径的声明提示（唯一真相在共享包字段表，这里只读不重写）。
-var filterPathHint = func() string {
-	field := leafField("filter", "path")
-	if field == nil || field.PatternHint == "" {
-		return "以 .txt 结尾的相对路径"
-	}
-	return field.PatternHint
-}()
-
 // ValidatePatch 校验入站补丁：未知键与非法值都给字段级错误名（DEC-22 的代价项）。
 //
 // raw 对应 TS 的 `unknown`（非对象补丁要在 path="patch" 上给一条 type issue，
-// 所以这里收 *contract.Value 而不是 *contract.Object）。configDir 是限域锚点，
-// 空串对应 TS 的「未传」——那时只做词法判定（规格 §4.4）。
+// 所以这里收 *contract.Value 而不是 *contract.Object）。configDir 保留为签名位
+// （YAML-2 退役路径限域后不再参与判定，调用方仍按原形参传入）。
 func ValidatePatch(raw *contract.Value, configDir string) *ValidateReport {
 	issues := []contract.Issue{}
 	if raw == nil || raw.Kind != contract.KindObject {
@@ -453,8 +439,9 @@ func ValidatePatch(raw *contract.Value, configDir string) *ValidateReport {
 	return &ValidateReport{Issues: issues, Leaves: leaves}
 }
 
-// validateFilterBranch 是 filter 分支的形状校验 + 限域判定（REQ-46 / DEC-37 / AC-A-53）。
+// validateFilterBranch 是 filter 分支的形状校验：只接受 reload 布尔（DEC-85）。
 func validateFilterBranch(f *contract.Value, configDir string) []contract.Issue {
+	_ = configDir // 路径限域已退役：保留形参以对齐调用面
 	issues := []contract.Issue{}
 	if f == nil || f.Kind != contract.KindObject {
 		received := jsTypeName(f)
@@ -465,37 +452,14 @@ func validateFilterBranch(f *contract.Value, configDir string) []contract.Issue 
 	}
 	obj := f.Obj
 	for _, key := range obj.Keys() {
-		if key != "reload" && key != "path" {
+		if key != "reload" {
 			issues = append(issues, mkIssue(
-				"filter."+key, "unknown-key", "filter 只支持 reload / path", "reload / path", key))
+				"filter."+key, "unknown-key", "filter 只支持 reload", "reload", key))
 		}
 	}
 	if obj.Has("reload") && !obj.Get("reload").IsBool() {
 		issues = append(issues, mkIssue(
 			"filter.reload", "type", "必须是布尔", "boolean", jsTypeName(obj.Get("reload"))))
-	}
-	if obj.Has("path") {
-		// 形状判定复用同一份声明（REQ-46）：checkLeaf 从字段表读 type / pattern / patternHint，
-		// 不在这里重写长度或正则 —— 重写就是 DEC-37 被拒项③（热改分支私有正则）。
-		if shape := checkLeaf([]string{"filter", "path"}, obj.Get("path")); shape != nil {
-			issues = append(issues, *shape)
-			return issues
-		}
-		value, _ := obj.Get("path").Text()
-		confined := paths.ConfineFilterPath(value, configDir)
-		if !confined.OK {
-			reason := confined.Reason
-			if reason == "" {
-				reason = "越界"
-			}
-			issues = append(issues, mkIssue(
-				"filter.path", "pattern",
-				"名单路径越出配置目录："+reason+"（"+filterPathHint+"）",
-				filterPathHint,
-				// 回显补丁原值而不是解析结果：AC-A-53 要求拒绝文案里不出现绝对路径
-				contract.JsString(obj.Get("path")),
-			))
-		}
 	}
 	return issues
 }
@@ -562,18 +526,6 @@ func ApplyPatch(base *Effective, raw *contract.Value, configDir string) *PatchRe
 			changed = append(changed, leaf.Label)
 		}
 	}
-	if raw != nil && raw.Kind == contract.KindObject {
-		filterPatch := raw.Obj.Get("filter").ObjOrNil()
-		if filterPatch != nil && filterPatch.Has("path") {
-			// 走到这里说明 filter.path 已过声明式形状校验 + 限域判定（ValidatePatch 里，先于任何写入）：
-			// 被拒的补丁在上面的 issues 就返回了，Effective.FilterPath 不会被换成越界值
-			// ——「拒时配置不变」靠的是这个先后顺序，不是靠后面再回滚。
-			if v, ok := filterPatch.Get("path").Text(); ok {
-				effective.FilterPath = v
-				changed = append(changed, "filter.path")
-			}
-		}
-	}
 	restart := false
 	for _, p := range changed {
 		if p == "source.active" || p == "source.seed" || p == "thresholds.giftCoin" {
@@ -633,10 +585,6 @@ func assignTarget(e *Effective, target []string, value *contract.Value) {
 		if value.IsFiniteNumber() {
 			e.OpsBuffer = value.Num
 		}
-	case "filterPath":
-		if value.IsString() {
-			e.FilterPath = value.Str
-		}
 	}
 }
 
@@ -671,8 +619,6 @@ func readTarget(e *Effective, target []string) *contract.Value {
 		return contract.Num(e.MaxItems)
 	case "opsBuffer":
 		return contract.Num(e.OpsBuffer)
-	case "filterPath":
-		return contract.Str(e.FilterPath)
 	}
 	return contract.Missing()
 }

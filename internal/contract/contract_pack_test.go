@@ -120,7 +120,6 @@ type contractPack struct {
 		Files struct {
 			ConfigBaseFile  string `json:"configBaseFile"`
 			ConfigLocalFile string `json:"configLocalFile"`
-			FilterFile      string `json:"filterFile"`
 			RundownFile     string `json:"rundownFile"`
 		} `json:"files"`
 	} `json:"persist"`

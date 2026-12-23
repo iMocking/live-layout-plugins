@@ -229,7 +229,6 @@ test("本机忽略文件不进扫描面：本地密钥 / 名单 / 数据 / 日�
   const localFiles = [
     "config/config.local.yaml",
     "config/extra.local.yaml",
-    "config/danmaku-filter.local.txt",
     "config/extra.local.jsonc",
     "config/backup.local.bak",
     "data/rundown.local.json",
@@ -249,9 +248,14 @@ test("本机忽略文件不进扫描面：本地密钥 / 名单 / 数据 / 日�
   assert.equal(isLocalOnly(control), false, "示例配置是入库文件，不得被当成本机忽略");
   assert.equal(isLocalOnly("src/local.ts"), false, "后缀不是 .local.* 的源码不受影响");
   assert.equal(isLocalOnly("data-format.ts"), false, "目录名按整段匹配，不是前缀匹配");
+  assert.equal(
+    isLocalOnly("config/notes.local.txt"),
+    false,
+    "*.local.txt 已无对应文件（DEC-85），不再享受本机忽略",
+  );
 
   const { findings, scanned, excluded, skippedLocal } = scanRepo({ root });
-  const candidateLocal = localFiles.filter((rel) => /\.(?:json|jsonc|yaml|txt)$/.test(rel));
+  const candidateLocal = localFiles.filter((rel) => /\.(?:json|jsonc|yaml)$/.test(rel));
   assert.deepEqual([...skippedLocal].sort(), [...candidateLocal].sort());
   assert.deepEqual(
     scanned.map((f) => f.rel).sort(),

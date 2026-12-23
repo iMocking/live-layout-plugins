@@ -113,7 +113,6 @@ func TestGatewayPathsDerivesFromRepoRootAndHonorsOverrides(t *testing.T) {
 		{"DataDir", p.DataDir, filepath.Join(root, "data")},
 		{"ConfigBaseFile", p.ConfigBaseFile, filepath.Join(root, "config", "config.yaml")},
 		{"ConfigLocalFile", p.ConfigLocalFile, filepath.Join(root, "config", "config.local.yaml")},
-		{"FilterFile", p.FilterFile, filepath.Join(root, "config", "danmaku-filter.local.txt")},
 		{"RundownFile", p.RundownFile, filepath.Join(root, "data", "rundown.local.json")},
 	} {
 		if pair.got != pair.want {
@@ -141,7 +140,7 @@ func TestGatewayPathsDerivesFromRepoRootAndHonorsOverrides(t *testing.T) {
 	if contract.ConfigBaseFileName != "config.yaml" || contract.ConfigLocalFileName != "config.local.yaml" {
 		t.Errorf("契约层的配置文件名变了：%q / %q", contract.ConfigBaseFileName, contract.ConfigLocalFileName)
 	}
-	for _, f := range []string{p.ConfigLocalFile, p.FilterFile, p.RundownFile} {
+	for _, f := range []string{p.ConfigLocalFile, p.RundownFile} {
 		if !strings.Contains(filepath.Base(f), ".local.") {
 			t.Errorf("本机清单形制漂移：%q", f)
 		}

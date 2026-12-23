@@ -102,6 +102,7 @@ test("类型不对：type 错误名指向字段本身，不是一坨 JSON 文本
   expectOne((raw) => (raw.audio.enabled = "true"), "audio.enabled", "type");
   expectOne((raw) => (raw.audio.volume = "loud"), "audio.volume", "type");
   expectOne((raw) => (raw.room = "primary"), "room", "type");
+  expectOne((raw) => (raw.filter.rules = 42), "filter.rules", "type");
   expectOne((raw) => (raw.source.enhancer = true), "source.enhancer", "type");
   expectOne((raw) => (raw.thresholds = 0), "thresholds", "type");
 });
@@ -146,7 +147,6 @@ test("常量位：画布与安全区比例固定，改了就报 const", () => {
 test("格式：房间标识必须写引用名，写成真值形态一律被 pattern 拒掉", () => {
   expectOne((raw) => (raw.room.idRef = "Primary Room"), "room.idRef", "pattern");
   expectOne((raw) => (raw.room.codeRef = "9fd0"), "room.codeRef", "pattern");
-  expectOne((raw) => (raw.filter.path = "notes.md"), "filter.path", "pattern");
   // 传输端点只允许环回地址（REQ-21）
   expectOne(
     (raw) => (raw.transport.gateway = "wss://live.example.com/ws"),

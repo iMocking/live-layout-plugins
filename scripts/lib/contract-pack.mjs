@@ -847,7 +847,6 @@ function persistFamily() {
     files: {
       configBaseFile: "config.yaml",
       configLocalFile: "config.local.yaml",
-      filterFile: "danmaku-filter.local.txt",
       rundownFile: "rundown.local.json",
       dirs: { config: "config", data: "data" },
       namingRule:
@@ -870,7 +869,7 @@ function persistFamily() {
       rundownTextMaxChars: 200,
       rundownMaxBytes: kib(64 * 1024, "整份当日计划"),
       filterLineMaxChars: 120,
-      filterFileMaxBytes: kib(256 * 1024, "名单文件整体"),
+      filterRulesMaxBytes: kib(256 * 1024, "filter.rules 文本整体"),
       singleSourceNote: "上界只允许一处定义（TS 的 PERSIST_LIMITS / Go 的 PersistLimits）",
     },
     reasonCodes: {
@@ -893,23 +892,21 @@ function persistFamily() {
         "line-empty",
         "line-chars",
         "line-too-long",
-        "path-outside",
         "read-failed",
-        "file-too-large",
+        "rules-too-large",
         "dir-unavailable",
         "backup-failed",
         "write-failed",
         "replace-failed",
       ],
-      confinement: ["outside-config-dir", "no-anchor"],
       filterParse: ["control-char", "too-long"],
       note: "reasonCode 是线上字段（状态端点与回执帧都带），逐值对齐；`detail` 属文案轴",
     },
     behaviors: [
       "缺文件不是错误：空文档 + exists=false（REQ-27 的「失败是状态，不是异常」）",
       "形状不符的整份文档退化为空文档，绝不抛",
-      "追加行前先读原文（保留换行形制），写完原子替换",
-      "限域两层缺一层都不闭合：形状（pattern）+ 解析落点（lexical / realpath）",
+      "追加行时把生效规则整体物化写回 config.local.yaml 的 filter.rules（YAML 字面块），原子替换并留副本",
+      "路径限域已随 DEC-85 退役：名单正文内联，写目标只来自 config.local.yaml",
     ],
   };
 }

@@ -3,9 +3,9 @@
 // 网关此前**只有读盘**（`paths.ts` 的 `readJsonFile`、`runtime-config.ts` 的 `loadFilterList`），
 // `config.apply` 只改运行期有效值。本包是第一条写通道，因此把 T-2b.2 的四条纪律一次性立住：
 //
-//  1. **路径不由请求体指定**：写目标只来自 `gatewayPaths()` 的派生字段（`dataDir` /
-//     `rundownFile`）与当前生效的 `effective.filterPath`；上行的 `rundown.save` /
-//     `filter.append` 载荷里没有路径字段（DEC-51 第 1 / 3 项）。
+//  1. **路径不由请求体指定**：写目标只来自 `gatewayPaths()` 的派生字段（`configLocalFile` /
+//     `rundownFile`）；上行的 `rundown.save` / `filter.append` 载荷里没有路径字段
+//     （DEC-51 第 1 / 3 项）。名单内联在 config.local.yaml 的 filter.rules（DEC-85）。
 //  2. **临时文件 + 原子改名**：先写同目录的临时件，再 `renameSync` 替换目标 —— 强杀进程
 //     留下的要么是旧内容、要么是新内容，不会是半份 JSON（REQ-28 的「异常退出后恢复到上一次
 //     保存状态」）。
@@ -52,7 +52,7 @@ import (
  *     这一条只兜「整数万条」那种把网关内存吃掉的形状。
  *   - `filterLineMaxChars`：取 `runtime-config.ts` 的 `FILTER_RULE_MAX_CHARS`（装载侧同一条
  *     规则）。写得进去却被装载侧静默跳过的行，比写不进去更难排障。
- *   - `filterFileMaxBytes = 256 * 1024`：与网关单帧上限 `DEFAULT_MAX_PAYLOAD` 同量级；
+ *   - `filterRulesMaxBytes = 256 * 1024`：与网关单帧上限 `DEFAULT_MAX_PAYLOAD` 同量级；
  *     名单再大，逐行匹配发生在每条弹幕的渲染路径上，代价先于「装不下」出现。
  * ------------------------------------------------------------------ */
 
@@ -62,7 +62,7 @@ type Limits struct {
 	RundownTextMaxChars int
 	RundownMaxBytes     int
 	FilterLineMaxChars  int
-	FilterFileMaxBytes  int
+	FilterRulesMaxBytes int
 }
 
 // PersistLimits 是本包唯一的上界来源（DEC-51 第 6 项）。
@@ -71,7 +71,7 @@ var PersistLimits = Limits{
 	RundownTextMaxChars: 200,
 	RundownMaxBytes:     64 * 1024,
 	FilterLineMaxChars:  paths.FilterRuleMaxChars,
-	FilterFileMaxBytes:  256 * 1024,
+	FilterRulesMaxBytes: 256 * 1024,
 }
 
 // RundownDoc 是磁盘真相（下行 `rundown.state` 去掉原因码就是它）。
@@ -109,7 +109,7 @@ var tempSeq struct {
 // 于是 `local === base` 成立、落进追加分支，把 `x.local.bak` 写成 `x.local.bak.local.bak`——
 // 第二次备份就会改名而不是覆盖，副本数随写盘次数增长。判据用 `endsWith`，不用相等比较。
 // 副作用实测：目标本身就是副本名时 `backup === file`，`writeAtomic` 那次自拷贝在本机
-// （Windows / Node 24）是无损 no-op；仓内路径只出自 `gatewayPaths()`（`*.local.json` / `*.local.txt`），
+// （Windows / Node 24）是无损 no-op；仓内路径只出自 `gatewayPaths()`（`*.local.json` / `*.local.yaml`），
 // 没有这种目标，所以不改写侧的副本语义。
 func BackupPathFor(file string) string {
 	base := filepath.Base(file)
@@ -128,7 +128,7 @@ var localExtRe = regexp.MustCompile(`(?i)\.local\.[A-Za-z0-9]{1,8}$`)
 
 // tempPathFor 是临时件名。
 //
-// 临时件名：隐藏点开头 + 进程号 + 递增序 + 与目标同词尾（`*.local.json` / `*.local.txt`），
+// 临时件名：隐藏点开头 + 进程号 + 递增序 + 与目标同词尾（`*.local.json` / `*.local.yaml`），
 // 于是崩溃留下的残迹同样落在既有忽略规则里。同进程内的递增序让并发调用不会互踩同一个临时件。
 func tempPathFor(file string) string {
 	base := filepath.Base(file)

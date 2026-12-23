@@ -21,7 +21,6 @@ type Paths struct {
 	ConfigDir       string
 	ConfigBaseFile  string
 	ConfigLocalFile string
-	FilterFile      string
 	DataDir         string
 	RundownFile     string
 }
@@ -32,9 +31,18 @@ type Overrides struct {
 	ConfigDir       string
 	ConfigBaseFile  string
 	ConfigLocalFile string
-	FilterFile      string
 	DataDir         string
 	RundownFile     string
+}
+
+// FilterRuleMaxChars 是单条规则的正文上限（**唯一来源**）：
+// 装载侧把超长行记为 parseErrors 并跳过（DEC-85）。
+const FilterRuleMaxChars = 120
+
+// FileExists 是「在盘且可 stat」。
+func FileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
 }
 
 // FindRepoRoot 向上找带 workspaces 字段的 package.json —— 不依赖固定的相对深度。
@@ -107,7 +115,6 @@ func GatewayPaths(o Overrides) Paths {
 		DataDir:         dataDir,
 		ConfigBaseFile:  filepath.Join(configDir, contract.ConfigBaseFileName),
 		ConfigLocalFile: filepath.Join(configDir, contract.ConfigLocalFileName),
-		FilterFile:      filepath.Join(configDir, "danmaku-filter.local.txt"),
 		RundownFile:     filepath.Join(dataDir, "rundown.local.json"),
 	}
 	if o.ConfigBaseFile != "" {
@@ -115,9 +122,6 @@ func GatewayPaths(o Overrides) Paths {
 	}
 	if o.ConfigLocalFile != "" {
 		p.ConfigLocalFile = o.ConfigLocalFile
-	}
-	if o.FilterFile != "" {
-		p.FilterFile = o.FilterFile
 	}
 	if o.RundownFile != "" {
 		p.RundownFile = o.RundownFile

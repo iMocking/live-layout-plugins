@@ -41,7 +41,7 @@ const (
 	CommandLineBudget = 150
 )
 
-// IsWindows 是本包按平台分叉的判据（与 internal/paths/confine.go 同一口径）。
+// IsWindows 是本包按平台分叉的判据。
 func IsWindows() bool { return runtime.GOOS == "windows" }
 
 // Target 是「要探哪枚端口」。

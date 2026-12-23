@@ -34,14 +34,12 @@ const (
 )
 
 const (
-	refPattern     = `^[a-z][a-z0-9_-]{0,31}$`
-	refHint        = "引用名（小写字母开头的短名），不是房间号或身份码本身"
-	filterPathPat  = `^[A-Za-z0-9._/-]{1,120}\.txt$`
-	filterPathHint = "以 .txt 结尾的相对路径，例如 danmaku-filter.local.txt"
-	gatewayPat     = `^ws://127\.0\.0\.1:[0-9]{2,5}$`
-	gatewayHint    = "ws://127.0.0.1:<port>"
-	devServerPat   = `^http://127\.0\.0\.1:[0-9]{2,5}$`
-	devServerHint  = "http://127.0.0.1:<port>"
+	refPattern    = `^[a-z][a-z0-9_-]{0,31}$`
+	refHint       = "引用名（小写字母开头的短名），不是房间号或身份码本身"
+	gatewayPat    = `^ws://127\.0\.0\.1:[0-9]{2,5}$`
+	gatewayHint   = "ws://127.0.0.1:<port>"
+	devServerPat  = `^http://127\.0\.0\.1:[0-9]{2,5}$`
+	devServerHint = "http://127.0.0.1:<port>"
 )
 
 // FieldKind 是字段表支持的种类。
@@ -181,13 +179,11 @@ var OverlayConfigFields = []NamedField{
 			Example: Int(200),
 		}),
 	)),
-	named("filter", object("不上屏名单（REQ-17）；文件本身是 gitignore 的本机文件",
-		named("path", &ConfigField{
-			Kind:        FkString,
-			Doc:         "名单文件路径（相对 config/），每行一条规则、支持 # 注释、热加载",
-			Pattern:     filterPathPat,
-			PatternHint: filterPathHint,
-			Example:     Str("danmaku-filter.local.txt"),
+	named("filter", object("不上屏名单（REQ-17 / DEC-85）；内联在本机覆盖配置 config.local.yaml 的 filter.rules",
+		named("rules", &ConfigField{
+			Kind:    FkString,
+			Doc:     "多行文本，每行一条规则；空行忽略、以 # 开头的行是注释；含控制字符或超过 120 字符的行计入 parseErrors 并跳过。写在 config/config.local.yaml 的 filter.rules（YAML 块 `|`）；filter.append 追加时会把生效规则整体物化写回本机覆盖",
+			Example: Str(""),
 		}),
 	)),
 	named("transport", object("传输端点（DEC-18 / DEC-23）；联调地址由配置注入而不是代码常量（REQ-30）",

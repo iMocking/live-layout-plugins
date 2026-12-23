@@ -1,14 +1,13 @@
-// 名单追加（对应 apps/gateway/src/persist.ts 的 appendFilterLine，DEC-51 第 3 项）
+// 名单追加的计划段（DEC-51 第 3 项 / DEC-85）：校验入站行、拼出新的 filter.rules 正文并
+// 检查整份规则文本的字节上界；YAML 节点读写与原子写由 transport 层编排。
 package persist
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 
 	"github.com/iMocking/live-layout-plugins/internal/contract"
-	"github.com/iMocking/live-layout-plugins/internal/paths"
 )
 
 // 与 `parseFilterList()` 同一类禁字符（制表符按既有装载放行）。
@@ -23,75 +22,57 @@ type AppendResult struct {
 	Bytes      int
 	Created    bool
 	Backup     string
-	ReasonCode string // line-shape / line-empty / line-chars / line-too-long / path-outside / read-failed / file-too-large + 写盘四枚
+	ReasonCode string // line-shape / line-empty / line-chars / line-too-long / read-failed / rules-too-large + 写盘四枚
 	Detail     string
 }
 
-// AppendFilterLine 往**当前生效**的名单文件追加一行。载荷只有行内容，没有路径参数（DEC-51 第 3 项）：
-// 目标由调用方给（`effective.filterPath`），这里仍现算一遍限域 —— 初始值来自配置文件
-// 而不是热改补丁，那条路没经过 `validatePatch`，不重算就是「写盘侧比读盘侧宽松」。
+// FilterAppendPlan 是「校验行 + 物化新规则正文 + 字节上界」的结果。
+type FilterAppendPlan struct {
+	OK         bool
+	Line       string
+	NextRules  string
+	Bytes      int
+	ReasonCode string
+	Detail     string
+}
+
+// FilterReadFailed 把写回前的本地覆盖配置读/解析失败落成 read-failed 结果（detail 由调用方给短句）。
+func FilterReadFailed(detail string) AppendResult {
+	return AppendResult{ReasonCode: "read-failed", Detail: detail}
+}
+
+// PlanFilterAppend 校验入站行，并把**当前生效**规则正文整体物化为「旧规则 + 新行」：
+// 深合并里字符串是整体替换，不物化就会把模板/旧覆盖里的规则一起丢掉（DEC-85）。
 //
 // 拒绝只报数值（长度 / 字节），永不回显行内容 —— 行内容就是弹幕关键词，常常是观众昵称。
-func AppendFilterLine(path string, raw *contract.Value, configDir string) AppendResult {
+func PlanFilterAppend(effectiveRules string, raw *contract.Value) FilterAppendPlan {
 	if raw == nil || !raw.IsString() {
-		return AppendResult{ReasonCode: "line-shape",
+		return FilterAppendPlan{ReasonCode: "line-shape",
 			Detail: "line 不是字符串（收到 " + jsTypeOf(raw) + "）"}
 	}
 	// 换行要先于其它判定：一行里塞 `\n` 等于让一次追加写进两条规则，绕过单条上界
 	if strings.ContainsRune(raw.Str, '\n') || strings.ContainsRune(raw.Str, '\r') ||
 		filterLineForbiddenRe.MatchString(raw.Str) {
-		return AppendResult{ReasonCode: "line-chars", Detail: "行内含换行或控制字符"}
+		return FilterAppendPlan{ReasonCode: "line-chars", Detail: "行内含换行或控制字符"}
 	}
 	line := contract.JsTrim(raw.Str)
 	if contract.JsLen(line) == 0 {
-		return AppendResult{ReasonCode: "line-empty", Detail: "整行空白"}
+		return FilterAppendPlan{ReasonCode: "line-empty", Detail: "整行空白"}
 	}
 	if contract.JsLen(line) > PersistLimits.FilterLineMaxChars {
-		return AppendResult{ReasonCode: "line-too-long",
+		return FilterAppendPlan{ReasonCode: "line-too-long",
 			Detail: fmt.Sprintf("行长 %d 字符，上限 %d",
 				contract.JsLen(line), PersistLimits.FilterLineMaxChars)}
 	}
-	confined := paths.ConfineFilterPath(path, configDir)
-	if !confined.OK || confined.Resolved == "" {
-		// 不回显路径，也不区分「不存在」与「被限域」——装载侧同一条文案（AC-A-53）
-		refusal := confined.Refusal
-		if refusal == "" {
-			refusal = "no-anchor"
-		}
-		return AppendResult{ReasonCode: "path-outside",
-			Detail: "目标名单路径未通过限域判定（" + refusal + "）"}
+	next := effectiveRules
+	if next != "" && !strings.HasSuffix(next, "\n") {
+		next += "\n"
 	}
-	target := confined.Resolved
-	text := ""
-	created := false
-	if paths.FileExists(target) {
-		data, err := os.ReadFile(target)
-		if err != nil {
-			return AppendResult{ReasonCode: "read-failed", Detail: errShort(err)}
-		}
-		text = string(data)
-	} else {
-		created = true
-	}
-	// `created` 只作回报字段：「无名单」是合法态，文件不在就按空表起头，
-	// 目录由 `writeAtomic` 的 `mkdirSync(recursive)` 顺带建出（首行追加 = 建文件）
-	newline := "\n"
-	if strings.Contains(text, "\r\n") {
-		newline = "\r\n"
-	}
-	next := text
-	if contract.JsLen(text) > 0 && !strings.HasSuffix(text, "\n") {
-		next += newline
-	}
-	next += line + newline
+	next += line + "\n"
 	bytes := jsByteLength(next)
-	if bytes > PersistLimits.FilterFileMaxBytes {
-		return AppendResult{ReasonCode: "file-too-large",
-			Detail: fmt.Sprintf("追加后 %d 字节，上限 %d", bytes, PersistLimits.FilterFileMaxBytes)}
+	if bytes > PersistLimits.FilterRulesMaxBytes {
+		return FilterAppendPlan{ReasonCode: "rules-too-large",
+			Detail: fmt.Sprintf("追加后 %d 字节，上限 %d", bytes, PersistLimits.FilterRulesMaxBytes)}
 	}
-	wrote := WriteAtomic(target, next)
-	if !wrote.OK {
-		return AppendResult{ReasonCode: wrote.ReasonCode, Detail: wrote.Detail}
-	}
-	return AppendResult{OK: true, File: target, Bytes: wrote.Bytes, Created: created, Backup: wrote.Backup}
+	return FilterAppendPlan{OK: true, Line: line, NextRules: next, Bytes: bytes}
 }

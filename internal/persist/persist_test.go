@@ -108,7 +108,7 @@ func TestPersistLimitsAreSoleSource(t *testing.T) {
 	if PersistLimits.RundownMaxItems != 200 || PersistLimits.RundownTextMaxChars != 200 {
 		t.Fatalf("清单上界走偏：%+v", PersistLimits)
 	}
-	if PersistLimits.RundownMaxBytes != 64*1024 || PersistLimits.FilterFileMaxBytes != 256*1024 {
+	if PersistLimits.RundownMaxBytes != 64*1024 || PersistLimits.FilterRulesMaxBytes != 256*1024 {
 		t.Fatalf("字节上界走偏：%+v", PersistLimits)
 	}
 	// 名单行长必须与装载侧同一条尺（写得进去却被装载静默跳过比写不进去更难排障）
@@ -134,7 +134,7 @@ func TestEmptyRundownDocShape(t *testing.T) {
 func TestBackupPathForMatchesTS(t *testing.T) {
 	cases := []struct{ file, want string }{
 		{"rundown.local.json", "rundown.local.bak"},
-		{"danmaku-filter.local.txt", "danmaku-filter.local.bak"},
+		{"config.local.yaml", "config.local.bak"},
 		{"x.local.bak", "x.local.bak"},
 		{"x.local.bak.local.bak", "x.local.bak.local.bak"},
 		{"plain.json", "plain.json.local.bak"},
@@ -167,8 +167,8 @@ func TestBackupPathForIdempotentIsTheEndsWithGuard(t *testing.T) {
 		t.Fatalf("副本名不幂等：%q -> %q（副本数会随写盘次数增长）", once, twice)
 	}
 	dir := t.TempDir()
-	nested := filepath.Join(dir, "sub", "danmaku-filter.local.txt")
-	want := filepath.Join(dir, "sub", "danmaku-filter.local.bak")
+	nested := filepath.Join(dir, "sub", "config.local.yaml")
+	want := filepath.Join(dir, "sub", "config.local.bak")
 	if got := BackupPathFor(nested); got != want {
 		t.Fatalf("带目录的副本名走偏：%q，期望 %q", got, want)
 	}
@@ -229,7 +229,7 @@ func TestTempPathForShape(t *testing.T) {
 	if base := filepath.Base(tempPathFor(filepath.Join(dir, "a.local.abcdefghij"))); !strings.HasSuffix(base, ".writing.local.bak") {
 		t.Fatalf("超长词尾应退到 bak：%q", base)
 	}
-	if base := filepath.Base(tempPathFor(filepath.Join(dir, "danmaku-filter.local.txt"))); !strings.HasSuffix(base, ".writing.local.txt") {
+	if base := filepath.Base(tempPathFor(filepath.Join(dir, "config.local.yaml"))); !strings.HasSuffix(base, ".writing.local.yaml") {
 		t.Fatalf("名单临时件应保留 txt 词尾：%q", base)
 	}
 }
@@ -997,218 +997,118 @@ func TestSaveRundownDefaultClockIsWallTime(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// appendFilterLine
+// 名单追加计划（PlanFilterAppend）
 // ---------------------------------------------------------------------------
 
-func TestAppendFilterLineRefusals(t *testing.T) {
-	dir := t.TempDir()
+func TestPlanFilterAppendRefusals(t *testing.T) {
 	cases := []struct {
-		name       string
-		raw        *contract.Value
-		code       string
-		detail     string
-		configDir  string
-		path       string
-		wantNoPath bool
+		name   string
+		raw    *contract.Value
+		code   string
+		detail string
 	}{
-		{"数字", contract.Int(7), "line-shape", "line 不是字符串（收到 number）", dir, "f.local.txt", false},
-		{"null", contract.Null(), "line-shape", "line 不是字符串（收到 object）", dir, "f.local.txt", false},
-		{"缺失", contract.Missing(), "line-shape", "line 不是字符串（收到 undefined）", dir, "f.local.txt", false},
-		{"对象", contract.ObjectValue(contract.NewObject()), "line-shape", "line 不是字符串（收到 object）", dir, "f.local.txt", false},
-		{"数组", contract.Array(), "line-shape", "line 不是字符串（收到 object）", dir, "f.local.txt", false},
-		// 换行 / 控制字符先于空白与长度判定：`\n` 单独一行既不空白也不超长
-		{"含换行", contract.Str("甲\n乙"), "line-chars", "行内含换行或控制字符", dir, "f.local.txt", false},
-		{"含回车", contract.Str("甲\r乙"), "line-chars", "行内含换行或控制字符", dir, "f.local.txt", false},
-		{"只有换行", contract.Str("\n"), "line-chars", "行内含换行或控制字符", dir, "f.local.txt", false},
-		{"NUL", contract.Str("甲\x00乙"), "line-chars", "行内含换行或控制字符", dir, "f.local.txt", false},
-		{"ESC", contract.Str("甲\x1B[0m"), "line-chars", "行内含换行或控制字符", dir, "f.local.txt", false},
-		{"垂直制表", contract.Str("甲\x0B乙"), "line-chars", "行内含换行或控制字符", dir, "f.local.txt", false},
-		{"整行空白", contract.Str("   "), "line-empty", "整行空白", dir, "f.local.txt", false},
-		{"只有制表符", contract.Str("\t"), "line-empty", "整行空白", dir, "f.local.txt", false},
+		{"数字", contract.Int(7), "line-shape", "line 不是字符串（收到 number）"},
+		{"null", contract.Null(), "line-shape", "line 不是字符串（收到 object）"},
+		{"缺失", contract.Missing(), "line-shape", "line 不是字符串（收到 undefined）"},
+		{"对象", contract.ObjectValue(contract.NewObject()), "line-shape", "line 不是字符串（收到 object）"},
+		{"数组", contract.Array(), "line-shape", "line 不是字符串（收到 object）"},
+		// 换行 / 控制字符先于空白与长度判定：换行单独一行既不空白也不超长
+		{"含换行", contract.Str("甲\n乙"), "line-chars", "行内含换行或控制字符"},
+		{"含回车", contract.Str("甲\r乙"), "line-chars", "行内含换行或控制字符"},
+		{"只有换行", contract.Str("\n"), "line-chars", "行内含换行或控制字符"},
+		{"NUL", contract.Str("甲\x00乙"), "line-chars", "行内含换行或控制字符"},
+		{"ESC", contract.Str("甲\x1B[0m"), "line-chars", "行内含换行或控制字符"},
+		{"垂直制表", contract.Str("甲\x0B乙"), "line-chars", "行内含换行或控制字符"},
+		{"整行空白", contract.Str("   "), "line-empty", "整行空白"},
+		{"只有制表符", contract.Str("\t"), "line-empty", "整行空白"},
 		{"超长", contract.Str(repeated("密", PersistLimits.FilterLineMaxChars+1)), "line-too-long",
-			fmt.Sprintf("行长 %d 字符，上限 %d", PersistLimits.FilterLineMaxChars+1, PersistLimits.FilterLineMaxChars),
-			dir, "f.local.txt", false},
+			fmt.Sprintf("行长 %d 字符，上限 %d", PersistLimits.FilterLineMaxChars+1, PersistLimits.FilterLineMaxChars)},
 		{"emoji 按码元计", contract.Str(repeated("😀", PersistLimits.FilterLineMaxChars/2+1)), "line-too-long",
-			fmt.Sprintf("行长 %d 字符，上限 %d", PersistLimits.FilterLineMaxChars+2, PersistLimits.FilterLineMaxChars),
-			dir, "f.local.txt", false},
-		// 限域：被拒与「文件不存在」共用同一句文案，且不回显路径 / 行内容
-		{"上级目录段", contract.Str("私密昵称"), "path-outside",
-			"目标名单路径未通过限域判定（outside-config-dir）", dir, "../escape.local.txt", true},
-		{"配置目录之外", contract.Str("私密昵称"), "path-outside",
-			"目标名单路径未通过限域判定（outside-config-dir）", filepath.Join(dir, "cfg"), dir, true},
-		{"无锚点的绝对路径", contract.Str("私密昵称"), "path-outside",
-			"目标名单路径未通过限域判定（no-anchor）", "", dir, true},
+			fmt.Sprintf("行长 %d 字符，上限 %d", PersistLimits.FilterLineMaxChars+2, PersistLimits.FilterLineMaxChars)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := AppendFilterLine(c.path, c.raw, c.configDir)
+			got := PlanFilterAppend("既有规则\n", c.raw)
 			if got.OK || got.ReasonCode != c.code || got.Detail != c.detail {
 				t.Fatalf("读数不符：got %+v，期望 %s / %s", got, c.code, c.detail)
 			}
-			if c.wantNoPath {
-				if strings.Contains(got.Detail, c.path) || strings.Contains(got.Detail, "私密") {
-					t.Fatalf("detail 回显了路径或行内容：%q", got.Detail)
-				}
-				if strings.ContainsAny(got.Detail, `\/`) {
-					t.Fatalf("detail 漏出路径分隔符：%q", got.Detail)
-				}
+			if got.NextRules != "" {
+				t.Fatalf("被拒的计划不得带出规则正文：%q", got.NextRules)
+			}
+			if strings.Contains(got.Detail, "既有规则") || strings.Contains(got.Detail, "甲") {
+				t.Fatalf("detail 回显了规则或行内容：%q", got.Detail)
 			}
 		})
 	}
 }
 
-func TestAppendFilterLineTabAndDelAreAllowed(t *testing.T) {
-	cfg := filepath.Join(t.TempDir(), "cfg")
-	if err := os.Mkdir(cfg, 0o755); err != nil {
-		t.Fatalf("夹具目录失败：%v", err)
-	}
+func TestPlanFilterAppendTabAndDelAreAllowed(t *testing.T) {
 	// 制表符按既有装载放行；DEL（\x7F）不在禁字符集里
 	for _, line := range []string{"带\t制表", "带\x7f删除符"} {
-		got := AppendFilterLine("probe.local.txt", contract.Str(line), cfg)
-		if !got.OK {
+		got := PlanFilterAppend("", contract.Str(line))
+		if !got.OK || got.NextRules != line+"\n" {
 			t.Fatalf("%q 应放行：%+v", line, got)
 		}
 	}
-	if got := AppendFilterLine("probe.local.txt",
-		contract.Str(repeated("字", PersistLimits.FilterLineMaxChars)), cfg); !got.OK {
+	if got := PlanFilterAppend("", contract.Str(repeated("字", PersistLimits.FilterLineMaxChars))); !got.OK {
 		t.Fatalf("刚好 %d 字符应放行：%+v", PersistLimits.FilterLineMaxChars, got)
 	}
 }
 
-func TestAppendFilterLineCreateAppendAndNewlineSniffing(t *testing.T) {
-	cfg := filepath.Join(t.TempDir(), "cfg")
-	if err := os.Mkdir(cfg, 0o755); err != nil {
-		t.Fatalf("夹具目录失败：%v", err)
+func TestPlanFilterAppendMaterializesEffectiveRules(t *testing.T) {
+	// 首行：从空规则起头
+	first := PlanFilterAppend("", contract.Str("  关键词  "))
+	if !first.OK || first.Line != "关键词" || first.NextRules != "关键词\n" || first.Bytes != jsByteLength("关键词\n") {
+		t.Fatalf("首行物化不符：%+v", first)
 	}
-	first := AppendFilterLine("danmaku-filter.local.txt", contract.Str("  关键词  "), cfg)
-	if !first.OK || !first.Created || first.Backup != "" {
-		t.Fatalf("首行追加 = 建文件：%+v", first)
+	// 旧规则不带换行收尾：补一个分隔符再追加
+	second := PlanFilterAppend("关键词", contract.Str("第二条"))
+	if !second.OK || second.NextRules != "关键词\n第二条\n" {
+		t.Fatalf("不带换行收尾的旧规则物化不符：%q", second.NextRules)
 	}
-	if got := readFixture(t, first.File); got != "关键词\n" {
-		t.Fatalf("首行内容不符：%q", got)
+	// 旧规则已带换行收尾：不重复补分隔符
+	third := PlanFilterAppend("关键词\n第二条\n", contract.Str("第三条"))
+	if !third.OK || third.NextRules != "关键词\n第二条\n第三条\n" {
+		t.Fatalf("带换行收尾的旧规则物化不符：%q", third.NextRules)
 	}
-	if first.Bytes != jsByteLength("关键词\n") {
-		t.Fatalf("字节数按 UTF-8 计：%d", first.Bytes)
+	// 生效规则里的注释 / 空行原样物化（深合并是整体替换，必须写回完整生效文本）
+	fourth := PlanFilterAppend("# 注释\n\n旧规则", contract.Str("新规则"))
+	if !fourth.OK || fourth.NextRules != "# 注释\n\n旧规则\n新规则\n" {
+		t.Fatalf("注释与空行未原样物化：%q", fourth.NextRules)
 	}
-	second := AppendFilterLine("danmaku-filter.local.txt", contract.Str("第二条"), cfg)
-	if !second.OK || second.Created || second.Backup != BackupPathFor(first.File) {
-		t.Fatalf("第二次追加应留副本：%+v", second)
+	if fourth.Bytes != jsByteLength(fourth.NextRules) {
+		t.Fatalf("字节数按 UTF-8 计：%d vs %d", fourth.Bytes, jsByteLength(fourth.NextRules))
 	}
-	if got := readFixture(t, second.File); got != "关键词\n第二条\n" {
-		t.Fatalf("LF 名单追加不符：%q", got)
-	}
-	if got := readFixture(t, second.Backup); got != "关键词\n" {
-		t.Fatalf("副本应是追加前的整份名单：%q", got)
-	}
-
-	// 换行符按在盘内容嗅探（CRLF 名单不能被打断成混合行尾）
-	crlf := filepath.Join(cfg, "crlf.local.txt")
-	writeFixture(t, crlf, "甲\r\n乙")
-	got := AppendFilterLine("crlf.local.txt", contract.Str("丙"), cfg)
-	if !got.OK {
-		t.Fatalf("CRLF 追加被拒：%+v", got)
-	}
-	if text := readFixture(t, got.File); text != "甲\r\n乙\r\n丙\r\n" {
-		t.Fatalf("CRLF 嗅探不符：%q", text)
-	}
-	// 已以换行收尾的文件不再补分隔符
-	tail := filepath.Join(cfg, "tail.local.txt")
-	writeFixture(t, tail, "甲\r\n")
-	if got := AppendFilterLine("tail.local.txt", contract.Str("乙"), cfg); !got.OK {
-		t.Fatalf("收尾名单追加被拒：%+v", got)
-	} else if text := readFixture(t, got.File); text != "甲\r\n乙\r\n" {
-		t.Fatalf("不该重复补分隔符：%q", text)
-	}
-	// 同目录内的相对写法合法（限域不误杀）
-	if got := AppendFilterLine(filepath.Join("sub", "ok.local.txt"), contract.Str("行"), cfg); !got.OK {
-		t.Fatalf("目录内相对路径应放行：%+v", got)
-	}
-	assertNoTempLeftovers(t, cfg)
 }
 
-func TestAppendFilterLineFileByteBoundary(t *testing.T) {
-	cfg := filepath.Join(t.TempDir(), "cfg")
-	if err := os.Mkdir(cfg, 0o755); err != nil {
-		t.Fatalf("夹具目录失败：%v", err)
-	}
+func TestPlanFilterAppendRulesByteBoundary(t *testing.T) {
 	line := "ab"
-	file := filepath.Join(cfg, "big.local.txt")
-	limit := PersistLimits.FilterFileMaxBytes
-	for _, c := range []struct {
-		name   string
-		inside bool
-	}{{"追加后刚好 256 KiB 放行", true}, {"追加后超一字节被拦", false}} {
-		t.Run(c.name, func(t *testing.T) {
-			body := limit - jsByteLength(line) - jsByteLength("\n")
-			if !c.inside {
-				body++
-			}
-			// 已以换行收尾 → next = 原文 + line + newline，长度可精确控制
-			writeFixture(t, file, repeated("x", body-1)+"\n")
-			before := readFixture(t, file)
-			got := AppendFilterLine("big.local.txt", contract.Str(line), cfg)
-			if c.inside {
-				if !got.OK || got.Created {
-					t.Fatalf("界内应放行：%+v", got)
-				}
-				if got.Bytes != limit {
-					t.Fatalf("追加后应恰为上限：%d", got.Bytes)
-				}
-				return
-			}
-			if got.OK || got.ReasonCode != "file-too-large" {
-				t.Fatalf("期望 file-too-large：%+v", got)
-			}
-			wantDetail := fmt.Sprintf("追加后 %d 字节，上限 %d", limit+1, limit)
-			if got.Detail != wantDetail {
-				t.Fatalf("detail 不符：%q vs %q", got.Detail, wantDetail)
-			}
-			if readFixture(t, file) != before {
-				t.Fatalf("被拦的追加改动了名单文件")
-			}
-			assertNoTempLeftovers(t, cfg)
-		})
+	limit := PersistLimits.FilterRulesMaxBytes
+	// 旧规则(以换行收尾) + line + "\n" = next，长度可精确控制
+	insideBase := repeated("x", limit-jsByteLength(line)-2) + "\n"
+	inside := PlanFilterAppend(insideBase, contract.Str(line))
+	if !inside.OK || inside.Bytes != limit {
+		t.Fatalf("追加后刚好 256 KiB 应放行：%+v bytes=%d want=%d", inside, inside.Bytes, limit)
+	}
+	outBase := repeated("x", limit-jsByteLength(line)-1) + "\n"
+	before := outBase
+	blocked := PlanFilterAppend(outBase, contract.Str(line))
+	if blocked.OK || blocked.ReasonCode != "rules-too-large" {
+		t.Fatalf("追加后超一字节应落 rules-too-large：%+v", blocked)
+	}
+	wantDetail := fmt.Sprintf("追加后 %d 字节，上限 %d", limit+1, limit)
+	if blocked.Detail != wantDetail {
+		t.Fatalf("detail 不符：%q vs %q", blocked.Detail, wantDetail)
+	}
+	if outBase != before {
+		t.Fatalf("被拦的计划改动了入参规则正文")
 	}
 }
 
-func TestAppendFilterLineReadFailedOnDirectoryTarget(t *testing.T) {
-	cfg := filepath.Join(t.TempDir(), "cfg")
-	if err := os.Mkdir(cfg, 0o755); err != nil {
-		t.Fatalf("夹具目录失败：%v", err)
-	}
-	sub := filepath.Join(cfg, "occupied.local.txt")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatalf("夹具目录失败：%v", err)
-	}
-	got := AppendFilterLine("occupied.local.txt", contract.Str("行"), cfg)
-	if got.OK || got.ReasonCode != "read-failed" {
-		t.Fatalf("期望 read-failed：%+v", got)
-	}
-	if strings.Contains(got.Detail, cfg) || strings.ContainsAny(got.Detail, `\/`) {
-		t.Fatalf("read-failed 漏出路径：%q", got.Detail)
-	}
-}
-
-func TestAppendFilterLinePropagatesWriteFailures(t *testing.T) {
-	cfg := filepath.Join(t.TempDir(), "cfg")
-	if err := os.Mkdir(cfg, 0o755); err != nil {
-		t.Fatalf("夹具目录失败：%v", err)
-	}
-	target := filepath.Join(cfg, "probe.local.txt")
-	// 副本位被目录占住 → backup-failed
-	writeFixture(t, target, "既有行\n")
-	if err := os.Mkdir(BackupPathFor(target), 0o755); err != nil {
-		t.Fatalf("夹具目录失败：%v", err)
-	}
-	got := AppendFilterLine("probe.local.txt", contract.Str("新行"), cfg)
-	if got.OK || got.ReasonCode != "backup-failed" {
-		t.Fatalf("期望 backup-failed：%+v", got)
-	}
-	if !strings.HasPrefix(got.Detail, "E") {
-		t.Fatalf("写盘失败的 detail 应以码起头：%q", got.Detail)
-	}
-	if readFixture(t, target) != "既有行\n" {
-		t.Fatalf("写盘失败改动了名单")
+func TestFilterReadFailedHelper(t *testing.T) {
+	got := FilterReadFailed("本机覆盖配置无法读取（invalid-yaml）")
+	if got.OK || got.ReasonCode != "read-failed" || !strings.Contains(got.Detail, "invalid-yaml") {
+		t.Fatalf("read-failed 形制不符：%+v", got)
 	}
 }
 
@@ -1229,11 +1129,9 @@ func TestNoPayloadTextInAnyRefusal(t *testing.T) {
 			"items", itemsValue(itemObj(map[string]*contract.Value{
 				"time": contract.Str("7:30"), "title": contract.Str(body)}))),
 			func() float64 { return fakeNow }).Detail, "time-format"},
-		{"名单路径被限域拒", AppendFilterLine(filepath.Join(dir, "..", "x.local.txt"),
-			contract.Str(body), dir).Detail, "path-outside"},
-		{"名单行长被拒", AppendFilterLine("x.local.txt", longLine, dir).Detail, "line-too-long"},
-		{"名单整行空白被拒", AppendFilterLine("x.local.txt",
-			contract.Str(repeated(" ", lineLimit+1)), dir).Detail, "line-empty"},
+		{"名单行长被拒", PlanFilterAppend("", longLine).Detail, "line-too-long"},
+		{"名单整行空白被拒", PlanFilterAppend("",
+			contract.Str(repeated(" ", lineLimit+1))).Detail, "line-empty"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1245,14 +1143,8 @@ func TestNoPayloadTextInAnyRefusal(t *testing.T) {
 			}
 		})
 	}
-	if got := AppendFilterLine("x.local.txt", longLine, dir); got.ReasonCode != "line-too-long" {
+	if got := PlanFilterAppend("", longLine); got.ReasonCode != "line-too-long" {
 		t.Fatalf("超长行应落 line-too-long：%+v", got)
 	}
-	// 被拒的追加不留任何痕迹：文件不存在，目录也没多出什么
 	assertNoTempLeftovers(t, dir)
-	for _, name := range entryNames(t, dir) {
-		if strings.HasPrefix(name, "x.local") {
-			t.Fatalf("被拒的追加造出了名单：%v", entryNames(t, dir))
-		}
-	}
 }

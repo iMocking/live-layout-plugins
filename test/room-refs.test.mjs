@@ -168,7 +168,7 @@ test("模板 secrets 段原样带占位 → 未配置；两个引用都填真值
  * 3. 忽略规则与逐字段说明
  * ------------------------------------------------------------------ */
 
-test(".gitignore 覆盖真实配置、密钥与名单三类本机文件", () => {
+test(".gitignore 覆盖真实配置、密钥与本机覆盖文件", () => {
   const patterns = gitignore
     .split("\n")
     .map((l) => l.trim())
@@ -177,12 +177,10 @@ test(".gitignore 覆盖真实配置、密钥与名单三类本机文件", () => 
     "*.local.json",
     "*.local.yaml",
     "config/config.local.yaml",
-    "*.local.txt",
     "*.local.bak",
   ]) {
     assert.ok(patterns.includes(need), `.gitignore 缺少 ${need}`);
   }
-  assert.ok(patterns.includes("*.local.txt"), "名单文件要按通配也覆盖一遍，改名不易漏");
 });
 
 test("模板配置对每一个字段路径都有中文说明（T-0.4 的「含逐字段说明」）", () => {

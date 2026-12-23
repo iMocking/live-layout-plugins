@@ -1112,6 +1112,17 @@ func writeThemeBase(t *testing.T, s *Server) {
 	writeServerFile(t, s.paths.ConfigBaseFile, contract.Encode(contract.ExampleConfigDocument()))
 }
 
+// writeBaseConfigWithRules 落一份 filter.rules=规则正文 的入库模板（其余字段与入库模板同值）。
+func writeBaseConfigWithRules(t *testing.T, file, rules string) {
+	t.Helper()
+	raw, err := contract.Parse(contract.Encode(contract.ExampleConfigDocument()))
+	if err != nil {
+		t.Fatalf("造模板夹具失败：%v", err)
+	}
+	raw.Obj.Get("filter").Obj.Set("rules", contract.Str(rules))
+	writeServerFile(t, file, contract.Encode(raw.Obj))
+}
+
 func readYAMLObject(t *testing.T, file string) *contract.Object {
 	t.Helper()
 	res := paths.ReadYAMLFile(file)
@@ -1361,7 +1372,7 @@ func fileExists(file string) bool {
 // 这条链路一次断到「握手带 Origin → hub 帧级准入 → inboundAPI 落生效值」。
 func TestConfigApplyOverSocketChangesEffective(t *testing.T) {
 	s := startTestServer(t, nil, nil)
-	if got := s.Effective().MaxItems; got != runtimecfg.EffectiveFromConfig(nil, "").MaxItems {
+	if got := s.Effective().MaxItems; got != runtimecfg.EffectiveFromConfig(nil).MaxItems {
 		t.Fatalf("出厂 maxItems = %v，夹具前提不成立", got)
 	}
 	client, _ := dialGateway(t, s, WSPath, "a2V5LWFwcA==", originURL(s))
@@ -1455,18 +1466,36 @@ func TestRundownSaveOverSocketPersists(t *testing.T) {
 	}
 }
 
+// TestFilterAppendOverSocketReloads 断 DEC-85 的追加主路径：写本机覆盖（literal block）→
+// 重读 → /status.filter 六键；规则正文不进 /status 与 session.snapshot。
 func TestFilterAppendOverSocketReloads(t *testing.T) {
 	s := startTestServer(t, nil, nil)
+	writeThemeBase(t, s)
 	api := inboundAPI{s: s}
-	if got := s.StatusPayload().Get("filter").Get("exists").Bool; got {
-		t.Fatalf("夹具前提：名单文件本应不存在，已存在则断言无意义")
+	initial := s.StatusPayload().Get("filter")
+	if initial.Get("exists").Bool || initial.Get("rules").Num != 0 {
+		t.Fatalf("夹具前提：初始名单应为空，得到 %s", contract.Encode(initial))
+	}
+	if got := initial.Get("detail").Str; got != "无名单：按「无名单」运行" {
+		t.Errorf("空名单 detail = %q", got)
 	}
 	result := api.AppendFilterLine(contract.Str("观众甲"))
 	if result == nil || !result.Get("ok").Bool {
 		t.Fatalf("名单追加未成功：%v", result)
 	}
-	if _, err := os.Stat(s.paths.FilterFile); err != nil {
-		t.Fatalf("名单未落盘：%v", err)
+	rawLocal, err := os.ReadFile(s.paths.ConfigLocalFile)
+	if err != nil {
+		t.Fatalf("本机覆盖未落盘：%v", err)
+	}
+	text := string(rawLocal)
+	for _, needle := range []string{"filter:", "rules: |", "观众甲"} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("本机覆盖缺 %q：%s", needle, head(text, 300))
+		}
+	}
+	doc := readYAMLObject(t, s.paths.ConfigLocalFile)
+	if got := doc.Get("filter").Get("rules").Str; got != "观众甲\n" {
+		t.Errorf("落盘 rules = %q，应为带换行的字面块", got)
 	}
 	filter := s.StatusPayload().Get("filter")
 	if !filter.Get("exists").Bool {
@@ -1475,14 +1504,270 @@ func TestFilterAppendOverSocketReloads(t *testing.T) {
 	if filter.Get("rules").Num != 1 {
 		t.Errorf("rules = %v，应为 1", filter.Get("rules").Num)
 	}
-	// REQ-34：规则正文不进状态端点
-	raw, err := json.Marshal(filter)
+	if filter.Get("skipped").Num != 0 || len(filter.Get("parseErrors").Arr) != 0 {
+		t.Errorf("追加后不应有跳行：%s", contract.Encode(filter))
+	}
+	if got := filter.Get("detail").Str; got != "已载入 1 条规则" {
+		t.Errorf("detail = %q", got)
+	}
+	if !filter.Get("loadedTs").IsNumber() {
+		t.Error("loadedTs 应为数字")
+	}
+	// REQ-34：规则正文不进状态端点（含 config 段）
+	raw, err := json.Marshal(s.StatusPayload())
 	if err != nil {
-		t.Fatalf("filter 段不可 JSON 化：%v", err)
+		t.Fatalf("状态载荷不可 JSON 化：%v", err)
 	}
 	if bytes.Contains(raw, []byte("观众甲")) {
 		t.Error("状态端点带出了名单规则正文")
 	}
+	config := s.StatusPayload().Get("config")
+	if strings.Contains(contract.Encode(config), "\"filter\"") || strings.Contains(contract.Encode(config), "观众甲") {
+		t.Errorf("/status.config 带出了 filter：%s", contract.Encode(config))
+	}
+	// 快照同样只带不透明投影，不带 filter.rules
+	client, _ := dialGateway(t, s, WSPath, "a2V5LWFwcA==", originURL(s))
+	client.sendText(t, helloText(1, "ops"))
+	frame := client.nextEnvelope(t, "session.snapshot")
+	payload, ok := frame["payload"].(map[string]any)
+	if !ok {
+		t.Fatalf("快照缺 payload：%v", frame)
+	}
+	snapConfig, ok := payload["config"].(map[string]any)
+	if !ok {
+		t.Fatalf("快照缺 config 段：%v", keysOf(payload))
+	}
+	if _, has := snapConfig["filter"]; has {
+		t.Errorf("快照 config 带出了 filter：%v", snapConfig)
+	}
+	snapRaw, err := json.Marshal(frame)
+	if err != nil {
+		t.Fatalf("快照不可 JSON 化：%v", err)
+	}
+	if bytes.Contains(snapRaw, []byte("观众甲")) {
+		t.Error("快照带出了名单规则正文")
+	}
+}
+
+// TestFilterAppendPreservesLocalKeysAndMaterializesRules 断追加只改 filter.rules：
+// 其它覆盖键、secrets、注释保留；生效规则（含模板里的）整体物化写回本机覆盖；留备份。
+func TestFilterAppendPreservesLocalKeysAndMaterializesRules(t *testing.T) {
+	localBefore := "" +
+		"# 手写注释：阈值与密钥\n" +
+		"thresholds:\n" +
+		"  giftCoin: 123\n" +
+		"secrets:\n" +
+		"  rooms:\n" +
+		"    primary: \"<占位房间>\"\n"
+	s := startTestServer(t, nil, func(o *Options) {
+		writeBaseConfigWithRules(t, o.Paths.ConfigBaseFile, "甲\n# 注释\n")
+		writeServerFile(t, o.Paths.ConfigLocalFile, localBefore)
+		o.Bootstrap = nil
+	})
+	if got := s.StatusPayload().Get("filter").Get("rules").Num; got != 1 {
+		t.Fatalf("夹具前提：启动应载入 1 条规则，得到 %v", got)
+	}
+	result := inboundAPI{s: s}.AppendFilterLine(contract.Str("乙"))
+	if result == nil || !result.Get("ok").Bool {
+		t.Fatalf("名单追加未成功：%v", result)
+	}
+	raw, err := os.ReadFile(s.paths.ConfigLocalFile)
+	if err != nil {
+		t.Fatalf("读本机覆盖失败：%v", err)
+	}
+	text := string(raw)
+	for _, needle := range []string{"# 手写注释：阈值与密钥", "filter:", "rules: |", "甲", "# 注释", "乙"} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("本机覆盖缺 %q：%s", needle, head(text, 400))
+		}
+	}
+	doc := readYAMLObject(t, s.paths.ConfigLocalFile)
+	if got := strings.Join(doc.Keys(), ","); got != "thresholds,secrets,filter" {
+		t.Errorf("键序或其它覆盖键未保留：%s", got)
+	}
+	if got := doc.Get("thresholds").Get("giftCoin").Num; got != 123 {
+		t.Errorf("其它覆盖键被改动：%v", got)
+	}
+	if got := doc.Get("secrets").Get("rooms").Get("primary").Str; got != "<占位房间>" {
+		t.Errorf("secrets 丢失：%s", contract.Encode(doc.Get("secrets")))
+	}
+	if got := doc.Get("filter").Get("rules").Str; got != "甲\n# 注释\n乙\n" {
+		t.Errorf("物化后的 rules = %q", got)
+	}
+	backup, err := os.ReadFile(filepath.Join(s.paths.ConfigDir, "config.local.bak"))
+	if err != nil {
+		t.Fatalf("未留下 config.local.bak 备份：%v", err)
+	}
+	if string(backup) != localBefore {
+		t.Error("备份不是写入前的原文")
+	}
+	filter := s.StatusPayload().Get("filter")
+	if got := filter.Get("rules").Num; got != 2 {
+		t.Errorf("重读后 rules = %v，应为 2", got)
+	}
+	if got := filter.Get("detail").Str; got != "已载入 2 条规则" {
+		t.Errorf("detail = %q", got)
+	}
+}
+
+// TestFilterAppendRefusalsLeaveDiskUntouched 断行级拒绝与超限拒绝都不写盘。
+func TestFilterAppendRefusalsLeaveDiskUntouched(t *testing.T) {
+	t.Run("行级拒绝", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		api := inboundAPI{s: s}
+		for _, c := range []struct {
+			line string
+			code string
+		}{
+			{"   ", "line-empty"},
+			{strings.Repeat("x", 121), "line-too-long"},
+			{"a\x01b", "line-chars"},
+		} {
+			result := api.AppendFilterLine(contract.Str(c.line))
+			if result == nil || result.Get("ok").Bool {
+				t.Fatalf("%s 应被拒：%v", c.code, result)
+			}
+			if got := result.Get("reasonCode").Str; got != c.code {
+				t.Errorf("reasonCode = %q，应为 %q", got, c.code)
+			}
+			if fileExists(s.paths.ConfigLocalFile) {
+				t.Errorf("%s 被拒却创建了本机覆盖", c.code)
+			}
+		}
+	})
+	t.Run("rules-too-large", func(t *testing.T) {
+		hugeRules := strings.Repeat("规", 90000)
+		localBefore := "filter:\n  rules: |\n    " + hugeRules + "\n"
+		s := startTestServer(t, nil, func(o *Options) {
+			writeBaseConfigWithRules(t, o.Paths.ConfigBaseFile, "")
+			writeServerFile(t, o.Paths.ConfigLocalFile, localBefore)
+			o.Bootstrap = nil
+		})
+		result := inboundAPI{s: s}.AppendFilterLine(contract.Str("新规则"))
+		if result == nil || result.Get("ok").Bool {
+			t.Fatalf("超过 256 KiB 应被拒：%v", result)
+		}
+		if got := result.Get("reasonCode").Str; got != "rules-too-large" {
+			t.Errorf("reasonCode = %q，应为 rules-too-large", got)
+		}
+		raw, err := os.ReadFile(s.paths.ConfigLocalFile)
+		if err != nil || string(raw) != localBefore {
+			t.Error("rules-too-large 被拒却改动了本机覆盖")
+		}
+	})
+}
+
+// TestFilterReloadOverSocket 断 filter.reload 只认严格 true：先重读在盘名单，
+// reload:false 不重读、不计数。
+func TestFilterReloadOverSocket(t *testing.T) {
+	s := startTestServer(t, nil, func(o *Options) {
+		writeBaseConfigWithRules(t, o.Paths.ConfigBaseFile, "")
+		writeServerFile(t, o.Paths.ConfigLocalFile, "filter:\n  rules: |\n    一号\n    二号\n")
+		o.Bootstrap = nil
+	})
+	if got := s.StatusPayload().Get("filter").Get("rules").Num; got != 2 {
+		t.Fatalf("夹具前提：启动应载入 2 条规则，得到 %v", got)
+	}
+	client, _ := dialGateway(t, s, WSPath, "a2V5LWFwcA==", originURL(s))
+	client.sendText(t, helloText(1, "ops"))
+	client.nextEnvelope(t, "session.snapshot")
+
+	writeServerFile(t, s.paths.ConfigLocalFile, "filter:\n  rules: |\n    三号\n")
+	client.sendText(t, `{"v":1,"seq":2,"ts":2,"source":"gateway","type":"config.apply",`+
+		`"payload":{"patch":{"filter":{"reload":true}}}}`)
+	waitFor(t, func() bool {
+		return s.StatusPayload().Get("filter").Get("rules").Num == 1 &&
+			s.Hub().Counters().FilterReloaded == 1
+	})
+	if got := s.StatusPayload().Get("filter").Get("detail").Str; got != "已载入 1 条规则" {
+		t.Errorf("重读后 detail = %q", got)
+	}
+
+	writeServerFile(t, s.paths.ConfigLocalFile, "filter:\n  rules: |\n    四号\n    五号\n")
+	client.sendText(t, `{"v":1,"seq":3,"ts":3,"source":"gateway","type":"config.apply",`+
+		`"payload":{"patch":{"filter":{"reload":false}}}}`)
+	waitFor(t, func() bool { return s.Hub().Counters().ConfigApplied == 2 })
+	if got := s.StatusPayload().Get("filter").Get("rules").Num; got != 1 {
+		t.Errorf("reload:false 却重读了名单：rules = %v", got)
+	}
+	if got := s.Hub().Counters().FilterReloaded; got != 1 {
+		t.Errorf("reload:false 计了 filterReloaded = %v", got)
+	}
+
+	client.sendText(t, `{"v":1,"seq":4,"ts":4,"source":"gateway","type":"config.apply",`+
+		`"payload":{"patch":{"filter":{"reload":true}}}}`)
+	waitFor(t, func() bool {
+		return s.StatusPayload().Get("filter").Get("rules").Num == 2 &&
+			s.Hub().Counters().FilterReloaded == 2
+	})
+}
+
+// TestFilterReloadRejectsBadDiskKeepsOldState 断重读失败整帧拒：旧生效值与旧名单都不动。
+func TestFilterReloadRejectsBadDiskKeepsOldState(t *testing.T) {
+	t.Run("缺模板", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		result := inboundAPI{s: s}.ApplyConfig(contract.ObjectValue(contract.ObjectOf(
+			"filter", contract.ObjectOf("reload", true),
+		)))
+		if result == nil || result.Get("ok").Bool {
+			t.Fatalf("模板缺失应整帧拒：%v", result)
+		}
+		if issues := result.Get("issues"); issues.Kind != contract.KindArray || len(issues.Arr) == 0 {
+			t.Errorf("拒因应带 issues：%s", contract.Encode(result))
+		}
+		filter := s.StatusPayload().Get("filter")
+		if filter.Get("exists").Bool || filter.Get("rules").Num != 0 {
+			t.Errorf("被拒后旧名单被改动：%s", contract.Encode(filter))
+		}
+	})
+	t.Run("坏 YAML 与字段非法", func(t *testing.T) {
+		s := startTestServer(t, nil, func(o *Options) {
+			writeBaseConfigWithRules(t, o.Paths.ConfigBaseFile, "")
+			writeServerFile(t, o.Paths.ConfigLocalFile,
+				"feed:\n  maxItems: 4\nfilter:\n  rules: |\n    一号\n    二号\n")
+			o.Bootstrap = nil
+		})
+		api := inboundAPI{s: s}
+		if got := s.Effective().MaxItems; got != 4 {
+			t.Fatalf("夹具前提：maxItems 应为 4，得到 %v", got)
+		}
+		bad := "filter: [oops\n"
+		writeServerFile(t, s.paths.ConfigLocalFile, bad)
+		result := api.ApplyConfig(contract.ObjectValue(contract.ObjectOf(
+			"feed", contract.ObjectOf("maxItems", 5),
+			"filter", contract.ObjectOf("reload", true),
+		)))
+		if result == nil || result.Get("ok").Bool {
+			t.Fatalf("坏 YAML 重读应整帧拒：%v", result)
+		}
+		if issues := result.Get("issues"); issues.Kind != contract.KindArray || len(issues.Arr) == 0 {
+			t.Errorf("拒因应带 issues：%s", contract.Encode(result))
+		}
+		if got := s.Effective().MaxItems; got != 4 {
+			t.Errorf("重读被拒却改了生效值：maxItems = %v", got)
+		}
+		if got := s.StatusPayload().Get("filter").Get("rules").Num; got != 2 {
+			t.Errorf("重读被拒却改了旧名单：rules = %v", got)
+		}
+		writeServerFile(t, s.paths.ConfigLocalFile,
+			"feed:\n  maxItems: 999\nfilter:\n  rules: |\n    三号\n")
+		result = api.ApplyConfig(contract.ObjectValue(contract.ObjectOf(
+			"feed", contract.ObjectOf("maxItems", 5),
+			"filter", contract.ObjectOf("reload", true),
+		)))
+		if result == nil || result.Get("ok").Bool {
+			t.Fatalf("合出字段非法应整帧拒：%v", result)
+		}
+		if !strings.Contains(contract.Encode(result), "feed.maxItems") {
+			t.Errorf("拒因应带字段级 issue：%s", contract.Encode(result))
+		}
+		if got := s.Effective().MaxItems; got != 4 {
+			t.Errorf("字段非法重读却改了生效值：maxItems = %v", got)
+		}
+		if got := s.StatusPayload().Get("filter").Get("rules").Num; got != 2 {
+			t.Errorf("字段非法重读却改了旧名单：rules = %v", got)
+		}
+	})
 }
 
 // TestPinLegWiredToHubCandidates 断 inboundAPI.Pin 这条腿真的接在 hub 的候选集合上：

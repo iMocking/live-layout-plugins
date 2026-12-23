@@ -79,7 +79,7 @@ export interface OverlayConfig {
     slots: Partial<Record<SlotName, SlotOverride>>;
   };
   feed: { maxItems: number; opsBuffer: number };
-  filter: { path: string };
+  filter: { rules: string };
   transport: { gateway: string; devServer: string };
   theme: ThemeConfig;
 }
@@ -126,7 +126,6 @@ export const DOC_KEYS = ["_readme", "_doc"] as const;
 
 const REF_PATTERN = "^[a-z][a-z0-9_-]{0,31}$";
 const REF_HINT = "引用名（小写字母开头的短名），不是房间号或身份码本身";
-const PATH_PATTERN = "^[A-Za-z0-9._/-]{1,120}\\.txt$";
 
 /**
  * REQ-11 的礼物阈值默认值（唯一声明处在 `events.ts`，那里是观众可见层也能到的入口）。
@@ -267,14 +266,12 @@ export const OVERLAY_CONFIG_FIELDS: Record<string, ConfigField> = Object.freeze(
   }),
   filter: Object.freeze({
     kind: "object",
-    doc: "不上屏名单（REQ-17）；文件本身是 gitignore 的本机文件",
+    doc: "不上屏名单（REQ-17 / DEC-85）；内联在本机覆盖配置 config.local.yaml 的 filter.rules",
     fields: Object.freeze({
-      path: Object.freeze({
+      rules: Object.freeze({
         kind: "string",
-        doc: "名单文件路径（相对 config/），每行一条规则、支持 # 注释、热加载",
-        pattern: PATH_PATTERN,
-        patternHint: "以 .txt 结尾的相对路径，例如 danmaku-filter.local.txt",
-        example: "danmaku-filter.local.txt",
+        doc: "多行文本，每行一条规则；空行忽略、以 # 开头的行是注释；含控制字符或超过 120 字符的行计入 parseErrors 并跳过。写在 config/config.local.yaml 的 filter.rules（YAML 块 `|`）；filter.append 追加时会把生效规则整体物化写回本机覆盖",
+        example: "",
       }),
     }),
   }),

@@ -16,7 +16,6 @@ type persistPack struct {
 	Files struct {
 		ConfigBaseFile  string `json:"configBaseFile"`
 		ConfigLocalFile string `json:"configLocalFile"`
-		FilterFile      string `json:"filterFile"`
 		RundownFile     string `json:"rundownFile"`
 		Dirs            struct {
 			Config string `json:"config"`
@@ -36,16 +35,15 @@ type persistPack struct {
 		RundownMaxBytes     struct {
 			KiB int `json:"KiB"`
 		} `json:"rundownMaxBytes"`
-		FilterLineMaxChars int `json:"filterLineMaxChars"`
-		FilterFileMaxBytes struct {
+		FilterLineMaxChars  int `json:"filterLineMaxChars"`
+		FilterRulesMaxBytes struct {
 			KiB int `json:"KiB"`
-		} `json:"filterFileMaxBytes"`
+		} `json:"filterRulesMaxBytes"`
 	} `json:"limits"`
 	ReasonCodes struct {
 		AtomicWrite  []string `json:"atomicWrite"`
 		Rundown      []string `json:"rundown"`
 		FilterAppend []string `json:"filterAppend"`
-		Confinement  []string `json:"confinement"`
 		FilterParse  []string `json:"filterParse"`
 	} `json:"reasonCodes"`
 	Behaviors []string `json:"behaviors"`
@@ -104,9 +102,6 @@ func TestPackPersistFilesAndBackupVectors(t *testing.T) {
 	if got := filepath.Base(gp.ConfigLocalFile); got != p.Files.ConfigLocalFile || got != contract.ConfigLocalFileName {
 		t.Errorf("本机覆盖配置文件名 = %q，契约件 %q，契约常量 %q", got, p.Files.ConfigLocalFile, contract.ConfigLocalFileName)
 	}
-	if got := filepath.Base(gp.FilterFile); got != p.Files.FilterFile {
-		t.Errorf("名单文件名 = %q，契约件 %q", got, p.Files.FilterFile)
-	}
 	if got := filepath.Base(gp.RundownFile); got != p.Files.RundownFile {
 		t.Errorf("当日计划文件名 = %q，契约件 %q", got, p.Files.RundownFile)
 	}
@@ -140,8 +135,8 @@ func TestPackPersistLimits(t *testing.T) {
 	if PersistLimits.FilterLineMaxChars != p.Limits.FilterLineMaxChars {
 		t.Errorf("FilterLineMaxChars = %d，契约件 %d", PersistLimits.FilterLineMaxChars, p.Limits.FilterLineMaxChars)
 	}
-	if want := p.Limits.FilterFileMaxBytes.KiB * 1024; PersistLimits.FilterFileMaxBytes != want {
-		t.Errorf("FilterFileMaxBytes = %d，契约件 KiB*1024 = %d", PersistLimits.FilterFileMaxBytes, want)
+	if want := p.Limits.FilterRulesMaxBytes.KiB * 1024; PersistLimits.FilterRulesMaxBytes != want {
+		t.Errorf("FilterRulesMaxBytes = %d，契约件 KiB*1024 = %d", PersistLimits.FilterRulesMaxBytes, want)
 	}
 }
 
@@ -165,7 +160,6 @@ func TestPackPersistReasonCodesPresence(t *testing.T) {
 	check(p.ReasonCodes.AtomicWrite, src, "atomicWrite")
 	check(p.ReasonCodes.Rundown, src, "rundown")
 	check(p.ReasonCodes.FilterAppend, src, "filterAppend")
-	check(p.ReasonCodes.Confinement, goSources(t, filepath.Join("..", "paths")), "confinement")
 	// filterParse 的 control-char / too-long 在两端口径里都没有对应码面（装载侧把超长行计入
 	// parseErrors 的说明文字，append 侧走 line-chars / line-too-long）；只锁「清单非空」，不冒充实现存在性。
 	if len(p.ReasonCodes.FilterParse) == 0 {

@@ -1,31 +1,15 @@
-// 名单装载面用例：parseFilterList 的行判定 + loadFilterList 的限域与「无名单」形制。
+// 名单装载面用例：parseFilterList 的行判定 + loadFilterList 的正文语义与「无名单」形制（DEC-85）。
 package runtimecfg
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/iMocking/live-layout-plugins/internal/contract"
-	"github.com/iMocking/live-layout-plugins/internal/paths"
 )
 
 // fixtureLoadedTs 是注入时钟的读数（写成幂而不是十进制，避开裸长数字字面量）。
 const fixtureLoadedTs = 1e6
-
-// volumeName 取当前工作目录所在卷标（Windows 给 "D:"，POSIX 给空串），
-// 用来拼「绝对形态」的夹具路径而不在源码里写死本机路径。
-func volumeName() string {
-	wd, err := os.Getwd()
-	if err != nil {
-		return string(filepath.Separator)
-	}
-	if v := filepath.VolumeName(wd); v != "" {
-		return v
-	}
-	return string(filepath.Separator)
-}
 
 func TestParseFilterListLines(t *testing.T) {
 	nickA := strings.Repeat("甲", 3)
@@ -99,129 +83,71 @@ func TestParseFilterListEdges(t *testing.T) {
 	}
 }
 
-// 限域装载：目录内通过、含 `..` 拒且 resolved 为空、无锚点的绝对形态给 no-anchor。
-func TestLoadFilterListConfinement(t *testing.T) {
-	root := t.TempDir()
-	configDir := filepath.Join(root, "config")
-	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		t.Fatalf("夹具目录创建失败：%v", err)
-	}
-	mustWrite(t, filepath.Join(configDir, "names.local.txt"), "# 名单\n甲昵称\n乙昵称\n带\x01的行\n")
+func TestLoadFilterListTextSemantics(t *testing.T) {
 	now := func() float64 { return fixtureLoadedTs }
+	rules := "# 名单\n甲昵称\n乙昵称\n带\x01的行\n\n    \n  # 缩进注释\n"
 
-	loaded := LoadFilterList("names.local.txt", FilterLoadOptions{ConfigDir: configDir, Now: now})
+	loaded := LoadFilterList(rules, FilterLoadOptions{Now: now})
 	if !loaded.Exists {
-		t.Fatalf("目录内名单该读到：%+v", loaded)
+		t.Fatalf("正文非空应是 exists：%+v", loaded)
 	}
 	if strings.Join(loaded.Terms, "|") != "甲昵称|乙昵称" {
 		t.Errorf("规则不符：%v", loaded.Terms)
 	}
 	if len(loaded.ParseErrors) != 1 || loaded.ParseErrors[0].Line != 4 {
-		t.Errorf("坏行只跳行、不作废整份名单：%+v", loaded.ParseErrors)
+		t.Errorf("坏行只跳行、不作废整份名单（行号按正文起算）：%+v", loaded.ParseErrors)
 	}
-	if want := "载入 2 条规则，1 行被跳过"; loaded.Detail != want {
+	if want := "已载入 2 条规则；1 行被跳过"; loaded.Detail != want {
 		t.Errorf("detail 不符：%q（望 %q）", loaded.Detail, want)
-	}
-	if loaded.Refused != "" {
-		t.Errorf("通过时限域拒绝位应为空：%q", loaded.Refused)
 	}
 	if loaded.LoadedTs != now() {
 		t.Errorf("时钟没注入：%v", loaded.LoadedTs)
 	}
-	if loaded.Lines != 5 {
+	if loaded.Lines != 8 {
 		t.Errorf("行数不符：%d", loaded.Lines)
 	}
-	if !strings.HasPrefix(loaded.Path, filepath.Clean(configDir)) {
-		t.Errorf("装载落点应在配置目录内：%q", loaded.Path)
-	}
-	if clean := LoadFilterList("names.local.txt", FilterLoadOptions{ConfigDir: configDir}); !strings.Contains(clean.Detail, "载入 2 条规则") {
-		t.Errorf("未注入时钟时其余字段形制不符：%+v", clean)
+	if clean := LoadFilterList("甲昵称\r\n乙昵称", FilterLoadOptions{}); clean.Detail != "已载入 2 条规则" || !clean.Exists {
+		t.Errorf("CRLF 正文与无跳过时的 detail 不符：%+v", clean)
 	}
 
-	nested := LoadFilterList("sub/names.local.txt", FilterLoadOptions{ConfigDir: configDir})
-	if nested.Exists {
-		t.Error("子目录不存在时不该读到名单")
-	}
-	if nested.Refused != "" {
-		t.Errorf("目录内的子路径不该被限域拒：%q", nested.Refused)
-	}
-	if nested.Detail != filterAbsentDetail {
-		t.Errorf("读不到要与「无名单」同形：%q", nested.Detail)
-	}
-
-	escaped := LoadFilterList("../outside.local.txt", FilterLoadOptions{ConfigDir: configDir})
-	if escaped.Exists || escaped.Refused != paths.RefusalOutsideConfigDir {
-		t.Errorf("`..` 段必须被限域拒：%+v", escaped)
-	}
-	if len(escaped.Terms) != 0 || len(escaped.ParseErrors) != 0 || escaped.Lines != 0 {
-		t.Errorf("被拒时结果要与「缺失」同形：%+v", escaped)
-	}
-	if escaped.Detail != filterAbsentDetail {
-		t.Errorf("被拒的 detail 要与「不存在」共用一句：%q", escaped.Detail)
-	}
-	if strings.Contains(escaped.Detail, "outside") || strings.Contains(escaped.Detail, root) {
-		t.Errorf("detail 回显了路径：%q", escaped.Detail)
-	}
-	verdict := paths.ConfineFilterPath("../outside.local.txt", configDir)
-	if verdict.OK || verdict.Resolved != "" {
-		t.Errorf("被拒时必须给不出可读路径：%+v", verdict)
-	}
-	if strings.Contains(verdict.Reason, "outside.local.txt") {
-		t.Errorf("拒绝短句回显了路径：%q", verdict.Reason)
-	}
-
-	absOutside := volumeName() + string(filepath.Separator) + "outside-of-everything.local.txt"
-	noAnchor := LoadFilterList(absOutside, FilterLoadOptions{})
-	if noAnchor.Exists || noAnchor.Refused != paths.RefusalNoAnchor {
-		t.Errorf("无锚点的绝对路径应给 no-anchor：%+v（path=%q）", noAnchor, noAnchor.Path)
-	}
-	if strings.Contains(noAnchor.Detail, "outside-of-everything") {
-		t.Errorf("detail 回显了绝对路径：%q", noAnchor.Detail)
-	}
-	anchored := LoadFilterList(absOutside, FilterLoadOptions{ConfigDir: configDir})
-	if anchored.Exists || anchored.Refused != paths.RefusalOutsideConfigDir {
-		t.Errorf("带锚点的目录外绝对路径应被拒：%+v", anchored)
+	// 只有注释/空白：trim 后非空 ⇒ exists；规则 0 条；无跳过
+	comments := LoadFilterList("# 只有注释\n", FilterLoadOptions{Now: now})
+	if !comments.Exists || len(comments.Terms) != 0 || comments.Detail != "已载入 0 条规则" {
+		t.Errorf("只有注释的正文形制不符：%+v", comments)
 	}
 }
 
-func TestLoadFilterListMissingIsNotAnError(t *testing.T) {
-	root := t.TempDir()
-	configDir := filepath.Join(root, "config")
-	if err := os.MkdirAll(configDir, 0o755); err != nil {
-		t.Fatalf("夹具目录创建失败：%v", err)
+func TestLoadFilterListEmptyIsNotAnError(t *testing.T) {
+	for _, rules := range []string{"", "   \n\t\n"} {
+		empty := LoadFilterList(rules, FilterLoadOptions{})
+		if empty.Exists || empty.Detail != filterAbsentDetail {
+			t.Errorf("空正文是「无名单」状态而不是错误（rules=%q）：%+v", rules, empty)
+		}
+		if len(empty.Terms) != 0 || len(empty.ParseErrors) != 0 || empty.Lines != 0 {
+			t.Errorf("缺失态的载荷要全空：%+v", empty)
+		}
+		if empty.LoadedTs <= 0 {
+			t.Error("未注入时钟时要落本机时间")
+		}
 	}
-	missing := LoadFilterList("no-such-list.local.txt", FilterLoadOptions{ConfigDir: configDir})
-	if missing.Exists || missing.Detail != filterAbsentDetail || missing.Refused != "" {
-		t.Errorf("读不到文件是「无名单」状态而不是错误：%+v", missing)
+
+	// 状态端点的 filter 块逐字段手写：六键固定，名单原文与文件路径都不列（REQ-34 / DEC-85）
+	view := statusFilterView(LoadFilterList("", FilterLoadOptions{}))
+	if keys := strings.Join(view.Keys(), ","); keys != "exists,rules,skipped,parseErrors,loadedTs,detail" {
+		t.Errorf("状态端点键序不符：%s", keys)
 	}
-	if len(missing.Terms) != 0 || len(missing.ParseErrors) != 0 || missing.Lines != 0 {
-		t.Errorf("缺失态的载荷要全空：%+v", missing)
-	}
-	if missing.LoadedTs <= 0 {
-		t.Error("未注入时钟时要落本机时间")
-	}
-	// 状态端点的 filter 块逐字段手写：名单原文与限域拒绝位都不列（REQ-34 / AC-A-53）
-	view := statusFilterView(missing)
-	for _, key := range []string{"refused", "reason", "terms"} {
+	for _, key := range []string{"refused", "reason", "terms", "path"} {
 		if view.Has(key) {
 			t.Errorf("状态端点不该出现 %q 键：%v", key, view.Keys())
 		}
 	}
-	if strings.Contains(contract.Encode(view), "outside-of-everything") {
-		t.Error("状态视图回显了路径")
-	}
-
-	// 目标是个目录：Node 侧给 EISDIR，Go 侧折成同一条「不可读」文案形制（口径差已登记）
-	dir := LoadFilterList(".", FilterLoadOptions{ConfigDir: configDir})
-	if dir.Exists {
-		t.Errorf("目录不是名单：%+v", dir)
-	}
-	if !(strings.HasPrefix(dir.Detail, filterUnreadable) || dir.Detail == filterAbsentDetail) {
-		t.Errorf("目录目标的 detail 形制不符：%q", dir.Detail)
+	if encoded := contract.Encode(view); strings.Contains(encoded, "/") ||
+		strings.Contains(encoded, ".txt") || strings.Contains(encoded, "config") {
+		t.Error("状态视图不得带任何名单文件路径")
 	}
 }
 
-// statusFilterView 复刻 server.ts 的 /status filter 块（只用于把「不列 refused / 不列原文」钉住）。
+// statusFilterView 复刻 server.ts 的 /status filter 块（只用于把「只出六键 / 不列原文」钉住）。
 func statusFilterView(l FilterLoad) *contract.Object {
 	items := make([]*contract.Value, 0, len(l.ParseErrors))
 	for _, obj := range l.ErrorObjects() {

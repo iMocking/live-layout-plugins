@@ -47,11 +47,11 @@ export function isBuildOutput(rel) {
 /**
  * 本机专用路径（`.gitignore` 里明确不入库的那几类）——**不进扫描面**。
  *
- * 真实配置 / 密钥 / 名单 / 落盘数据 / 日志本来就是给本机用的：它们被 `.gitignore` 排除在仓库之外，
+ * 真实配置 / 密钥 / 名单（内联在 config.local.yaml）/ 落盘数据 / 日志本来就是给本机用的：它们被 `.gitignore` 排除在仓库之外，
  * 却仍躺在工作树里。扫描器若把它们算进「源码面」，一份本机 `config/config.local.yaml` 就会让
  * `npm run lint:repo` 判红（命中 `room-id-literal` / `secret-shaped-literal` / `high-entropy-token`），
  * 而唯一的「修复」只能是删掉本机真实数据，或者给闸门加豁免位。所以这里按 `.gitignore` 的同一组
- * 命名规则先把它们分出去：`*.local.json|jsonc|yaml|txt|bak`、`*.log`，以及 `data/`、`logs/`、`.vite/`、
+ * 命名规则先把它们分出去：`*.local.json|jsonc|yaml|bak`、`*.log`，以及 `data/`、`logs/`、`.vite/`、
  * `.idea/`、`.vscode/` 目录。跟踪面里误提交了真值仍会被扫红——这条排除只管本机命名的那一类。
  */
 export const LOCAL_ONLY_DIRS = new Set(["data", "logs", ".vite", ".idea", ".vscode"]);
@@ -59,7 +59,6 @@ export const LOCAL_ONLY_FILE_PATTERNS = [
   /\.local\.json$/,
   /\.local\.jsonc$/,
   /\.local\.yaml$/,
-  /\.local\.txt$/,
   /\.local\.bak$/,
   /\.log$/,
 ];

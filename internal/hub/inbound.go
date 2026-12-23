@@ -176,7 +176,7 @@ func (h *Hub) HandleInbound(clientID int, raw string, api InboundAPI) Outcome {
 		}
 		if result.Get("ok").IsBool() && result.Get("ok").Bool {
 			h.counters.ConfigApplied += 1
-			if jsTruthy(patch.Get("filter")) {
+			if filterReloadRequested(patch) {
 				h.counters.FilterReloaded += 1
 			}
 			h.log.Info("config", "热加载已应用", logFields(
@@ -667,4 +667,17 @@ func orNone(v *float64) *contract.Value {
 		return contract.Str("none")
 	}
 	return contract.Num(*v)
+}
+
+// filterReloadRequested 只认 filter.reload === true（DEC-85）：缺失 / false / 非对象都不算重读。
+func filterReloadRequested(patch *contract.Value) bool {
+	if patch == nil || patch.Kind != contract.KindObject || patch.Obj == nil {
+		return false
+	}
+	filterPatch := patch.Obj.Get("filter").ObjOrNil()
+	if filterPatch == nil {
+		return false
+	}
+	reload := filterPatch.Get("reload")
+	return reload != nil && reload.IsBool() && reload.Bool
 }

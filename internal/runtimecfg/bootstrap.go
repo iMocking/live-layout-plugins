@@ -65,7 +65,6 @@ func LoadBootstrap(p paths.Paths) Bootstrap {
 			DataDir:         p.DataDir,
 			ConfigBaseFile:  p.ConfigBaseFile,
 			ConfigLocalFile: p.ConfigLocalFile,
-			FilterFile:      p.FilterFile,
 			RundownFile:     p.RundownFile,
 		})
 	}
@@ -147,7 +146,7 @@ func LoadBootstrap(p paths.Paths) Bootstrap {
 	if room.State == "unconfigured" {
 		return Bootstrap{
 			State: StateUnconfigured,
-			Message: "未配置：" + room.Summary + "。下一步：在 " + p.ConfigLocalFile +
+			Message: room.Summary + "。下一步：在 " + p.ConfigLocalFile +
 				" 的 secrets 段中填写 secrets.rooms." + room.IDRef + " / secrets.codes." + room.CodeRef +
 				"（该文件已被 gitignore）",
 			Issues:  []contract.Issue{},

@@ -261,6 +261,14 @@ func TestLoadBootstrapUnconfiguredSecretRefs(t *testing.T) {
 	if b.Room != nil && !strings.HasPrefix(b.Room.Summary, "未配置") {
 		t.Errorf("摘要形制不符：%q", b.Room.Summary)
 	}
+	if b.Room != nil {
+		if strings.HasPrefix(b.Message, "未配置：未配置") {
+			t.Errorf("未配置前缀重复：%q", b.Message)
+		}
+		if !strings.HasPrefix(b.Message, b.Room.Summary+"。下一步：") {
+			t.Errorf("message 应以 Room.Summary 起头：%q", b.Message)
+		}
+	}
 
 	// 入库模板自带 secrets 占位段：值是占位形态也是未配置态
 	p2 := scratchPaths(t, true)

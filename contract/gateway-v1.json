@@ -1699,18 +1699,16 @@
       {
         "path": "filter",
         "kind": "object",
-        "doc": "不上屏名单（REQ-17）；文件本身是 gitignore 的本机文件",
+        "doc": "不上屏名单（REQ-17 / DEC-85）；内联在本机覆盖配置 config.local.yaml 的 filter.rules",
         "children": [
-          "path"
+          "rules"
         ]
       },
       {
-        "path": "filter.path",
+        "path": "filter.rules",
         "kind": "string",
-        "doc": "名单文件路径（相对 config/），每行一条规则、支持 # 注释、热加载",
-        "example": "danmaku-filter.local.txt",
-        "pattern": "^[A-Za-z0-9._/-]{1,120}\\.txt$",
-        "patternHint": "以 .txt 结尾的相对路径，例如 danmaku-filter.local.txt"
+        "doc": "多行文本，每行一条规则；空行忽略、以 # 开头的行是注释；含控制字符或超过 120 字符的行计入 parseErrors 并跳过。写在 config/config.local.yaml 的 filter.rules（YAML 块 `|`）；filter.append 追加时会把生效规则整体物化写回本机覆盖",
+        "example": ""
       },
       {
         "path": "transport",
@@ -1872,7 +1870,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -1920,7 +1918,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -2019,7 +2017,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -2074,7 +2072,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -2127,7 +2125,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -2180,7 +2178,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -2233,7 +2231,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -2286,7 +2284,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -2344,7 +2342,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -2409,7 +2407,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -2481,7 +2479,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -2549,7 +2547,7 @@
             "opsBuffer": 200
           },
           "filter": {
-            "path": "danmaku-filter.local.txt"
+            "rules": ""
           },
           "transport": {
             "gateway": "ws://127.0.0.1:5310",
@@ -3180,7 +3178,6 @@
     "files": {
       "configBaseFile": "config.yaml",
       "configLocalFile": "config.local.yaml",
-      "filterFile": "danmaku-filter.local.txt",
       "rundownFile": "rundown.local.json",
       "dirs": {
         "config": "config",
@@ -3236,9 +3233,9 @@
         "assert": "实现值 = KiB * 1024（整份当日计划）"
       },
       "filterLineMaxChars": 120,
-      "filterFileMaxBytes": {
+      "filterRulesMaxBytes": {
         "KiB": 256,
-        "assert": "实现值 = KiB * 1024（名单文件整体）"
+        "assert": "实现值 = KiB * 1024（filter.rules 文本整体）"
       },
       "singleSourceNote": "上界只允许一处定义（TS 的 PERSIST_LIMITS / Go 的 PersistLimits）"
     },
@@ -3267,17 +3264,12 @@
         "line-empty",
         "line-chars",
         "line-too-long",
-        "path-outside",
         "read-failed",
-        "file-too-large",
+        "rules-too-large",
         "dir-unavailable",
         "backup-failed",
         "write-failed",
         "replace-failed"
-      ],
-      "confinement": [
-        "outside-config-dir",
-        "no-anchor"
       ],
       "filterParse": [
         "control-char",
@@ -3288,8 +3280,8 @@
     "behaviors": [
       "缺文件不是错误：空文档 + exists=false（REQ-27 的「失败是状态，不是异常」）",
       "形状不符的整份文档退化为空文档，绝不抛",
-      "追加行前先读原文（保留换行形制），写完原子替换",
-      "限域两层缺一层都不闭合：形状（pattern）+ 解析落点（lexical / realpath）"
+      "追加行时把生效规则整体物化写回 config.local.yaml 的 filter.rules（YAML 字面块），原子替换并留副本",
+      "路径限域已随 DEC-85 退役：名单正文内联，写目标只来自 config.local.yaml"
     ]
   },
   "redact": {

@@ -287,7 +287,6 @@ func effectiveViewFixture(opsBuffer int) *contract.Object {
 		"thresholds", contract.ObjectOf("giftCoin", contract.DefaultGiftCoin),
 		"audio", contract.ObjectOf("volume", 0.4, "enabled", true),
 		"feed", contract.ObjectOf("maxItems", 8, "opsBuffer", opsBuffer),
-		"filter", contract.ObjectOf("path", "config/danmaku-filter.local.txt"),
 	)
 }
 

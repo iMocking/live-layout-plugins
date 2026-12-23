@@ -73,6 +73,67 @@ func setYAMLTheme(doc *yaml.Node, themeValue *contract.Value) error {
 	return nil
 }
 
+// literalStringNode 是 YAML 字面块标量（`|`）：filter.rules 恒以换行收尾，编成块更可读。
+func literalStringNode(text string) *yaml.Node {
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: text, Style: yaml.LiteralStyle}
+}
+
+// newLocalConfigDocForFilter 在 config.local.yaml 不存在时造一份只含 filter.rules 的文档。
+func newLocalConfigDocForFilter(rules string) *yaml.Node {
+	root := &yaml.Node{
+		Kind:        yaml.MappingNode,
+		Tag:         "!!map",
+		HeadComment: "config/config.local.yaml — 本机覆盖写（已被 .gitignore 忽略）；filter.append 只改 filter.rules 键，其余覆盖与 secrets 保留",
+	}
+	filterMap := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "rules"},
+		literalStringNode(rules),
+	}}
+	root.Content = []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "filter"},
+		filterMap,
+	}
+	return &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}}
+}
+
+// setYAMLFilterRules 只改/追加根映射的 filter.rules：保留其它键、secrets 与尽量多的注释。
+func setYAMLFilterRules(doc *yaml.Node, rules string) error {
+	if doc == nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("yaml: 根必须是映射")
+	}
+	root := doc.Content[0]
+	next := literalStringNode(rules)
+	var filterMap *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		keyNode := root.Content[i]
+		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == "filter" {
+			filterMap = root.Content[i+1]
+			break
+		}
+	}
+	if filterMap == nil {
+		filterMap = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "filter"}, filterMap)
+	} else if filterMap.Kind != yaml.MappingNode {
+		return fmt.Errorf("yaml: filter 必须是映射")
+	}
+	for i := 0; i+1 < len(filterMap.Content); i += 2 {
+		keyNode := filterMap.Content[i]
+		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == "rules" {
+			old := filterMap.Content[i+1]
+			next.HeadComment = old.HeadComment
+			next.LineComment = old.LineComment
+			next.FootComment = old.FootComment
+			filterMap.Content[i+1] = next
+			return nil
+		}
+	}
+	filterMap.Content = append(filterMap.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "rules"}, next)
+	return nil
+}
+
 func valueToYAMLNode(v *contract.Value) *yaml.Node {
 	if v == nil {
 		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}

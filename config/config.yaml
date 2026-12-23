@@ -21,8 +21,8 @@ _doc:
   feed: 事件流容量（REQ-10 / REQ-16）
   feed.maxItems: 观众可见层事件流的滚动窗口条数
   feed.opsBuffer: 本机层弹幕缓冲上限，超出丢弃最旧
-  filter: 不上屏名单（REQ-17）；文件本身是 gitignore 的本机文件
-  filter.path: "名单文件路径（相对 config/），每行一条规则、支持 # 注释、热加载"
+  filter: 不上屏名单（REQ-17 / DEC-85）；内联在本机覆盖配置 config.local.yaml 的 filter.rules
+  filter.rules: "多行文本，每行一条规则；空行忽略、以 # 开头的行是注释；含控制字符或超过 120 字符的行计入 parseErrors 并跳过。写在 config/config.local.yaml 的 filter.rules（YAML 块 `|`）；filter.append 追加时会把生效规则整体物化写回本机覆盖"
   transport: 传输端点（DEC-18 / DEC-23）；联调地址由配置注入而不是代码常量（REQ-30）
   transport.gateway: 网关本地 WebSocket 地址；只允许环回地址，绝不公网暴露（REQ-21）
   transport.devServer: overlay 开发服务地址；直播姬「素材 → 浏览器」填这个值（docs/02 §1）
@@ -51,7 +51,7 @@ feed:
   maxItems: 8
   opsBuffer: 200
 filter:
-  path: danmaku-filter.local.txt
+  rules: ""
 transport:
   gateway: ws://127.0.0.1:5310
   devServer: http://127.0.0.1:5173
