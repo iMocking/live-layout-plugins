@@ -130,8 +130,25 @@ test("产物 CSS 携带完整令牌面：安全区比例与槽位坐标随构建
   assert.match(css, /--lh-slot-frame-w:\s*1916px/);
   assert.match(css, /--lh-slot-title-x:\s*42px/);
   assert.match(css, /--lh-slot-feed-y:\s*42px/);
-  assert.match(css, /--lh-slot-feed-h:\s*920px/);
+  // DEC-77：右栏底部切出形象站位竖幅后，事件流减高到 384；竖幅坐标同样随构建落地
+  assert.match(css, /--lh-slot-feed-h:\s*384px/);
+  assert.match(css, /--lh-slot-figure-x:\s*1494px/);
+  assert.match(css, /--lh-slot-figure-y:\s*450px/);
+  assert.match(css, /--lh-slot-figure-w:\s*384px/);
+  assert.match(css, /--lh-slot-figure-h:\s*512px/);
   assert.match(css, /--lh-slot-feed-z/);
+  // 形象站位的卡片外壳只吃 figure 槽位变量（几何仍由生成物驱动，不回落成 CSS 里的硬编码数字）
+  const figureRule = /\.lh-hud-decor--figure\{([^}]*)\}/.exec(css);
+  assert.ok(figureRule, "产物 CSS 里没有 .lh-hud-decor--figure 规则");
+  assert.equal(
+    [...figureRule[1].matchAll(/--lh-slot-([a-z]+)-/g)]
+      .map((m) => m[1])
+      .every((n) => n === "figure"),
+    true,
+    "形象站位规则引用了别的槽位变量",
+  );
+  assert.match(figureRule[1], /width:var\(--lh-slot-figure-w\)/);
+  assert.match(figureRule[1], /height:var\(--lh-slot-figure-h\)/);
 });
 
 test("默认产物不含调试线框标记（REQ-6：安全区线框只在开关下出现）", () => {

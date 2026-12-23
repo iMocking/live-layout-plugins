@@ -458,6 +458,40 @@ test("背景档与立绘素材：image 档换 data-bg-kind，左右立绘各自�
   assert.equal((crMarkup.match(/<img class="lh-hud-decor /g) ?? []).length, 1);
   assert.equal(crMarkup.includes("lh-hud-decor--left"), false);
   assert.ok(crMarkup.includes(`src="${right}"`));
+
+  // DEC-77：形象站位与左右立绘同一条渲染通道 —— 只在非空时出节点，且排在左右之后
+  const figure = asset("png", "QUJD");
+  const cyberFigure = resolveTheme({
+    template: "cyber",
+    style: "cyber",
+    overrides: { decor: { left, right, figure } },
+  });
+  const fMarkup = compose.renderOverlayFor(cyberFigure, false);
+  assert.ok(
+    fMarkup.includes(`<img class="lh-hud-decor lh-hud-decor--figure" src="${figure}" alt="" />`),
+    "形象站位非空时必须出场景位图节点",
+  );
+  assert.equal((fMarkup.match(/<img class="lh-hud-decor /g) ?? []).length, 3);
+  assert.ok(
+    fMarkup.indexOf("lh-hud-decor--left") < fMarkup.indexOf("lh-hud-decor--figure"),
+    "绘制序：左 → 右 → 形象站位",
+  );
+  assert.ok(fMarkup.includes('<div class="lh-hud-scene" aria-hidden="true">'));
+  assert.equal(
+    (compose.renderOverlayFor(cyberRightOnly, false).match(/lh-hud-decor--figure/g) ?? []).length,
+    0,
+    "空素材不出形象节点（也不能出 src=undefined）",
+  );
+  // classic 不消费形象站位（DEC-77）：即使主题里有，也不出节点、不涨图片数
+  const classicFigure = resolveTheme({
+    template: "classic",
+    style: "cute",
+    overrides: { decor: { left, right, figure } },
+  });
+  const cfMarkup = classic.classicMarkup(classicFigure);
+  assert.equal(cfMarkup.includes("lh-classic-decor--figure"), false);
+  assert.equal(cfMarkup.includes(figure), false);
+  assert.equal((cfMarkup.match(/<img class="lh-classic-decor /g) ?? []).length, 2);
 });
 
 test("renderOverlayFor：classic 走经典分区（调试层可选），cyber / null 与默认画面逐字节相同", () => {
@@ -546,13 +580,12 @@ test("structureKey：只算会改 markup 的字段；颜色 / 圆角 / 线宽 / 
     JSON.stringify([
       "cyber",
       "plain",
-      asset(),
-      "",
+      { left: asset(), right: "", figure: "" },
       "乙",
       DEFAULT_THEME_TEXTS.welcomeSub,
       [...DEFAULT_THEME_TEXTS.tickerMessages],
     ]),
-    "cyber 模板的 key 认背景档 / 左右立绘 / 标题两句文案 / 滚动消息（槽位与边框固定，分区不进结构）",
+    "cyber 模板的 key 认背景档 / 整份 decor（左右立绘 + 形象站位）/ 标题两句文案 / 滚动消息（槽位与边框固定，分区不进结构）",
   );
   const cyberTicker = resolveTheme({
     template: "cyber",
@@ -599,6 +632,7 @@ test("structureKey：只算会改 markup 的字段；颜色 / 圆角 / 线宽 / 
     ["背景档", { background: { kind: "gradient" } }],
     ["左立绘", { decor: { left: asset("webp") } }],
     ["右立绘", { decor: { right: asset("webp") } }],
+    ["形象站位", { decor: { figure: asset("webp") } }],
   ]) {
     const changed = resolveTheme({
       template: "cyber",
@@ -656,6 +690,18 @@ test("structureKey：只算会改 markup 的字段；颜色 / 圆角 / 线宽 / 
     const changed = resolveTheme({ template: "classic", style: "cute", overrides });
     assert.notEqual(stageMod.structureKey(changed), key, `${why}改动没进结构键`);
   }
+  // DEC-77：形象站位只有 cyber 消费，classic 分支的键里不能出现它（否则改一张不上屏的图会白重画一次）
+  assert.equal(
+    stageMod.structureKey(
+      resolveTheme({
+        template: "classic",
+        style: "cute",
+        overrides: { texts: { welcome: "甲" }, decor: { figure: asset() } },
+      }),
+    ),
+    key,
+    "classic：形象站位改动不该让结构键变化",
+  );
 });
 
 test("createStageRenderer：同键只刷变量（不重建 DOM）；键变先停旧绑定器再挂新并回填当前数据", async () => {
@@ -1079,11 +1125,12 @@ test("DEC-75 编辑器派生纯函数：基线 / 归一化 / 摊平差异 / 覆�
   assert.equal(flat["texts.tickerMessages"], JSON.stringify(baseTheme.texts.tickerMessages));
   assert.equal(flat["background.kind"], "plain");
   assert.equal(flat["decor.left"], "");
+  assert.equal(flat["decor.figure"], "");
   assert.equal(flat["regions.banner"], true);
   assert.equal(
     Object.keys(flat).length,
-    40,
-    "9 色 + 6 透明 + 4 圆角 + 4 线宽 + 2 字体 + 2 背景 + 2 立绘 + 5 分区 + 4 文案 + 2 列表 = 40",
+    41,
+    "9 色 + 6 透明 + 4 圆角 + 4 线宽 + 2 字体 + 2 背景 + 3 贴图 + 5 分区 + 4 文案 + 2 列表 = 41",
   );
 
   const changed = draftMod.draftResolved(
@@ -1114,6 +1161,16 @@ test("DEC-75 编辑器派生纯函数：基线 / 归一化 / 摊平差异 / 覆�
     },
   );
   assert.equal(draftMod.setOverride(base, "regions.main", false).overrides.regions.main, false);
+  // DEC-77 的形象站位走 decor 通路：合法素材写入、非法素材原样返回、可单条清除
+  const fig = draftMod.setOverride(base, "decor.figure", asset("png", "QUJD"));
+  assert.equal(fig.overrides.decor.figure, asset("png", "QUJD"));
+  assert.equal(draftMod.setOverride(base, "decor.figure", "nope") === base, true);
+  assert.equal(draftMod.setOverride(base, "decor.bogus", asset()) === base, true);
+  assert.equal(
+    draftMod.clearOverride(fig, "decor.figure").overrides.decor,
+    undefined,
+    "形象站位是 decor 里唯一的键时，清除后整组消失",
+  );
   assert.equal(
     draftMod.setOverride(base, "background.kind", "gradient").overrides.background.kind,
     "gradient",
@@ -1135,6 +1192,7 @@ test("DEC-75 编辑器派生纯函数：基线 / 归一化 / 摊平差异 / 覆�
     ["fonts.body", "fonts"],
     ["background.kind", "media"],
     ["decor.right", "media"],
+    ["decor.figure", "media"],
     ["texts.welcome", "content"],
     ["texts.labels", "content"],
     ["regions.banner", "regions"],
@@ -1151,6 +1209,10 @@ test("DEC-75 编辑器派生纯函数：基线 / 归一化 / 摊平差异 / 覆�
   assert.equal(draftMod.isVisiblePath("texts.tickerMessages", "classic"), false);
   assert.equal(draftMod.isVisiblePath("texts.labels", "classic"), true);
   assert.equal(draftMod.isVisiblePath("regions.banner", "classic"), true);
+  // DEC-77：形象站位只在 cyber 版式可见（classic 不渲染它，控件跟着藏，不留死开关）
+  assert.equal(draftMod.isVisiblePath("decor.figure", "cyber"), true);
+  assert.equal(draftMod.isVisiblePath("decor.figure", "classic"), false);
+  assert.equal(draftMod.isVisiblePath("decor.left", "classic"), true);
 
   assert.deepEqual(draftMod.validateDraft(base), [], "出厂草稿可保存");
   const emptyTexts = draftMod.withText(draftMod.withText(base, "welcome", " "), "welcomeSub", "");

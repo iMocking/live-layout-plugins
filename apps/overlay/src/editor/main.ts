@@ -95,7 +95,7 @@ type RadiusKey = (typeof THEME_RADIUS_KEYS)[number];
 type LineKey = (typeof THEME_LINE_KEYS)[number];
 type ListKey = "labels" | "tickerMessages";
 type SectionId = "template" | "preset" | DraftSection;
-type MediaTarget = "background.image" | "decor.left" | "decor.right";
+type MediaTarget = "background.image" | "decor.left" | "decor.right" | "decor.figure";
 type NumberPathSection = "alpha" | "radius" | "lineWidth";
 
 const COLOR_LABELS: Readonly<Record<ColorKey, string>> = {
@@ -195,7 +195,7 @@ const SECTION_META: Readonly<Record<SectionId, { title: string; desc: string }>>
   },
   media: {
     title: "背景与立绘",
-    desc: "底景类型与三张位图（背景一张、左右立绘各一张）。",
+    desc: "底景类型与位图（背景一张、左右立绘各一张；cyber 版式另有形象站位一张）。",
   },
   content: {
     title: "文案与列表",
@@ -818,11 +818,15 @@ function listGroup(r: ResolvedTheme, list: ListKey): string {
 
 function mediaValue(r: ResolvedTheme, target: MediaTarget): string {
   if (target === "background.image") return r.background.image;
-  return target === "decor.left" ? r.decor.left : r.decor.right;
+  if (target === "decor.left") return r.decor.left;
+  return target === "decor.right" ? r.decor.right : r.decor.figure;
 }
 
 function mediaTargetOf(value: string | null | undefined): MediaTarget | null {
-  return value === "background.image" || value === "decor.left" || value === "decor.right"
+  return value === "background.image" ||
+    value === "decor.left" ||
+    value === "decor.right" ||
+    value === "decor.figure"
     ? value
     : null;
 }
@@ -990,6 +994,10 @@ function renderPanel(): void {
         '<div class="group-label"><h3>立绘</h3><span>贴底对齐 · 最多占宽 28%</span></div>' +
         mediaCard("decor.left", "左侧立绘", "透明 PNG / WebP 贴图") +
         mediaCard("decor.right", "右侧立绘", "透明 PNG / WebP 贴图") +
+        (r.template === "cyber"
+          ? '<div class="group-label"><h3>形象站位</h3><span>右栏底部 3:4 竖幅 · 立绘脚贴底边</span></div>' +
+            mediaCard("decor.figure", "虚拟形象", "透明 PNG / WebP 立绘（仅 cyber 版式消费）")
+          : "") +
         `<p class="foot-note">图片按 <code>image.ts</code> 口径以 data URL 写入覆盖（≤ ${String(THEME_ASSET_MAX_CHARS)} 字符保留原图，超出走画布压缩 WebP → PNG；只收 PNG / JPEG / WebP / GIF）。清除背景图时若当前为图片档，<code>background.kind</code> 一并回到纯色档。</p>`;
       break;
     }

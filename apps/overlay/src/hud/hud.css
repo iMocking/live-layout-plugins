@@ -127,6 +127,32 @@
   right: 0;
 }
 
+/*
+ * 形象站位（REQ-53 / DEC-77）：右栏底部的 3:4 竖幅卡片，几何只来自生成的 `--lh-slot-figure-*`，
+ * 与 `.lh-slot--feed` 同族取色（同一批令牌通道，不新增色值来源、不新增位图资源）。
+ * 卡片底与描边画在这枚 `<img>` 自己身上、不另建 DOM 节点——播出面 JS 只剩几十字节余量（DEC-52），
+ * 多一枚 section 就会顶破上限；`object-position: bottom` 让立绘脚贴卡片底边，`contain` 保证不变形。
+ */
+.lh-hud-decor--figure {
+  left: var(--lh-slot-figure-x);
+  top: var(--lh-slot-figure-y);
+  right: auto;
+  bottom: auto;
+  width: var(--lh-slot-figure-w);
+  height: var(--lh-slot-figure-h);
+  max-width: none;
+  max-height: none;
+  z-index: var(--lh-slot-figure-z);
+  object-position: bottom center;
+  padding: var(--lh-radius-md);
+  border-radius: var(--lh-radius-lg);
+  border: 1px solid rgba(var(--lh-color-primary-rgb), 0.32);
+  background: linear-gradient(180deg, var(--lh-surface-alt-fill), var(--lh-surface-fill));
+  box-shadow:
+    0 22px 48px rgba(var(--lh-color-surface-rgb), 0.62),
+    inset 0 1px 0 rgba(var(--lh-color-glow-rgb), 0.22);
+}
+
 .lh-slot {
   position: absolute;
   pointer-events: none;

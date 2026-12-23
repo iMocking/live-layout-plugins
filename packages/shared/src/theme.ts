@@ -103,7 +103,13 @@ export interface ThemeDecor {
   left: string;
   /** 右侧立绘 / 贴纸 */
   right: string;
+  /** 形象站位（右栏底部的独立竖幅区，仅 cyber 版式消费；空串=不显示，REQ-53 / DEC-77） */
+  figure: string;
 }
+
+/** 立绘分组的键集（校验与编辑器共用一份，不写第二处清单） */
+export const THEME_DECOR_KEYS = ["left", "right", "figure"] as const;
+export type ThemeDecorKey = (typeof THEME_DECOR_KEYS)[number];
 
 export const THEME_REGION_KEYS = ["banner", "rank", "main", "side", "labels"] as const;
 export type ThemeRegionKey = (typeof THEME_REGION_KEYS)[number];
@@ -170,7 +176,11 @@ export const DEFAULT_THEME_BACKGROUND: Readonly<ThemeBackground> = Object.freeze
   image: "",
 });
 
-export const DEFAULT_THEME_DECOR: Readonly<ThemeDecor> = Object.freeze({ left: "", right: "" });
+export const DEFAULT_THEME_DECOR: Readonly<ThemeDecor> = Object.freeze({
+  left: "",
+  right: "",
+  figure: "",
+});
 
 export const DEFAULT_THEME_REGIONS: Readonly<ThemeRegions> = Object.freeze({
   banner: true,
@@ -218,8 +228,9 @@ export const THEME_ASSET_PREFIX = (() => {
   }
   return out;
 })();
+/** 四张位图（背景 + 左右立绘 + 形象站位）各自的单张上界；合计顶格仍须留在网关 256KB 帧上限内（DEC-77 把第四张压进同一总池，不抬总上限） */
 export const THEME_ASSET_MAX_CHARS = 60000;
-/** 三张位图（背景 + 左右立绘）各自顶格时的总长上界；须留在网关 256KB 帧上限内 */
+/** 全主题位图总长上界（背景 / 左右立绘 / 形象站位四张共用这一池，不是每张 18 万）；须留在网关 256KB 帧上限内 */
 export const THEME_ASSET_TOTAL_MAX_CHARS = THEME_ASSET_MAX_CHARS * 3;
 
 const ASSET_KIND_RE = /^(png|jpeg|webp|gif);base64,/;
@@ -464,9 +475,10 @@ function checkBackground(path: string, value: unknown, issues: ThemeIssue[]): vo
 function checkDecor(path: string, value: unknown, issues: ThemeIssue[]): void {
   const obj = sectionObject(path, value, issues);
   if (!obj) return;
-  checkKeys(path, obj, ["left", "right"], issues);
-  if (obj.left !== undefined) checkAsset(`${path}.left`, obj.left, issues);
-  if (obj.right !== undefined) checkAsset(`${path}.right`, obj.right, issues);
+  checkKeys(path, obj, THEME_DECOR_KEYS, issues);
+  for (const key of THEME_DECOR_KEYS) {
+    if (obj[key] !== undefined) checkAsset(`${path}.${key}`, obj[key], issues);
+  }
 }
 
 function checkRegions(path: string, value: unknown, issues: ThemeIssue[]): void {
@@ -620,7 +632,11 @@ function checkOverrides(path: string, value: unknown, issues: ThemeIssue[]): voi
 
   const bg = obj.background as Record<string, unknown> | undefined;
   const decor = obj.decor as Record<string, unknown> | undefined;
-  const total = assetLength(bg, "image") + assetLength(decor, "left") + assetLength(decor, "right");
+  const total =
+    assetLength(bg, "image") +
+    assetLength(decor, "left") +
+    assetLength(decor, "right") +
+    assetLength(decor, "figure");
   if (total > THEME_ASSET_TOTAL_MAX_CHARS) {
     pushIssue(
       issues,
@@ -728,8 +744,9 @@ function sanitizeOverrides(raw: unknown): ThemeOverrides {
   const decorRaw = sectionObjectLike(obj.decor);
   const decor: Partial<ThemeDecor> = {};
   if (decorRaw) {
-    if (isAssetOrEmpty(decorRaw.left)) decor.left = decorRaw.left;
-    if (isAssetOrEmpty(decorRaw.right)) decor.right = decorRaw.right;
+    for (const key of THEME_DECOR_KEYS) {
+      if (isAssetOrEmpty(decorRaw[key])) decor[key] = decorRaw[key] as string;
+    }
   }
   if (Object.keys(decor).length > 0) out.decor = decor;
 
@@ -796,9 +813,11 @@ export function resolveTheme(config?: ThemeConfig | null): ResolvedTheme {
   let decor: ThemeDecor = {
     left: overrides.decor?.left ?? DEFAULT_THEME_DECOR.left,
     right: overrides.decor?.right ?? DEFAULT_THEME_DECOR.right,
+    figure: overrides.decor?.figure ?? DEFAULT_THEME_DECOR.figure,
   };
-  const total = background.image.length + decor.left.length + decor.right.length;
-  if (total > THEME_ASSET_TOTAL_MAX_CHARS) decor = { left: "", right: "" };
+  const total =
+    background.image.length + decor.left.length + decor.right.length + decor.figure.length;
+  if (total > THEME_ASSET_TOTAL_MAX_CHARS) decor = { left: "", right: "", figure: "" };
 
   const regions: ThemeRegions = { ...DEFAULT_THEME_REGIONS, ...(overrides.regions ?? {}) };
   const texts: ThemeTexts = {

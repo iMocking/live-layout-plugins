@@ -3,6 +3,7 @@
  *
  * 5% 安全区仍由 `TOKENS.safeInset` 推导（classic 与验收口径）；cyber HUD 槽位按 DEC-72
  * 外框 `lineWidth.thin`（默认 2px）+ 40px gutter 组合，每个几何数字仍从令牌与画布推导。
+ * DEC-77 起右栏底部多出 `figure` 竖幅槽（栏宽 384 × 高 512），事件流相应减高。
  * 同样先植入反例，证明这些推导会红。
  */
 import { test } from "node:test";
@@ -69,16 +70,17 @@ test("生成的令牌把 --safe-inset 与派生坐标一起交给 CSS（docs/02 
   assert.equal(cssVar("lh-safe-h"), "972px");
 });
 
-test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70 / DEC-72 / DEC-74）：外框 2、内容 42、事件栏与标题同顶、水平较 5% 安全区外扩 54", () => {
+test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70 / DEC-72 / DEC-74 / DEC-77）：外框 2、内容 42、事件栏与标题同顶、水平较 5% 安全区外扩 54", () => {
   const f = HUD_SLOTS.frame;
   assert.deepEqual([f.x, f.y, f.w, f.h], [2, 2, 1916, 1076]);
   const content = hudContentRect();
   assert.deepEqual(content, { x: 42, y: 42, w: 1836, h: 996 });
   assert.equal(HUD_SLOTS.feed.y, HUD_SLOTS.title.y);
-  assert.deepEqual(HUD_SLOTS.feed, { x: 1494, y: 42, w: 384, h: 920, z: 4 });
+  assert.deepEqual(HUD_SLOTS.feed, { x: 1494, y: 42, w: 384, h: 384, z: 4 });
   assert.deepEqual(HUD_SLOTS.metrics, { x: 42, y: 964, w: 1412, h: 74, z: 3 });
-  assert.equal(HUD_SLOTS.feed.y + HUD_SLOTS.feed.h, HUD_SLOTS.status.y - geo.ROW_GAP);
-  for (const name of ["title", "metrics", "feed", "status"]) {
+  // DEC-77：事件栏底边改为让出右栏底部的形象站位区，两者之间仍是唯一的 rowGap
+  assert.equal(HUD_SLOTS.feed.y + HUD_SLOTS.feed.h, HUD_SLOTS.figure.y - geo.ROW_GAP);
+  for (const name of ["title", "metrics", "feed", "figure", "status"]) {
     const b = HUD_SLOTS[name];
     assert.ok(b.x >= content.x && b.y >= content.y, `${name} 左上越界`);
     assert.ok(
@@ -86,12 +88,13 @@ test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70 / DEC-72 / DEC
       `${name} 右下越界`,
     );
   }
-  // 5% 安全区检查如实反映 DEC-69 / DEC-72 的外扩：五个槽位都报越界（是预期现态）
+  // 5% 安全区检查如实反映 DEC-69 / DEC-72 的外扩：六枚槽位都报越界（是预期现态，条数随槽位数走）
   assert.deepEqual(safeAreaViolations(HUD_SLOTS), [
     "frame: 包围盒越出安全区",
     "title: 包围盒越出安全区",
     "metrics: 包围盒越出安全区",
     "feed: 包围盒越出安全区",
+    "figure: 包围盒越出安全区",
     "status: 包围盒越出安全区",
   ]);
   assert.equal(safeRect().x - content.x, 54, "内容包络水平较 5% 安全区外扩 54px");
@@ -105,6 +108,32 @@ test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70 / DEC-72 / DEC
     content.y + content.h - (safeRect().y + safeRect().h),
     12,
     "内容包络下沿较 5% 安全区外扩 12px",
+  );
+});
+
+test("形象站位槽（REQ-53 / DEC-77）：右栏底部 3:4 竖幅，栏宽定高，与上下卡片各留一个 rowGap", () => {
+  const g = HUD_SLOTS.figure;
+  assert.deepEqual(g, { x: 1494, y: 450, w: 384, h: 512, z: 1 });
+  // 「按右侧宽度定高度、宽高比 3/4」= 高恰为宽的 4/3，且与事件栏同宽同左沿（同一枚 railWidth）
+  assert.equal(g.w, HUD_SLOTS.feed.w);
+  assert.equal(g.x, HUD_SLOTS.feed.x);
+  assert.equal(g.h, (g.w * 4) / 3);
+  // 竖幅仍由字号阶梯整倍导出（xxl × 8），不新增令牌；上下间隙都是既有的 rowGap（24px）
+  assert.equal(g.h, TOKENS.fontStep.xxl * 8);
+  assert.equal(g.y + g.h + TOKENS.radius.md * 2, HUD_SLOTS.status.y);
+  assert.equal(HUD_SLOTS.feed.y + HUD_SLOTS.feed.h + TOKENS.radius.md * 2, g.y);
+  // 让位只吃事件流的高：顶边、右栏左沿、状态栏与指标槽底边都没动，整列由 rowGap 严丝合缝铺满
+  assert.equal(HUD_SLOTS.feed.y, HUD_SLOTS.title.y);
+  assert.equal(HUD_SLOTS.feed.y, hudContentRect().y);
+  assert.equal(
+    HUD_SLOTS.status.y + HUD_SLOTS.status.h,
+    hudContentRect().y + hudContentRect().h,
+    "状态栏仍贴内容区底边",
+  );
+  assert.equal(
+    HUD_SLOTS.feed.h,
+    g.y - TOKENS.radius.md * 2 - HUD_SLOTS.feed.y,
+    "事件流减高恰等于让出的竖幅区加一个间隙",
   );
 });
 

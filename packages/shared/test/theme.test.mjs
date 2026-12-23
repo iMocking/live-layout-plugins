@@ -161,7 +161,7 @@ test("resolveTheme 无配置 = cyber × cyber：令牌与预设同值，文案 /
     assert.deepEqual(t.lineWidth, { ...preset.lineWidth });
     assert.deepEqual(t.fonts, { ...preset.fonts });
     assert.deepEqual(t.background, { kind: "plain", image: "" });
-    assert.deepEqual(t.decor, { left: "", right: "" });
+    assert.deepEqual(t.decor, { left: "", right: "", figure: "" });
     assert.deepEqual(t.regions, { ...DEFAULT_THEME_REGIONS });
     assert.deepEqual(t.texts, {
       ...DEFAULT_THEME_TEXTS,
@@ -213,7 +213,7 @@ test("resolveTheme：预设 + 合法覆盖逐项合并；非法项丢弃回落�
   assert.equal(t.fonts.display, "Custom Sans");
   assert.equal(t.fonts.body, preset.fonts.body);
   assert.deepEqual(t.background, { kind: "gradient", image: "" });
-  assert.deepEqual(t.decor, { left: asset("webp"), right: "" });
+  assert.deepEqual(t.decor, { left: asset("webp"), right: "", figure: "" });
   assert.deepEqual(t.regions, { ...DEFAULT_THEME_REGIONS, main: false });
   assert.deepEqual(t.texts, {
     ...DEFAULT_THEME_TEXTS,
@@ -226,7 +226,7 @@ test("resolveTheme：预设 + 合法覆盖逐项合并；非法项丢弃回落�
   const badBg = resolveTheme(withOverride({ background: { kind: "video", image: "nope" } }));
   assert.deepEqual(badBg.background, { kind: "plain", image: "" });
   const badDecor = resolveTheme(withOverride({ decor: { left: "nope", right: asset("png") } }));
-  assert.deepEqual(badDecor.decor, { left: "", right: asset("png") });
+  assert.deepEqual(badDecor.decor, { left: "", right: asset("png"), figure: "" });
   assert.deepEqual(
     resolveTheme(withOverride({ texts: { labels: ["x".repeat(THEME_LABEL_MAX + 1), "ok"] } })).texts
       .labels,
@@ -263,7 +263,7 @@ test("validateThemeConfig：合法配置 0 issue；缺失 / 类型 / 枚举 / �
         lineWidth: { hairline: THEME_LINE_MIN, thin: 2, base: 3, frame: THEME_LINE_MAX },
         fonts: { display: "Custom Sans", body: "KaiTi" },
         background: { kind: "image", image: asset("png") },
-        decor: { left: asset("jpeg"), right: "" },
+        decor: { left: asset("jpeg"), right: "", figure: asset("webp") },
         regions: { banner: true, rank: false, main: true, side: false, labels: true },
         texts: {
           welcome: "欢迎",
@@ -412,6 +412,17 @@ test("validateThemeConfig：色值 / 透明度 / 圆角 / 线宽 / 字体 / 背�
     "pattern",
   );
   findIssue(withOverride({ decor: { top: asset() } }), "theme.overrides.decor.top", "unknown-key");
+  // DEC-77 的形象站位与左右立绘同校验面：非法形制报 pattern、空串合法、未知键仍被拒
+  findIssue(withOverride({ decor: { figure: "nope" } }), "theme.overrides.decor.figure", "pattern");
+  findIssue(
+    withOverride({ decor: { figure: asset("svg+xml") } }),
+    "theme.overrides.decor.figure",
+    "pattern",
+  );
+  assert.deepEqual(
+    validateThemeConfig(withOverride({ decor: { left: "", right: "", figure: asset() } })),
+    [],
+  );
   assert.deepEqual(validateThemeConfig(withOverride({ decor: { left: "", right: "" } })), []);
 
   // regions：布尔
@@ -505,19 +516,33 @@ test("validateThemeConfig：色值 / 透明度 / 圆角 / 线宽 / 字体 / 背�
   findIssue(withOverride({ texts: { ghost: "x" } }), "theme.overrides.texts.ghost", "unknown-key");
 });
 
-test("validateThemeConfig：位图总长上限（背景 + 左右立绘）在 theme.overrides 上报 max", () => {
-  const big = `${THEME_ASSET_PREFIX}png;base64,${"A".repeat(THEME_ASSET_MAX_CHARS)}`;
-  const issue = findIssue(
-    withOverride({
-      background: { kind: "image", image: big },
-      decor: { left: big, right: big },
-    }),
-    "theme.overrides",
-    "max",
-  );
-  assert.match(issue.message, new RegExp(String(THEME_ASSET_TOTAL_MAX_CHARS)));
-  // 三张各自合法时不可能超总长（单张上限 × 3 恰为总长上限）
+test("validateThemeConfig：位图总长上限（背景 + 三张贴图共用一个池）在 theme.overrides 上报 max", () => {
+  // 满额素材按 isValidThemeAsset 的口径取"上限内的最大合法长度"（前缀计入总长、base64 须 4 对齐）
+  const head = `${THEME_ASSET_PREFIX}png;base64,`;
+  const room = THEME_ASSET_MAX_CHARS - head.length;
+  const big = `${head}${"A".repeat(room - (room % 4))}`;
+  assert.equal(isValidThemeAsset(big), true, "满额素材本身合法");
+  assert.ok(big.length <= THEME_ASSET_MAX_CHARS);
+  // 池仍是「单张上限 × 3」，而 DEC-77 起槽位有四枚：三张满额恰好用完池、第四张再小也进不来。
+  // 这条等式是总长口径的锁——有人偷偷抬池子（或把形象站位算成免费）就会红。
   assert.equal(THEME_ASSET_TOTAL_MAX_CHARS, THEME_ASSET_MAX_CHARS * 3);
+  assert.deepEqual(
+    validateThemeConfig(
+      withOverride({ background: { kind: "image", image: big }, decor: { left: big, right: big } }),
+    ),
+    [],
+    "三张满额 = 恰好用完池，必须放行（对照臂）",
+  );
+  const over = withOverride({
+    background: { kind: "image", image: big },
+    decor: { left: big, right: big, figure: `${head}${B64}` },
+  });
+  const issues = validateThemeConfig(over);
+  assert.equal(issues.length, 1, "第四张哪怕只有几十字节，池也已用完 ⇒ 只报一条总长 max");
+  const issue = findIssue(over, "theme.overrides", "max");
+  assert.match(issue.message, new RegExp(String(THEME_ASSET_TOTAL_MAX_CHARS)));
+  // 解析面同样咬住：超池时三张贴图整体清空（形象站位不能靠挤掉左右立绘活下来）
+  assert.deepEqual(resolveTheme(over).decor, { left: "", right: "", figure: "" });
 });
 
 /* ------------------------------------------------------------------ *
@@ -582,7 +607,7 @@ test("toThemeConfig：写盘归一化 —— 丢弃非法字段、空覆盖不�
       lineWidth: { frame: 6 },
       fonts: { display: "F" },
       background: { kind: "image", image: asset(), junk: 1 },
-      decor: { left: asset("gif"), right: "bad" },
+      decor: { left: asset("gif"), right: "bad", figure: asset("webp") },
       regions: { main: false, banner: "y" },
       texts: {
         welcome: "hi",
@@ -603,7 +628,7 @@ test("toThemeConfig：写盘归一化 —— 丢弃非法字段、空覆盖不�
     lineWidth: { frame: 6 },
     fonts: { display: "F" },
     background: { kind: "image", image: asset() },
-    decor: { left: asset("gif") },
+    decor: { left: asset("gif"), figure: asset("webp") },
     regions: { main: false },
     texts: { welcome: "hi", labels: ["ok"], tickerMessages: ["留一", "留二"] },
   });
@@ -656,6 +681,9 @@ test("toThemeConfig：写盘归一化 —— 丢弃非法字段、空覆盖不�
     [],
     "清空滚动消息是合法意图，不能被回落成默认两条",
   );
+
+  // DEC-77：解析后的 decor 恒为三键（左 / 右 / 形象站位），缺键会让场景层渲染出 src="undefined"
+  assert.deepEqual(Object.keys(resolveTheme({}).decor).sort(), ["figure", "left", "right"]);
 
   assert.deepEqual([...THEME_OVERRIDE_KEYS].sort(), [
     "alpha",

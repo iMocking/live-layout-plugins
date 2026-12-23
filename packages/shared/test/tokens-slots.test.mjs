@@ -80,8 +80,15 @@ test("安全区 = 1920×1080 左右各 96px、上下各 54px", () => {
   assert.equal(safeArea().insetY, Math.round(1080 * 0.05));
 });
 
-test("槽位表可枚举且恰为 frame/metrics/feed/title/status", () => {
-  assert.deepEqual([...SLOT_NAMES].sort(), ["feed", "frame", "metrics", "status", "title"]);
+test("槽位表可枚举且恰为 frame/title/metrics/feed/figure/status", () => {
+  assert.deepEqual([...SLOT_NAMES].sort(), [
+    "feed",
+    "figure",
+    "frame",
+    "metrics",
+    "status",
+    "title",
+  ]);
   assert.deepEqual(Object.keys(HUD_SLOTS).sort(), [...SLOT_NAMES].sort());
   for (const name of SLOT_NAMES) {
     const box = HUD_SLOTS[name];
@@ -93,7 +100,7 @@ test("槽位表可枚举且恰为 frame/metrics/feed/title/status", () => {
   }
 });
 
-test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70 / DEC-72 / DEC-74）：外框 2、内容 42、事件栏与标题同顶、水平较 5% 安全区外扩 54px、事件栏宽 384", () => {
+test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70 / DEC-72 / DEC-74 / DEC-77）：外框 2、内容 42、事件栏与标题同顶、水平较 5% 安全区外扩 54px、事件栏宽 384", () => {
   const content = hudContentRect();
   assert.deepEqual(content, { x: 42, y: 42, w: 1836, h: 996 });
   assert.deepEqual(
@@ -108,19 +115,23 @@ test("HUD 槽位按高亮外框内距 40 排布（DEC-69 / DEC-70 / DEC-72 / DEC
     HUD_SLOTS.frame.y + HUD_SLOTS.frame.h - (HUD_SLOTS.metrics.y + HUD_SLOTS.metrics.h),
     gap,
   );
-  // DEC-70：弹幕（事件）板块顶部与最顶部标题条同顶，底边仍距状态栏 rowGap
+  // DEC-70：弹幕（事件）板块顶部与最顶部标题条同顶；DEC-77：底边让给形象站位竖幅，间隔仍是一个 rowGap
   assert.equal(HUD_SLOTS.feed.y, HUD_SLOTS.title.y);
-  assert.deepEqual(HUD_SLOTS.feed, { x: 1494, y: 42, w: 384, h: 920, z: 4 });
-  assert.equal(HUD_SLOTS.feed.y + HUD_SLOTS.feed.h, HUD_SLOTS.status.y - TOKENS.radius.md * 2);
-  for (const name of ["title", "metrics", "feed", "status"]) {
+  assert.deepEqual(HUD_SLOTS.feed, { x: 1494, y: 42, w: 384, h: 384, z: 4 });
+  assert.deepEqual(HUD_SLOTS.figure, { x: 1494, y: 450, w: 384, h: 512, z: 1 });
+  assert.equal(HUD_SLOTS.feed.y + HUD_SLOTS.feed.h, HUD_SLOTS.figure.y - TOKENS.radius.md * 2);
+  assert.equal(HUD_SLOTS.figure.y + HUD_SLOTS.figure.h, HUD_SLOTS.status.y - TOKENS.radius.md * 2);
+  assert.equal(HUD_SLOTS.figure.h, (HUD_SLOTS.figure.w * 4) / 3);
+  for (const name of ["title", "metrics", "feed", "figure", "status"]) {
     assert.ok(isInsideSafe(HUD_SLOTS[name], content), `${name} 越出 HUD 内容包络`);
   }
-  // 5% 安全区检查如实反映 DEC-69 / DEC-72 的外扩：五个槽位都报越界（不是静默放过）
+  // 5% 安全区检查如实反映 DEC-69 / DEC-72 的外扩：六枚槽位都报越界（不是静默放过）
   assert.deepEqual(safeAreaViolations(HUD_SLOTS), [
     "frame: 包围盒越出安全区",
     "title: 包围盒越出安全区",
     "metrics: 包围盒越出安全区",
     "feed: 包围盒越出安全区",
+    "figure: 包围盒越出安全区",
     "status: 包围盒越出安全区",
   ]);
 });
@@ -204,9 +215,14 @@ test("自定义令牌驱动安全区、槽位与生成 CSS：不再引用默认�
   assert.deepEqual(slots.frame, { x: 3, y: 3, w: 1274, h: 714, z: 0 });
   assert.deepEqual(slots.title, { x: 35, y: 35, w: 878, h: 48, z: 2 });
   assert.deepEqual(slots.metrics, { x: 35, y: 625, w: 878, h: 60, z: 3 });
-  assert.deepEqual(slots.feed, { x: 945, y: 35, w: 300, h: 598, z: 4 });
+  assert.deepEqual(slots.feed, { x: 945, y: 35, w: 300, h: 182, z: 4 });
+  assert.deepEqual(slots.figure, { x: 945, y: 233, w: 300, h: 400, z: 1 });
   assert.deepEqual(slots.status, { x: 945, y: 649, w: 300, h: 36, z: 5 });
-  for (const name of ["title", "metrics", "feed", "status"]) {
+  // DEC-77 的竖幅形制随令牌走：高 = xxl × 8 = 栏宽 × 4/3，间隙 = radius.md × 2
+  assert.equal(slots.figure.h, custom.fontStep.xxl * 8);
+  assert.equal(slots.figure.h, (slots.figure.w * 4) / 3);
+  assert.equal(slots.figure.y + slots.figure.h, slots.status.y - custom.radius.md * 2);
+  for (const name of ["title", "metrics", "feed", "figure", "status"]) {
     assert.ok(isInsideSafe(slots[name], hudContentRect(custom)), `${name} 越出自定义内容包络`);
   }
   const css = renderTokensCss(custom);
@@ -223,7 +239,11 @@ test("自定义令牌驱动安全区、槽位与生成 CSS：不再引用默认�
     `--${CSS_PREFIX}-slot-feed-x: 945px;`,
     `--${CSS_PREFIX}-slot-feed-y: 35px;`,
     `--${CSS_PREFIX}-slot-feed-w: 300px;`,
-    `--${CSS_PREFIX}-slot-feed-h: 598px;`,
+    `--${CSS_PREFIX}-slot-feed-h: 182px;`,
+    `--${CSS_PREFIX}-slot-figure-x: 945px;`,
+    `--${CSS_PREFIX}-slot-figure-y: 233px;`,
+    `--${CSS_PREFIX}-slot-figure-w: 300px;`,
+    `--${CSS_PREFIX}-slot-figure-h: 400px;`,
     `--${CSS_PREFIX}-slot-status-y: 649px;`,
     `--${CSS_PREFIX}-slot-status-h: 36px;`,
     `--${CSS_PREFIX}-radius-lg: 16px;`,

@@ -696,6 +696,22 @@ test("尺寸闸门（播出面）：上屏 JS 不该因为网关 / 开发依赖�
   //   probe 3258（gzip 1237）与 DEC-72 持平。
   //   **canary 仍咬住**：基线 40906 高于 38280（= 40960 − 2680），+2680 ⇒ 43586 > 40960。
   //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
+  // ── 2026-12-23 DEC-77 右栏底部形象站位（第四张位图槽）后的现读（同一口径，未抬上限）──
+  //   播出面 **40876** 字节 = `index-*.js` 878（gzip 524）+ `metrics-*.js` 8914（gzip 3553）+
+  //   `client-*.js` 8152（gzip 3146）+ `geometry-*.js` 1168（gzip 598）+ `letterbox-*.js` 21764
+  //   （gzip 8056）；gzip 合计 15877（Node `zlib.gzipSync` 默认档）。较 DEC-75 读数少 30 字节：
+  //   metrics +68（共享 `computeHudSlots` 多出 figureHeight / figureTop 两条派生），
+  //   letterbox −98（`compose.ts` 的 `HudBackdrop` 三字段收拢成一个 `decor` 对象 + 场景层改按
+  //   键序循环，`stage.ts` 的 cyber 结构键改吃整份 `theme.decor`；两处压缩后的字节省幅盖过
+  //   新增的第四张贴图）。余量 40960 − 40876 = **84 字节**（0.21%，严格小于上限）。
+  //   CSS 5 件共 64368（editor 25016 / letterbox 27718 / metrics 3048 / ops 7418 / probe 1168；
+  //   letterbox +566 = `.lh-hud-decor--figure` 卡片外壳、metrics +127 = 五枚 figure 槽位变量；
+  //   产物 `color-mix(` **0 处**，令牌通道 `var(--lh-…-rgb)` 包装的 rgba **205 处**，较 DEC-75 的
+  //   202 多 3 处即新规则里的 primary / surface / glow 三个 rgb 通道），不影响本条判定（只计 JS）。
+  //   不上屏：editor JS 56586（gzip 19809；形象站位上传卡）、ops 24190（gzip 9936）、
+  //   preview 1156（gzip 651）、probe 3258（gzip 1238）。
+  //   **canary 仍咬住**：基线 40876 高于 38280（= 40960 − 2680），+2680 ⇒ 43556 > 40960。
+  //   未抬上限：40960 仍是 2026-12-16 用户裁决（DEC-52）的数，本批只按实测翻正基线读数。
   assert.ok(
     onAirBytes < ON_AIR_LIMIT,
     `播出面 JS（index + 共享 chunk）合计 ${onAirBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(

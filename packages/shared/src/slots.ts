@@ -13,6 +13,8 @@
  * （`.lh-ticker`；槽键与几何保留，classic 3×2 指标网格沿用）。
  * DEC-74：滚动条高度收到 `fontStep.xl + radius.lg + radius.sm`（74px，对齐参考图红框），
  * 右侧事件栏收窄到 `fontStep.xxl × 6`（384px），主视窗随之等比外扩到 1412×814。
+ * DEC-77：右栏底部切出「形象站位」竖幅区（宽 = 栏宽 384、高 = `fontStep.xxl × 8` = 512，即 3:4
+ * 竖幅），事件流相应减高到 384；三块卡片之间的间隙仍是同一个 `rowGap`（24px），不引入新间隙形制。
  * v1 不做竖屏（REQ-7），因此这里只有横屏一套表。
  */
 import { TOKENS, safeRect, type Rect, type Tokens } from "./tokens.js";
@@ -24,7 +26,7 @@ export interface SlotBox extends Rect {
   z: number;
 }
 
-export const SLOT_NAMES = ["frame", "title", "metrics", "feed", "status"] as const;
+export const SLOT_NAMES = ["frame", "title", "metrics", "feed", "figure", "status"] as const;
 export type SlotName = (typeof SLOT_NAMES)[number];
 
 /** HUD 内容包络：外框外边距取既有线宽 thin 令牌（DEC-72，2px）+ 内侧 gutter（默认 40px；DEC-69），信息槽位与槽位覆写都落在这里 */
@@ -60,6 +62,10 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
   const statusTop = contentBottom - statusHeight;
   /** 指标槽贴内容区底边（DEC-65：与右侧状态栏底边对齐；DEC-71 保留槽键与几何，cyber 改消息滚动条；DEC-74 高 74） */
   const metricsTop = contentBottom - metricsHeight;
+  /** 形象站位高（DEC-77）：栏宽的 4/3 竖幅 = `fontStep.xxl × 8`（512），仍是字号阶梯的既有整倍形制，不新增令牌 */
+  const figureHeight = tokens.fontStep.xxl * 8;
+  /** 形象站位顶边：贴状态栏上方留一个 `rowGap`（DEC-77 用户要求卡片间隙与原视觉间隙同值 = 24px） */
+  const figureTop = statusTop - rowGap - figureHeight;
   /** 高亮外框内缩（DEC-72：既有线宽 thin 令牌 2px；由内容包络反推） */
   const frameInset = content.x - gutter;
 
@@ -82,13 +88,21 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
       h: metricsHeight,
       z: 3,
     }),
-    /** 事件流区（REQ-10 四类事件；DEC-73 起 cyber 底部滚动条改由主题配置驱动，不再占用此锚点）：与标题条同顶（DEC-70），底边距状态栏 rowGap */
+    /** 事件流区（REQ-10 四类事件；DEC-73 起 cyber 底部滚动条改由主题配置驱动，不再占用此锚点）：与标题条同顶（DEC-70），底边距形象站位栏 `rowGap`（DEC-77 由贴 status 改为让出底部竖幅区） */
     feed: freeze({
       x: railLeft,
       y: content.y,
       w: railWidth,
-      h: statusTop - rowGap - content.y,
+      h: figureTop - rowGap - content.y,
       z: 4,
+    }),
+    /** 形象站位（REQ-53 / DEC-77）：右栏底部竖幅，宽 = 栏宽、高 = 栏宽 × 4/3；只由 cyber 的场景层立绘节点消费（无 section），层序与左右立绘同带 */
+    figure: freeze({
+      x: railLeft,
+      y: figureTop,
+      w: railWidth,
+      h: figureHeight,
+      z: 1,
     }),
     /** 降级状态标记：角落、小尺寸、低对比（REQ-13） */
     status: freeze({
@@ -101,7 +115,7 @@ export function computeHudSlots(tokens: Tokens = TOKENS): Readonly<Record<SlotNa
   });
 }
 
-/** 默认槽位表：信息槽落在高亮外框内侧 40px 的内容包络（DEC-69；DEC-72 起外框 2px、内容 42 / 42 / 1836 / 996，水平较 5% 安全区外扩 54px、上下外扩 12px，由 hudContentRect 断言；DEC-74 起 title/metrics 宽 1412、metrics 高 74 贴底 y=964，feed/status 宽 384 贴右 x=1494） */
+/** 默认槽位表：信息槽落在高亮外框内侧 40px 的内容包络（DEC-69；DEC-72 起外框 2px、内容 42 / 42 / 1836 / 996，水平较 5% 安全区外扩 54px、上下外扩 12px，由 hudContentRect 断言；DEC-74 起 title/metrics 宽 1412、metrics 高 74 贴底 y=964，feed/status 宽 384 贴右 x=1494；DEC-77 起 figure 384×512 贴右贴底上方 y=450、feed 高 384） */
 export const HUD_SLOTS: Readonly<Record<SlotName, SlotBox>> = computeHudSlots(TOKENS);
 
 export interface SafeArea {
@@ -137,7 +151,7 @@ export function nonNegativeInt(value: number): boolean {
 /**
  * 返回越出给定矩形（默认 5% 安全区）的槽位名列表（T-0.2 验收方法的断言入口）。
  * 空数组 = 全部槽位包围盒都在该矩形内。HUD 默认信息槽按 DEC-69 / DEC-72 落在 `hudContentRect()`，
- * 较 5% 安全区四边外扩（水平 54px、纵向 12px），直接按默认安全区调用会报出五条越界（是预期现态）。
+ * 较 5% 安全区四边外扩（水平 54px、纵向 12px），直接按默认安全区调用会把几乎全部槽位报成越界（是预期现态，条数随槽位数走，别当不变量）。
  */
 export function safeAreaViolations(
   slots: Readonly<Record<string, Partial<SlotBox>>> = HUD_SLOTS,

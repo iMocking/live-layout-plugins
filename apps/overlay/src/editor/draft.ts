@@ -15,6 +15,7 @@ import {
   THEME_ALPHA_MAX,
   THEME_ALPHA_MIN,
   THEME_COLOR_KEYS,
+  THEME_DECOR_KEYS,
   THEME_FONT_KEYS,
   THEME_FONT_PATTERN,
   THEME_HEX_PATTERN,
@@ -40,6 +41,7 @@ import type {
   StylePresetKey,
   TemplateKey,
   ThemeConfig,
+  ThemeDecorKey,
   ThemeOverrides,
   ThemeRegionKey,
 } from "@soforge/live-layout-shared/theme";
@@ -53,7 +55,8 @@ export interface ThemeDraft {
 export type NumberSection = "alpha" | "radius" | "lineWidth";
 export type TextFieldKey = "welcome" | "welcomeSub" | "rankTitle" | "rankSub";
 export type FontKey = "display" | "body";
-export type DecorSide = "left" | "right";
+/** 立绘分组的键（左 / 右 / 形象站位）；沿用旧名以免界面各处再改一遍，键集与共享契约同源 */
+export type DecorSide = ThemeDecorKey;
 
 const NUMBER_KEYS: Readonly<Record<NumberSection, readonly string[]>> = {
   alpha: THEME_ALPHA_KEYS,
@@ -287,11 +290,9 @@ export function normalizeDraft(draft: ThemeDraft): ThemeDraft {
   }
   if (src.decor) {
     const keep: NonNullable<ThemeOverrides["decor"]> = {};
-    if (src.decor.left !== undefined && src.decor.left !== base.decor.left) {
-      keep.left = src.decor.left;
-    }
-    if (src.decor.right !== undefined && src.decor.right !== base.decor.right) {
-      keep.right = src.decor.right;
+    for (const key of THEME_DECOR_KEYS) {
+      const value = src.decor[key];
+      if (value !== undefined && value !== base.decor[key]) keep[key] = value;
     }
     if (Object.keys(keep).length > 0) out.decor = keep;
   }
@@ -335,6 +336,7 @@ export function flattenResolved(r: ResolvedTheme): Record<string, string | numbe
   m["background.image"] = r.background.image;
   m["decor.left"] = r.decor.left;
   m["decor.right"] = r.decor.right;
+  m["decor.figure"] = r.decor.figure;
   for (const k of THEME_REGION_KEYS) m[`regions.${k}`] = r.regions[k];
   for (const k of TEXT_ORDER) m[`texts.${k}`] = r.texts[k];
   m["texts.labels"] = JSON.stringify(r.texts.labels);
@@ -378,9 +380,9 @@ export function setOverride(draft: ThemeDraft, path: string, value: unknown): Th
     return draft;
   }
   if (section === "decor") {
-    if (key !== "left" && key !== "right") return draft;
+    if (!(THEME_DECOR_KEYS as readonly string[]).includes(key)) return draft;
     if (typeof value !== "string") return draft;
-    return withDecor(draft, key, value);
+    return withDecor(draft, key as ThemeDecorKey, value);
   }
   if (section === "texts") {
     if ((TEXT_KEYS as readonly string[]).includes(key)) {
@@ -422,7 +424,7 @@ export function sectionOfPath(path: string): DraftSection | null {
   return null;
 }
 
-/** 该覆盖路径在当前模板下是否可见（cyber 不显示周榜 / 标签 / 分区；classic 不显示滚动消息） */
+/** 该覆盖路径在当前模板下是否可见（cyber 不显示周榜 / 标签 / 分区；classic 不显示滚动消息与形象站位） */
 export function isVisiblePath(path: string, template: TemplateKey): boolean {
   if (template === "cyber") {
     return (
@@ -432,7 +434,7 @@ export function isVisiblePath(path: string, template: TemplateKey): boolean {
       !path.startsWith("regions.")
     );
   }
-  return path !== "texts.tickerMessages";
+  return path !== "texts.tickerMessages" && path !== "decor.figure";
 }
 
 /** 保存前的内容校验（必填文案 / 列表项非空 / 字体栈形制）；空数组＝可保存 */

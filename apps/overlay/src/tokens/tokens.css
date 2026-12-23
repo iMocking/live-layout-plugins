@@ -76,8 +76,13 @@
   --lh-slot-feed-x: 1494px;
   --lh-slot-feed-y: 42px;
   --lh-slot-feed-w: 384px;
-  --lh-slot-feed-h: 920px;
+  --lh-slot-feed-h: 384px;
   --lh-slot-feed-z: 4;
+  --lh-slot-figure-x: 1494px;
+  --lh-slot-figure-y: 450px;
+  --lh-slot-figure-w: 384px;
+  --lh-slot-figure-h: 512px;
+  --lh-slot-figure-z: 1;
   --lh-slot-status-x: 1494px;
   --lh-slot-status-y: 986px;
   --lh-slot-status-w: 384px;

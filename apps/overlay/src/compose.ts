@@ -9,33 +9,33 @@ import { classicMarkup } from "./classic/classic.ts";
 import { escapeText } from "./feed/feed.ts";
 import type { ResolvedTheme } from "@soforge/live-layout-shared/theme";
 
-/** HUD 整屏底景与立绘（DEC-66）：背景档 / 左右立绘与 classic 同口径，默认 plain = 令牌派生的场景 */
+/** HUD 整屏底景与立绘（DEC-66 / DEC-77）：背景档 + 三张位图与 classic 同口径，默认 plain = 令牌派生的场景 */
 export interface HudBackdrop {
   kind: ResolvedTheme["background"]["kind"];
-  decorLeft: string;
-  decorRight: string;
+  /** 与主题 `decor` 同形：`left` / `right` 为左右立绘，`figure` 为右栏底部形象站位（REQ-53 / DEC-77）；空串=不显示 */
+  decor: ResolvedTheme["decor"];
 }
 
 export const DEFAULT_HUD_BACKDROP: Readonly<HudBackdrop> = Object.freeze({
   kind: "plain",
-  decorLeft: "",
-  decorRight: "",
+  decor: Object.freeze({ left: "", right: "", figure: "" }),
 });
+
+/** 场景位图节点序：数组顺序即绘制序（左 → 右 → 形象站位），项名同时是类名后缀与 `decor` 键 */
+const DECOR_NODES = ["left", "right", "figure"] as const;
 
 function backdropLayer(backdrop: HudBackdrop): string {
   const parts = [
     '  <div class="lh-hud-scene" aria-hidden="true">',
     `<div class="lh-hud-bg" data-bg-kind="${backdrop.kind}" aria-hidden="true"></div>`,
   ];
-  if (backdrop.decorLeft !== "") {
-    parts.push(
-      `<img class="lh-hud-decor lh-hud-decor--left" src="${escapeText(backdrop.decorLeft)}" alt="" />`,
-    );
-  }
-  if (backdrop.decorRight !== "") {
-    parts.push(
-      `<img class="lh-hud-decor lh-hud-decor--right" src="${escapeText(backdrop.decorRight)}" alt="" />`,
-    );
+  for (const side of DECOR_NODES) {
+    const src = backdrop.decor[side];
+    if (src) {
+      parts.push(
+        `<img class="lh-hud-decor lh-hud-decor--${side}" src="${escapeText(src)}" alt="" />`,
+      );
+    }
   }
   parts.push("  </div>");
   return parts.join("\n");
@@ -60,11 +60,7 @@ export function renderOverlayFor(
     return [classicMarkup(theme), debug].join("\n");
   }
   const backdrop: HudBackdrop = theme
-    ? {
-        kind: theme.background.kind,
-        decorLeft: theme.decor.left,
-        decorRight: theme.decor.right,
-      }
+    ? { kind: theme.background.kind, decor: theme.decor }
     : DEFAULT_HUD_BACKDROP;
   return renderOverlay(safeAreaDebug, theme ? theme.texts : undefined, backdrop);
 }
