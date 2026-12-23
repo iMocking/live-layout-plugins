@@ -420,7 +420,7 @@ test("指标渲染源可被生效键序替换：乱序与换集都跟着走，�
 
 test("src 下（除 link/transport.ts）不存在 WS/fetch/RAF/setInterval —— 零数据画面不被接线带偏", () => {
   // T-1.4 / T-1.7 之后，建连点从「不存在」变成「只有一处」：link/transport.ts 是唯一的
-  // `new WebSocket` 现场，那条单点判据在 apps/overlay/test/link.test.mjs 里按文件数断。
+  // `new WebSocket` 现场，那条单点判据在 apps/live/test/link.test.mjs 里按文件数断。
   // 这里的名单因此是**显式**的：新增运行面文件要一起进来，漏一个就是无人看管的一面。
   const files = [
     "compose.ts",
@@ -743,7 +743,7 @@ test("反例：SVG 卫生检查抓得住裸文本、缺 aria-hidden、内联取�
   assert.deepEqual(
     (iconSrc.match(/\s(?:style\s*=|(?:fill|stroke|color)[\s=])/g) ?? []).slice(0, 3),
     [],
-    "apps/overlay/src/hud/icons.ts 里有内联取色形制",
+    "apps/live/src/hud/icons.ts 里有内联取色形制",
   );
 });
 

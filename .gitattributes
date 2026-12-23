@@ -17,5 +17,5 @@
 
 # 派生件与锁文件同样锁 LF：`npm run gen:check` 的判据是「与共享包单一来源逐字节一致」，
 # 行尾归一方向必须与生成器输出一致（生成器写 LF），否则该闸门会随 checkout 形制漂移。
-apps/overlay/src/tokens/tokens.css text eol=lf
+apps/live/src/tokens/tokens.css text eol=lf
 package-lock.json text eol=lf

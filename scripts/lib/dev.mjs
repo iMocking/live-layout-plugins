@@ -9,8 +9,8 @@
  * 单一来源纪律（T-4.4 明文要求「不得各写一份」）：
  *  - 端口与主机：`packages/shared/src/ports.ts` 的 `DEFAULT_PORTS` / `LOOPBACK_HOST`
  *    （本文件**不出现任何端口字面量**，由用例 `dev 脚本面无裸端口常量` 锁住）；
- *  - 入口清单：`apps/overlay/vite.config.ts` 的 `build.rollupOptions.input` 表
- *    （提取形制与 apps/overlay/test/ops-entry.test.mjs、apps/overlay/test/lint-scan.test.mjs 同口径）；
+ *  - 入口清单：`apps/live/vite.config.ts` 的 `build.rollupOptions.input` 表
+ *    （提取形制与 apps/live/test/ops-entry.test.mjs、apps/live/test/lint-scan.test.mjs 同口径）；
  *  - 网关地址串：子进程自己那行横幅（`serveBanner()` 的产物），本文件只做**逐字搬运**，
  *    绝不自己拼 `/ws` —— 三处出口拼法不同，见 docs/02 §10 与 AC-A-56 第 ② 步。
  */
@@ -120,7 +120,7 @@ export function parsePort(flag, raw) {
 // ---------------------------------------------------------------- 入口清单
 
 /**
- * 从 `apps/overlay/vite.config.ts` 的文本里取 HTML 入口表。
+ * 从 `apps/live/vite.config.ts` 的文本里取 HTML 入口表。
  *
  * 只认**行首（可缩进）**的 `input: { … }` 声明、只认双引号字面量：注释里提到 input
  * 不会被算成入口（形制与 test/build-outdir.test.mjs 一致）。命中 0 条一律抛错而不是

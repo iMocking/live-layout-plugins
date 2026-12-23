@@ -12,7 +12,7 @@
 
       这是第三枚 Vite **实体 HTML 入口**（vite.config.ts 的 build.rollupOptions.input.ops），
       与观众可见层主页 index.html 物理分离：分区只由「独立入口 + 上屏产物不含 ops DOM」
-      保证，两条判据的机检在 apps/overlay/test/ops-entry.test.mjs。
+      保证，两条判据的机检在 apps/live/test/ops-entry.test.mjs。
       不新开端口（DEC-44）：新开端口必须同步扩 loopback.ts 的 CONFIG_WRITE_ORIGINS，
       否则 ops 的保存会被 T-2.9 那套帧级来源门槛整片拒掉。
 

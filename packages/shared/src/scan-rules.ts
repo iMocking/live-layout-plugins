@@ -7,7 +7,7 @@
  * （REQ-1 / REQ-4 / REQ-7 / REQ-8 / AC-A-01 / AC-A-08 / AC-A-09）。
  *
  * 作用域档位（ScanScope）按「文件是什么」分，不按「文件在哪个 app」分：
- * `browser` 档指浏览器实现面（apps/overlay/src/**，见 scripts/lib/scan.mjs 的 isBrowserSurface），
+ * `browser` 档指浏览器实现面（apps/live/src/**，见 scripts/lib/scan.mjs 的 isBrowserSurface），
  * Node 侧的 apps/gateway/** 不在该档内 —— 于是「常驻定时器」这类只该拦上屏面的禁令
  * 不需要给任何目录写豁免名单。
  *
@@ -17,7 +17,7 @@
 
 export type ScanScope =
   | "source" /*  *.ts / *.mjs / *.css / *.html 源码 */
-  | "browser" /*  浏览器实现面（apps/overlay/src/**）：上屏代码，与 Node 侧不同档 */
+  | "browser" /*  浏览器实现面（apps/live/src/**）：上屏代码，与 Node 侧不同档 */
   | "config" /*  config/** */
   | "manifest" /*  package.json / tsconfig*.json / .gitignore 等 */
   | "dist" /*  构建产物 */
@@ -122,7 +122,7 @@ const RULE_SELF_EXEMPT: readonly string[] = [
 ];
 
 /**
- * 常驻循环动画的**收紧版**形态清单（2026-12-15 并入 apps/overlay/test/lint-scan.test.mjs
+ * 常驻循环动画的**收紧版**形态清单（2026-12-15 并入 apps/live/test/lint-scan.test.mjs
  * 原先只在 overlay 侧跑的本地清单；并入前这里只有长写一条，漏掉简写与 SVG / RAF 形态）。
  *
  * 覆盖的形态（一条规则、多个并列谓词，命中任一即红）：
@@ -308,7 +308,7 @@ export const SCAN_RULES: readonly ScanRule[] = Object.freeze([
     // AC-A-34 是「非根路径静态托管」，与常驻循环无关（2026-12-15 评审指出误锚）；
     // 常驻循环的验收面是 AC-A-09 —— 上面那条动画规则用的也是它。
     trace: "REQ-8 / DEC-6 / AC-A-09",
-    // 只作用于 browser 档（apps/overlay/src/**）：Node 侧的网关心跳合法，靠**分档**排除，
+    // 只作用于 browser 档（apps/live/src/**）：Node 侧的网关心跳合法，靠**分档**排除，
     // 不靠 exemptFiles —— 给某个 app 写死豁免前缀等于把闸门换成装饰（见 scripts/lib/scan.mjs）。
     //
     // **已知不覆盖（登记，不是豁免）**：本条只认「`set` 与 `Interval` 相邻的调用形」与
@@ -347,7 +347,7 @@ export const CSS_NAMED_COLOR =
 /** 允许出现色值字面量的唯一位置：令牌定义 + 生成的 CSS */
 export const COLOR_LITERAL_ALLOW: readonly string[] = Object.freeze([
   "packages/shared/src/tokens.ts",
-  "apps/overlay/src/tokens/tokens.css",
+  "apps/live/src/tokens/tokens.css",
 ]);
 
 export interface ColorFinding {

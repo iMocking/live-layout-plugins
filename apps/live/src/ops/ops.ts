@@ -4,7 +4,7 @@
  * 三条纪律决定了这个文件长什么样：
  *  1. **物理分区**：ops 是独立 HTML 入口，与观众可见层主页不共享 DOM。因此这里的节点全部
  *     带 `lh-ops` 前缀 + 根标记 `data-lh-surface="ops"`——这两枚标记**只许**出现在本机层，
- *     上屏入口与上屏模块图命中数必须为 0（机检见 apps/overlay/test/ops-entry.test.mjs）。
+ *     上屏入口与上屏模块图命中数必须为 0（机检见 apps/live/test/ops-entry.test.mjs）。
  *     共享的是令牌与槽位表（../tokens/tokens.css 由 packages/shared 生成），不是 DOM。
  *  2. **来源门 ≠ 分区门**（DEC-44 登记的代价）：同端口下 overlay 页与 ops 页在网关
  *     loopback.ts 的 CONFIG_WRITE_ORIGINS 里是同一个源，来源门只挡「同机的另一个网页」，
@@ -20,7 +20,7 @@
  * 与 gen:check 两条闸门守着）。
  */
 
-/** 挂载点归属：id 是机检锚，改名要同步 apps/overlay/test/ops-entry.test.mjs */
+/** 挂载点归属：id 是机检锚，改名要同步 apps/live/test/ops-entry.test.mjs */
 export interface OpsMount {
   id: string;
   title: string;
@@ -116,7 +116,7 @@ function partitionBand(): string {
     '    <p class="lh-ops-note">',
     "      与观众可见层<b>共享</b>：packages/shared 的令牌、槽位表与指标图标表；",
     "      <b>不共享</b> DOM 与 HTML 入口。两族判据（上屏面 0 命中 ops 标记、无同页切换开关）",
-    "      由 apps/overlay/test/ops-entry.test.mjs 机检。",
+    "      由 apps/live/test/ops-entry.test.mjs 机检。",
     "    </p>",
     '    <div class="lh-ops-slot" data-lh-ops-mount="mirror">观众可见层只读镜像（T-2.1 只留位，不在本机层重绘上屏 DOM）</div>',
     "  </section>",

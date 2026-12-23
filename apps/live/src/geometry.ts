@@ -5,7 +5,7 @@
  * 数字的唯一事实来源仍然是 `tokens.ts` / `slots.ts`；本文件不引入新的魔法常数，
  * 真机对位时改令牌即可（docs/03 T-5.2「调整槽位只需修改令牌文件」）。
  *
- * 纯函数模块：不碰 DOM、不 import CSS —— `apps/overlay/test` 在 Node 侧直接导入它做断言。
+ * 纯函数模块：不碰 DOM、不 import CSS —— `apps/live/test` 在 Node 侧直接导入它做断言。
  */
 import { HUD_SLOTS, TOKENS, safeRect } from "@soforge/live-layout-shared";
 import type { Rect, SlotName } from "@soforge/live-layout-shared";

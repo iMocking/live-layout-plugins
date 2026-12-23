@@ -20,7 +20,7 @@
  * `npm test` 里的 `npm run build`），本条断**为什么会落到那里**，所以它在干净克隆上也得跑。
  *
  * 提取用「行首（可缩进）+ 键 + 字符串字面量」的声明形制，**不做整文件子串禁令**。理由：
- * `apps/overlay/vite.config.ts:11` 就是一句解释性注释，里面带着裸字面 `../../dist`
+ * `apps/live/vite.config.ts:11` 就是一句解释性注释，里面带着裸字面 `../../dist`
  * （原文「写 `../../dist` 会让…」）。整文件禁令会被这句注释假红，也会被将来任何解释
  * 「为什么不能少写一段」的注释踩响——而那种注释恰恰是这条闸门落地后最可能被写进来的东西。
  * 代价说清楚：若将来把 outDir 写成同一行里的对象字面量，行首锚会 0 命中，而 0 命中由
@@ -55,7 +55,7 @@ const EMPTY_OUTDIR_DECL = /^[ \t]*"?emptyOutDir"?[ \t]*:[ \t]*(true|false)/gm;
  * 落点集中改动涉及的 overlay。`packages/shared` 按裁决原地出 `packages/shared/dist`，
  * 不在本条口径内；gateway 的落点改由第二条用例按 Go `-o` 声明对账。
  */
-const APPS = [{ name: "overlay", config: "apps/overlay/vite.config.ts" }];
+const APPS = [{ name: "overlay", config: "apps/live/vite.config.ts" }];
 
 /** 剥掉 JS 注释（块注释 + 行注释）：docstring 里提到的 `-o` / `dist/gateway` 不是代码声明 */
 function stripJsComments(text) {

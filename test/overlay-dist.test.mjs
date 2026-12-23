@@ -155,7 +155,7 @@ test("默认产物不含调试线框标记（REQ-6：安全区线框只在开关
   const html = bySuffix(".html").map(textOf).join("\n");
   // 调试层的 data 标记不应以静态文本出现在产物 HTML 里（运行时注入除外，见源码测试）
   assert.ok(!/data-layer="debug-safe"/.test(html), "index.html 静态包含安全区线框层");
-  // 源码侧真正的「默认关」证明在 apps/overlay/test/frame-static.test.mjs
+  // 源码侧真正的「默认关」证明在 apps/live/test/frame-static.test.mjs
 });
 
 test("产物 JS 无直播凭据形态的密钥赋值（AC-A-09 口径在 overlay 侧的前哨）", () => {

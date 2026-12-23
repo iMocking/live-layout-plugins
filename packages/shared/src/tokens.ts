@@ -3,8 +3,8 @@
  *
  * 依据 docs/02-技术方案.md §5「令牌」与 docs/01-需求说明.md REQ-4 / REQ-6：
  * 颜色、字号、线宽、圆角、纵向偏移、透明度、安全区只在本文件声明一次；
- * `apps/overlay` 使用的 CSS 自定义属性文件由 `renderTokensCss()` 从本表生成，
- * 不允许在 overlay 侧再写第二处硬编码颜色（由 `apps/overlay/test` 的扫描断言）。
+ * `apps/live` 使用的 CSS 自定义属性文件由 `renderTokensCss()` 从本表生成，
+ * 不允许在 overlay 侧再写第二处硬编码颜色（由 `apps/live/test` 的扫描断言）。
  */
 
 /** 主色 / 辅助色 / 发光色 + 文字与底板色（科技/赛博风，REQ-4） */

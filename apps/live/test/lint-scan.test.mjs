@@ -2,7 +2,7 @@
  * T-1.3 / T-1.8 · 自有源码的静态闸门（REQ-4 / REQ-14 / DEC-5 / AC-A-34 前置）
  *
  * 覆盖三件事，且每一件都配「植入反例」自证会红：
- *  1. 颜色字面量只允许出现在生成的 apps/overlay/src/tokens/tokens.css
+ *  1. 颜色字面量只允许出现在生成的 apps/live/src/tokens/tokens.css
  *     （仓库 lint 与这里共用 @soforge/live-layout-shared/dev 的 colorLiteralHits）；
  *  2. 常驻循环 —— 动画侧六种形态（长写 / 驼峰 / 简写 / SMIL 两个标签 / 重复计数属性 / RAF）
  *     取自 @soforge/live-layout-shared/dev 的 resident-infinite-animation；定时器 + RAF 的**浏览器面**
@@ -26,7 +26,7 @@ import { SCAN_RULES, colorLiteralHits, lineMatches } from "@soforge/live-layout-
 
 const OVERLAY = fileURLToPath(new URL("../", import.meta.url));
 /** 仓库颜色豁免名单里 overlay 侧唯一的那份生成物 */
-const TOKENS_REL = "apps/overlay/src/tokens/tokens.css";
+const TOKENS_REL = "apps/live/src/tokens/tokens.css";
 const TEXT_EXT = new Set([".ts", ".css", ".mjs", ".html", ".json"]);
 
 /**
@@ -51,16 +51,13 @@ function entryHtmlNames() {
   return names;
 }
 
-/** 收集 apps/overlay 的实现文件（src/** + vite input 声明的全部 HTML 入口），返回 {abs, rel, text} */
+/** 收集 apps/live 的实现文件（src/** + vite input 声明的全部 HTML 入口），返回 {abs, rel, text} */
 function implFiles() {
   const out = [];
   const push = (abs) =>
     out.push({
       abs,
-      rel: ("apps/overlay/" + abs.slice(OVERLAY.length).split("\\").join("/")).replace(
-        /\/\//g,
-        "/",
-      ),
+      rel: ("apps/live/" + abs.slice(OVERLAY.length).split("\\").join("/")).replace(/\/\//g, "/"),
       text: readFileSync(abs, "utf8"),
     });
   const walk = (dir) => {
@@ -111,7 +108,7 @@ function animHitsInText(text) {
 /**
  * 常驻循环：**同样取共享规则表里的那一条**（browser-resident-loop，2026-12-15 并表）。
  * 它过去是本文件唯一一份「本地私有清单」，理由是仓库级禁令会把 apps/gateway 的 Node 心跳
- * 判成假红；现在仓库扫描按 **browser 档**（apps/overlay/src/**）分面，网关不在射程内，
+ * 判成假红；现在仓库扫描按 **browser 档**（apps/live/src/**）分面，网关不在射程内，
  * 于是谓词回到共享表，本文件只负责把同一谓词跑在 implFiles() 这个**更宽**的面上
  * （入口清单按上面 entryHtmlNames() 从 vite 的 input 派生），不再维护第二份清单。
  */
@@ -139,7 +136,7 @@ test("反例：颜色闸门会红 —— 同一行色值换到豁免外的文件
   // 运行时拼出 # + 六位十六进制，防止本文件源码带字面量
   const bomb = ["fill: ", "#", "35", "E0", "F2", ";"].join("");
   assert.deepEqual(colorLiteralHits(TOKENS_REL, bomb), [], "tokens.css 在豁免名单内（仓库口径）");
-  const flagged = colorLiteralHits("apps/overlay/src/styles/base.css", bomb);
+  const flagged = colorLiteralHits("apps/live/src/styles/base.css", bomb);
   assert.ok(flagged.length >= 1, "同一行挪出豁免名单必须报 —— 闸门可红自证");
 });
 
@@ -172,7 +169,7 @@ test("tokens.css 确实由生成器产出且含色值（否则豁免就是空谈
 // ---------------------------------------------------------------- 常驻动画
 
 test("探针边框走专用令牌：测量基准不许引用 HUD 语义色（2026-12-15 裁决）", () => {
-  const css = files.find((f) => f.rel === "apps/overlay/src/probe/probe.css");
+  const css = files.find((f) => f.rel === "apps/live/src/probe/probe.css");
   assert.ok(css, "probe.css 不在实现面里，walk 范围变了");
   const gen = files.find((f) => f.rel === TOKENS_REL);
   assert.ok(gen, "生成的 tokens.css 不在（先 npm run gen）");

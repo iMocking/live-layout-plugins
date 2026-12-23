@@ -182,7 +182,7 @@ async function checkWorkspaces() {
   const expected = {
     "@soforge/live-layout-shared": "packages/shared",
     "@soforge/live-layout-gateway": "apps/gateway",
-    "@soforge/live-layout-overlay": "apps/overlay",
+    "@soforge/live-layout-overlay": "apps/live",
   };
   for (const [name, dir] of Object.entries(expected)) {
     const link = join(ROOT, "node_modules", ...name.split("/"));

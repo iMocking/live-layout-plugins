@@ -143,28 +143,28 @@ test("源码面全部规则零命中（G0 的完整口径，不只是字面量�
 
 test("构建产物的排除是真的排除了，不是碰巧没产物", () => {
   const root = tempDir("llp-dist-");
-  mkdirSync(join(root, "apps", "overlay", "dist", "assets"), { recursive: true });
-  mkdirSync(join(root, "apps", "overlay", "src"), { recursive: true });
+  mkdirSync(join(root, "apps", "live", "dist", "assets"), { recursive: true });
+  mkdirSync(join(root, "apps", "live", "src"), { recursive: true });
   const line = `export const stageNumber = ${FAKE_ROOM_ID};\n`;
-  writeFileSync(join(root, "apps", "overlay", "dist", "assets", "index-x.js"), line, "utf8");
-  writeFileSync(join(root, "apps", "overlay", "src", "main.ts"), line, "utf8");
-  assert.equal(isBuildOutput("apps/overlay/dist/assets/index-x.js"), true);
-  assert.equal(isBuildOutput("apps/overlay/src/main.ts"), false);
+  writeFileSync(join(root, "apps", "live", "dist", "assets", "index-x.js"), line, "utf8");
+  writeFileSync(join(root, "apps", "live", "src", "main.ts"), line, "utf8");
+  assert.equal(isBuildOutput("apps/live/dist/assets/index-x.js"), true);
+  assert.equal(isBuildOutput("apps/live/src/main.ts"), false);
   assert.equal(isBuildOutput("packages/shared/dist/index.js"), true);
   assert.equal(isBuildOutput("packages/shared/src/index.ts"), false);
 
   const { findings, scanned, excluded } = scanRepo({ root });
   const rels = scanned.map((f) => f.rel);
-  assert.ok(rels.includes("apps/overlay/src/main.ts"), "源码面要扫到");
+  assert.ok(rels.includes("apps/live/src/main.ts"), "源码面要扫到");
   assert.equal(
     rels.some((r) => r.includes("/dist/")),
     false,
     "产物面不该扫到",
   );
-  assert.deepEqual(excluded, ["apps/overlay/dist/assets/index-x.js"]);
+  assert.deepEqual(excluded, ["apps/live/dist/assets/index-x.js"]);
   assert.deepEqual(
     findings.map((h) => h.file),
-    ["apps/overlay/src/main.ts"],
+    ["apps/live/src/main.ts"],
     "同一段内容：源码里报、产物里不报，才说明排除生效且规则本身能红",
   );
 });
@@ -188,7 +188,7 @@ test("根 dist 落点判为产物：dist/overlay 与 dist/gateway 被 scanRepo �
   assert.equal(isBuildOutput("dist/shared/index.js"), true);
   assert.equal(isBuildOutput("packages/shared/dist/index.js"), true);
   // 反向：集中落点不许顺手把「名字里带 dist 的源码」也吞成产物（排除变宽 = 闸门变哑）
-  assert.equal(isBuildOutput("apps/overlay/src/dist-kit.ts"), false);
+  assert.equal(isBuildOutput("apps/live/src/dist-kit.ts"), false);
   assert.equal(isBuildOutput("test/overlay-dist.test.mjs"), false);
 
   const root = tempDir("llp-rootdist-");
@@ -372,7 +372,7 @@ test("每条规则对植入样本都真的变红（扫不红的规则不是闸�
 test("豁免只给规则表自己的源码，普通源码同样本照样红", () => {
   const sample = `const ratio = "${FAKE_TALL}"; // ${FAKE_WORD}\n`;
   assert.ok(
-    scanText(sample, { scopes: ["source"], file: "apps/overlay/src/whatever.ts" }).some(
+    scanText(sample, { scopes: ["source"], file: "apps/live/src/whatever.ts" }).some(
       (h) => h.ruleId === PORTRAIT_RULE,
     ),
     "普通源码文件要命中",
@@ -386,13 +386,13 @@ test("豁免只给规则表自己的源码，普通源码同样本照样红", ()
 
 /**
  * 2026-12-15 收紧：常驻动画规则从「只抓长写」扩到六种形态（并自
- * apps/overlay/test/lint-scan.test.mjs 的本地清单）。union 里挂一条失效分支
+ * apps/live/test/lint-scan.test.mjs 的本地清单）。union 里挂一条失效分支
  * 不会让任何断言变响，所以逐形态各植一枚炸弹。
  * 关键词一律运行时拼串 —— 本文件与实现文件都在 source 作用域里。
  */
 const ANIM_RULE = ["resident", "infinite", "animation"].join("-");
 const INFINITE_WORD = ["inf", "inite"].join("");
-/** DEC-73 唯一常驻动画声明（与 apps/overlay/src/hud/hud.css 逐字一致） */
+/** DEC-73 唯一常驻动画声明（与 apps/live/src/hud/hud.css 逐字一致） */
 const MARQUEE_DECL = [
   "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear ",
   INFINITE_WORD,
@@ -412,7 +412,7 @@ test("常驻动画规则逐形态变红：union 里没有死分支（收紧不�
   const rule = SCAN_RULES.find((r) => r.id === ANIM_RULE);
   assert.ok(rule, `规则表里找不到 ${ANIM_RULE}`);
   for (const [label, bomb] of ANIM_FORMS) {
-    const hits = scanText(`${bomb}\n`, { scopes: ["source"], file: "apps/overlay/src/anim.css" });
+    const hits = scanText(`${bomb}\n`, { scopes: ["source"], file: "apps/live/src/anim.css" });
     assert.ok(
       hits.some((h) => h.ruleId === ANIM_RULE),
       `${label} 没被 ${ANIM_RULE} 抓到：${JSON.stringify(bomb)} → ${JSON.stringify(hits)}`,
@@ -423,7 +423,7 @@ test("常驻动画规则逐形态变红：union 里没有死分支（收紧不�
 test("收紧后的对照与铁规：合法一次性动效不误报，且这条规则没拿到豁免", () => {
   const benign = ["animation: lh-pulse var(--lh-pulse-ms) 1;", "iterationCount: 1,"].join("\n");
   assert.deepEqual(
-    scanText(`${benign}\n`, { scopes: ["source"], file: "apps/overlay/src/hud.css" }).filter(
+    scanText(`${benign}\n`, { scopes: ["source"], file: "apps/live/src/hud.css" }).filter(
       (h) => h.ruleId === ANIM_RULE,
     ),
     [],
@@ -445,7 +445,7 @@ test("DEC-73 精确条带放行：唯一轨道声明不红，改时长 / 改曲�
     [],
     `${ANIM_RULE} 的 DEC-73 例外只许走精确声明条带，不许加豁免文件`,
   );
-  const target = "apps/overlay/src/hud/hud.css";
+  const target = "apps/live/src/hud/hud.css";
   const animHits = (text) =>
     scanText(text, { scopes: ["source"], file: target }).filter((h) => h.ruleId === ANIM_RULE);
   const allowed = `.lh-ticker-track {\n  ${MARQUEE_DECL}\n}\n`;
@@ -500,7 +500,7 @@ test("var 回落色值闸门：形制变红、合法回落不误报，颜色豁�
   // 红证 1：普通 CSS 声明里，颜色函数套了一个带 HEX 回落的 var
   const css = scanText(`.lh-line { stroke: ${FAKE_FALLBACK}; }\n`, {
     scopes: [...rule.scopes],
-    file: "apps/overlay/src/frame/frame.css",
+    file: "apps/live/src/frame/frame.css",
   });
   assert.ok(
     css.some((h) => h.ruleId === VAR_FALLBACK_RULE),
@@ -511,7 +511,7 @@ test("var 回落色值闸门：形制变红、合法回落不误报，颜色豁�
   // 那条只管「色值出现在哪儿」，这条管「色值待在回落位上、整条声明静默失效」。
   const gen = scanText(`  --lh-frame-stroke: ${FAKE_FALLBACK};\n`, {
     scopes: ["generated", "source"],
-    file: "apps/overlay/src/tokens/tokens.css",
+    file: "apps/live/src/tokens/tokens.css",
   }).filter((h) => h.ruleId === VAR_FALLBACK_RULE);
   assert.equal(gen.length, 1, `生成物里的回落形制也必须报，实测 ${gen.length} 处`);
 
@@ -525,7 +525,7 @@ test("var 回落色值闸门：形制变红、合法回落不误报，颜色豁�
     assert.deepEqual(
       scanText(`${benign}\n`, {
         scopes: [...rule.scopes],
-        file: "apps/overlay/src/hud/hud.css",
+        file: "apps/live/src/hud/hud.css",
       }).filter((h) => h.ruleId === VAR_FALLBACK_RULE),
       [],
       `合法写法被误判：${benign}`,
@@ -548,11 +548,11 @@ test("浏览器面常驻循环闸门：按档位生效，网关心跳靠分档�
   );
 
   // 分档口径：browser 是附加档，不替换 source
-  assert.equal(BROWSER_SURFACE_PREFIX, "apps/overlay/src/");
-  assert.equal(isBrowserSurface("apps/overlay/src/main.ts"), true);
+  assert.equal(BROWSER_SURFACE_PREFIX, "apps/live/src/");
+  assert.equal(isBrowserSurface("apps/live/src/main.ts"), true);
   assert.equal(isBrowserSurface("apps/gateway/src/server.ts"), false);
-  assert.equal(isBrowserSurface("apps/overlay/test/lint-scan.test.mjs"), false);
-  const cssScopes = scopesOf("apps/overlay/src/hud/hud.css", "x");
+  assert.equal(isBrowserSurface("apps/live/test/lint-scan.test.mjs"), false);
+  const cssScopes = scopesOf("apps/live/src/hud/hud.css", "x");
   assert.ok(
     cssScopes.includes("browser") && cssScopes.includes("source"),
     JSON.stringify(cssScopes),
@@ -573,7 +573,7 @@ test("浏览器面常驻循环闸门：按档位生效，网关心跳靠分档�
 
   // (b) 红证：同一段形制换到浏览器面就必须响（配 (a) 才同时证活两层）
   assert.ok(
-    scanText(`${FAKE_TIMER}\n`, { scopes: ["browser"], file: "apps/overlay/src/main.ts" }).some(
+    scanText(`${FAKE_TIMER}\n`, { scopes: ["browser"], file: "apps/live/src/main.ts" }).some(
       (h) => h.ruleId === LOOP_RULE,
     ),
     `浏览器面的定时器常驻循环没被检出（${LOOP_RULE} 是装饰）`,
@@ -586,7 +586,7 @@ test("浏览器面常驻循环闸门：按档位生效，网关心跳靠分档�
     "requestIdleCallback(f);",
   ]) {
     assert.deepEqual(
-      scanText(`${benign}\n`, { scopes: ["browser"], file: "apps/overlay/src/main.ts" }).filter(
+      scanText(`${benign}\n`, { scopes: ["browser"], file: "apps/live/src/main.ts" }).filter(
         (h) => h.ruleId === LOOP_RULE,
       ),
       [],
@@ -623,7 +623,7 @@ test("var 回落闸门补形制：带空白的 HEX 回落与具名色回落都�
   const rule = SCAN_RULES.find((r) => r.id === VAR_FALLBACK_RULE);
   assert.ok(rule, `规则表里找不到 ${VAR_FALLBACK_RULE}`);
   const caught = (text) =>
-    scanText(`${text}\n`, { scopes: [...rule.scopes], file: "apps/overlay/src/hud/hud.css" }).some(
+    scanText(`${text}\n`, { scopes: [...rule.scopes], file: "apps/live/src/hud/hud.css" }).some(
       (h) => h.ruleId === VAR_FALLBACK_RULE,
     );
 
@@ -665,7 +665,7 @@ test("var 回落闸门补形制：带空白的 HEX 回落与具名色回落都�
     "",
   );
   assert.equal(
-    scanText(multiline, { scopes: [...rule.scopes], file: "apps/overlay/src/hud/hud.css" }).some(
+    scanText(multiline, { scopes: [...rule.scopes], file: "apps/live/src/hud/hud.css" }).some(
       (h) => h.ruleId === VAR_FALLBACK_RULE,
     ),
     false,
@@ -691,7 +691,7 @@ test("具名色名单同源：var 回落与 CSS 具名色用同一套词（名�
 test("色值允许名单本身被锁住：两处且只有两处（评审 F 项）", () => {
   assert.deepEqual(
     [...COLOR_LITERAL_ALLOW],
-    ["packages/shared/src/tokens.ts", "apps/overlay/src/tokens/tokens.css"],
+    ["packages/shared/src/tokens.ts", "apps/live/src/tokens/tokens.css"],
     "名单是 colorLiteralHits 的**整文件**短路位：加一格等于给一个文件发免死牌，缩一格就打爆现盘",
   );
   // 短路确实按名单生效（否则上面只是在锁一个死常量）：同一行色值，名单内不报、名单外必报
@@ -702,7 +702,7 @@ test("色值允许名单本身被锁住：两处且只有两处（评审 F 项�
     "tokens.ts 在允许名单内（仓库口径）",
   );
   assert.ok(
-    colorLiteralHits("apps/overlay/src/hud/hud.css", bomb).length >= 1,
+    colorLiteralHits("apps/live/src/hud/hud.css", bomb).length >= 1,
     "名单外的色值没被检出 —— 短路范围比名单大了",
   );
 });
@@ -716,7 +716,7 @@ test("色值闸门：只豁免令牌 RGB 通道派生的 rgba 形态（DEC-68）
   ];
   for (const line of benign) {
     assert.deepEqual(
-      colorLiteralHits("apps/overlay/src/hud/hud.css", `${line}\n`),
+      colorLiteralHits("apps/live/src/hud/hud.css", `${line}\n`),
       [],
       `令牌通道派生的 rgba 被误判：${line}`,
     );
@@ -729,7 +729,7 @@ test("色值闸门：只豁免令牌 RGB 通道派生的 rgba 形态（DEC-68）
   ];
   for (const line of flagged) {
     assert.ok(
-      colorLiteralHits("apps/overlay/src/hud/hud.css", `${line}\n`).length >= 1,
+      colorLiteralHits("apps/live/src/hud/hud.css", `${line}\n`).length >= 1,
       `非令牌通道的色值漏判：${line}`,
     );
   }
@@ -767,7 +767,7 @@ test("溯源与登记：常驻循环锚在 AC-A-09，已知不覆盖写在注释
   for (const [label, text] of blind) {
     const hit = scanText(`${text}\n`, {
       scopes: ["browser"],
-      file: "apps/overlay/src/main.ts",
+      file: "apps/live/src/main.ts",
     }).some((h) => h.ruleId === LOOP_RULE);
     rows.push(`  ${label.padEnd(22, " ")} → ${hit ? "HIT" : "MISS"}`);
     assert.equal(
@@ -778,7 +778,7 @@ test("溯源与登记：常驻循环锚在 AC-A-09，已知不覆盖写在注释
   }
   const control = scanText(`${FAKE_TIMER}\n`, {
     scopes: ["browser"],
-    file: "apps/overlay/src/main.ts",
+    file: "apps/live/src/main.ts",
   }).some((h) => h.ruleId === LOOP_RULE);
   assert.equal(control, true, "对照臂失效：调用形本身都不报了，上面那一排 MISS 就没有意义");
   rows.push(`  ${"（对照）定时器调用形".padEnd(20, " ")} → ${control ? "HIT" : "MISS"}`);

@@ -10,7 +10,7 @@
  *     `start:gateway` 保留 `--serve`（DEC-43 的假成功面，丢了 = 只打印状态）。
  *  2. **入口清单与 launchers 族同源**：五枚 overlay 入口由 `contract/gateway-v1.json` 的
  *     `launchers.overlayEntries` 承载（Go 侧 `internal/launch` 的同一提取谓词已对账），
- *     Node 侧再与 `apps/overlay/vite.config.ts` 现读对账——两边都得是现算，不得各写一份名单。
+ *     Node 侧再与 `apps/live/vite.config.ts` 现读对账——两边都得是现算，不得各写一份名单。
  *  3. **端口三值对账 + `.go` 扫描面**：`packages/shared/src/ports.ts`（定义面）↔ 契约件 `ports` 族 ↔
  *     `internal/contract/ports.go`（Go 侧唯一常量点）三处逐值相等；再由本用例自己 `readdirSync`
  *     枚举 `cmd/` + `internal/` 的**非测试 `.go`** 源码，除 `ports.go` 外不得出现默认端口字面
@@ -92,8 +92,8 @@ test("根脚本表：五枚启动器键指向仓内薄壳（run-go.mjs），stub
 
 // ---------------------------------------------------------------- ② 入口清单
 
-test("入口清单与 launchers 族同源：五枚 overlay 入口从 vite input 现算，不带 /apps/overlay 前缀（DEC-44 / DEC-61）", () => {
-  const entries = parseOverlayEntries(runnerText("apps/overlay/vite.config.ts"));
+test("入口清单与 launchers 族同源：五枚 overlay 入口从 vite input 现算，不带 /apps/live 前缀（DEC-44 / DEC-61）", () => {
+  const entries = parseOverlayEntries(runnerText("apps/live/vite.config.ts"));
   assert.deepEqual(
     entries.map((e) => e.key),
     ["index", "probe", "ops", "preview", "editor"],
@@ -128,7 +128,7 @@ test("入口清单与 launchers 族同源：五枚 overlay 入口从 vite input 
       `${u.key} 的地址不是「dev server 根 + 入口文件名」`,
     );
     assert.equal(
-      u.url.includes("/apps/overlay/"),
+      u.url.includes("/apps/live/"),
       false,
       `${u.url} 带上了仓库根前缀——那是 root=仓根的错绑法，实测 404`,
     );

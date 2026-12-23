@@ -286,7 +286,7 @@ test("产物面：各入口 HTML 都带上注入行，且排在模块脚本之�
 
 test("注入串不含任何开发端口字面的第二份抄写（端口只来自 ports.ts）", () => {
   // 配置侧两个文件都不许出现 5173/5310 这类字面：值只能取自共享表。
-  // `src/` 那一面由 apps/overlay/test/link.test.mjs 的同名谓词管（那边剥注释后扫），这里不重复。
+  // `src/` 那一面由 apps/live/test/link.test.mjs 的同名谓词管（那边剥注释后扫），这里不重复。
   const literals = [/\b5173\b/, /\b5174\b/, /\b5310\b/, /\b5311\b/];
   for (const rel of ["vite.config.ts", "gateway-inject.ts"]) {
     const text = read(join(APP, rel));

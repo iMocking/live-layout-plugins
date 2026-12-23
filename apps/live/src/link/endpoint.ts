@@ -10,10 +10,10 @@
  *  3. 契约里 `LinkState` 本来就有 `unconfigured` 一档（`common.ts`）：没配端点是**有名字的
  *     正常状态**，不需要伪造一个连接目标去够它。
  *
- * 默认端点不来自本文件：宿主在 HTML 上写注入位（`apps/overlay/vite.config.ts` +
+ * 默认端点不来自本文件：宿主在 HTML 上写注入位（`apps/live/vite.config.ts` +
  * `gateway-inject.ts`，端口取自 `packages/shared/src/ports.ts`），这里只消费 `window.__LH_GATEWAY__`。
  * 因此解析顺序是两级，且**查询参数在前**（都不引入新依赖）：`?gw=` → 宿主注入的全局 → `null`。
- * 查询参数压过注入位是这条链的可用性判据：宿主一旦注入了默认端点（`apps/overlay/vite.config.ts`
+ * 查询参数压过注入位是这条链的可用性判据：宿主一旦注入了默认端点（`apps/live/vite.config.ts`
  * 的注入位），「手写了 `?gw=` 却被静默忽略」就成了一个看不见的错连——运营以为在看 A 的数，
  * 画面连的是默认那台。反过来，注入位缺失时页面仍回到 `unconfigured`，本文件不编任何地址。
  * 拿不到可用端点就返回 `null`，调用方（`client.ts`）进 `unconfigured` 且不建连 —— 画面仍是
@@ -38,7 +38,7 @@ declare global {
 const WS_SCHEME = /^wss?:\/\//i;
 
 /**
- * 端口域检查：0 与 65535 以上都不是能连上的端口。形制与 `apps/overlay/gateway-inject.ts` 的
+ * 端口域检查：0 与 65535 以上都不是能连上的端口。形制与 `apps/live/gateway-inject.ts` 的
  * `gatewayPortFromEnv` 一致（那边是构建期回落默认端口，这里是运行期判「没配端点」）。
  */
 function portInDomain(raw: string): boolean {

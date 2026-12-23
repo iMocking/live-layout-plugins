@@ -2,7 +2,7 @@
  * DEFECT 2 —— 浏览器产物纯净性（DEC-14 被拒③ / REQ-21 / REQ-30 / AC-A-03 / AC-A-25）
  *
  * 观众可见层的产物里只该有「渲染要用的东西」。仓库扫描规则表、配置校验器、密钥引用机制
- * 一旦被 `apps/overlay` 打包进去，就同时发生两件事：
+ * 一旦被 `apps/live` 打包进去，就同时发生两件事：
  *   1. 产物里出现被禁关键词本身（负向规则要表达「禁用 xxx」就必须写出 xxx）；
  *   2. `scripts/lint.mjs` 扫到自己被序列化进产物的规则定义 —— 自污染，
  *      于是那条规则只能靠删掉自己的定义才过，等于不是规则（DEFECT 1）。
@@ -27,7 +27,7 @@ import { spawnSync } from "node:child_process";
 import { SCAN_RULES, lineMatches, looksLikeRealValue } from "@soforge/live-layout-shared/dev";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const OVERLAY_DIR = join(REPO_ROOT, "apps", "overlay");
+const OVERLAY_DIR = join(REPO_ROOT, "apps", "live");
 // 产物落点（2026-12-15 裁决「仅构建产物集中到仓库根 dist/」）：overlay 在 dist/overlay，
 // gateway 在 dist/gateway；packages/shared/dist 原地不动（它的 exports 目标不能写 ../）。
 const DIST_DIR = join(REPO_ROOT, "dist", "overlay");
@@ -185,7 +185,7 @@ test("产物存在、非空、且不比手写源旧（空目录不能算通过�
  *
  * 漏一处的后果不是报错而是**假绿**：`ensureFreshBuild()` 只看手写面里最旧的 mtime，那份源
  * 不在清单上时它判「产物仍新鲜」直接返回，于是禁集、三条体积、「产物确有注入」全在跑旧产物。
- * 典型案例就是 `apps/overlay/gateway-inject.ts`：它在 `OVERLAY_DIR` 根、不在 `src/**`，早先
+ * 典型案例就是 `apps/live/gateway-inject.ts`：它在 `OVERLAY_DIR` 根、不在 `src/**`，早先
  * `loose` 只列了 `vite.config.ts`。`npm test` 因先跑 build 而把这件事盖住，`test:only` 才露出来。
  * 清单不写死文件名，而是从 `vite.config.ts` 现读相对 import —— 新增配置侧模块会自动进来。
  */

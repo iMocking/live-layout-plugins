@@ -1,7 +1,7 @@
 /**
  * T-1.4 / T-1.7 · 画面侧运行数据通道（link 客户端 + 播出面接线）的判据
  *
- * 工单给这一棒的第四条交付：「新增 apps/overlay/test/ 锁死：连不上 ⇒ DOM 与几何不变、
+ * 工单给这一棒的第四条交付：「新增 apps/live/test/ 锁死：连不上 ⇒ DOM 与几何不变、
  * 画面完整（REQ-14 / AC-A-15 的新形态『连不上也照旧』）；未知 type 不崩不画；overlay DOM
  * 不含 ops-only 指标与 rundown / 名单正文（AC-A-16 族）；layer:"ops" 与 enhancerOnly 三项
  * 永不 overlay 侧渲染。」

@@ -10,7 +10,7 @@
  *
  * 两档取数在文件里就分好了（`meta.provenance.derive` / `.pin`）：
  * - 派生族（envelope / events / metrics / configFields / ports / launchers）的单一来源是
- *   `packages/shared`、`apps/overlay/vite.config.ts` 的 input 表与 `scripts/lib`，本件从
+ *   `packages/shared`、`apps/live/vite.config.ts` 的 input 表与 `scripts/lib`，本件从
  *   `@soforge/live-layout-shared/server`、`scripts/lib/dev.mjs`、`scripts/lib/go.mjs` 现读对账；
  *   端口与入口/角色另与 Go 侧 `internal/contract/ports.go` / `cmd/lh-dev/main.go` 做三值对账
  *   （`readdirSync` 枚举 `cmd/` + `internal/` 的 `.go` 扫描面，反空臂在案面上）。
@@ -498,7 +498,7 @@ function checkLaunchers(p) {
     assert.equal(rel.endsWith(".exe"), false, "POSIX 侧混进了 Windows 后缀");
   }
   // 入口清单的唯一来源是 vite 的 input 表（边界 4：Go 侧不得再写一份）
-  const viteText = readFileSync(join(REPO_ROOT, "apps/overlay/vite.config.ts"), "utf8");
+  const viteText = readFileSync(join(REPO_ROOT, "apps/live/vite.config.ts"), "utf8");
   const entries = parseOverlayEntries(viteText);
   eq(
     p.launchers.overlayEntries,
@@ -516,7 +516,7 @@ function checkLaunchers(p) {
     "input 表里找不到 index.html——清单源变了",
   );
   // env 键名：注入位、契约件与 Go 启动器各写一次就变成两份真相
-  const injectText = readFileSync(join(REPO_ROOT, "apps/overlay/gateway-inject.ts"), "utf8");
+  const injectText = readFileSync(join(REPO_ROOT, "apps/live/gateway-inject.ts"), "utf8");
   assert.ok(
     injectText.includes(p.launchers.envKeys.gatewayPort),
     `gateway-inject.ts 里没有 ${p.launchers.envKeys.gatewayPort}`,
@@ -677,7 +677,7 @@ test("ports / entries / roles 三值对账：shared ↔ 契约件 ↔ Go 常量�
   );
 
   // entries / roles 三值：vite input 表 ↔ 契约件 ↔ cmd/lh-dev 的 roleByFile
-  const viteText = readFileSync(join(REPO_ROOT, "apps/overlay/vite.config.ts"), "utf8");
+  const viteText = readFileSync(join(REPO_ROOT, "apps/live/vite.config.ts"), "utf8");
   const entries = parseOverlayEntries(viteText);
   eq(
     pack.launchers.overlayEntries,

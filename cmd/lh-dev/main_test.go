@@ -104,7 +104,7 @@ func newFakeEnv(t *testing.T, devPort, gatewayPort int) *fakeEnv {
 	env.reqs, env.killed, env.ledgerRaw = &reqs, &killed, &ledgerRaw
 	env.d = deps{
 		root:      env.root,
-		overlay:   filepath.Join(env.root, "apps", "overlay"),
+		overlay:   filepath.Join(env.root, "apps", "live"),
 		statePath: env.statePath,
 		exists:    func(string) bool { return true },
 		readText:  func(string) (string, error) { return miniViteConfig, nil },

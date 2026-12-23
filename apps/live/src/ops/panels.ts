@@ -23,7 +23,7 @@
  * 它唯一的可消费源是网关 `/status` 的拒绝计数（DEC-51 明确「被来源拒时不发下行帧」，
  * 所以帧流里根本没有这件事），而 `/status` 的只读外显归 T-2.7。本棒若自行 fetch 再发明一份
  * 口径，就会出现「ops 页里有两条取数路径」——那正是 T-2.7 要收口的东西。这一枚保持壳里的
- * `hidden`（未被本文件触碰），机检见 apps/overlay/test/ops-rundown.test.mjs 的「挂载后仍 hidden」。
+ * `hidden`（未被本文件触碰），机检见 apps/live/test/ops-rundown.test.mjs 的「挂载后仍 hidden」。
  */
 import type { OpsCollector } from "./collect.ts";
 import {
@@ -59,7 +59,7 @@ export const RUNDOWN_SAVE_TYPE = "rundown.save";
 
 /**
  * 面板内部的锚点表（壳由本仓 `render*Shell()` 产出）。
- * 名字与壳字面的配对由 apps/overlay/test/ops-rundown.test.mjs 与 ops-feed.test.mjs 钉住：
+ * 名字与壳字面的配对由 apps/live/test/ops-rundown.test.mjs 与 ops-feed.test.mjs 钉住：
  * 改壳忘改这里，`missing()` 会列出缺位而不是静默画在空气里。
  */
 export const PANEL_ANCHORS = Object.freeze({

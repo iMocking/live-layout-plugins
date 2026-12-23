@@ -1,10 +1,10 @@
 /**
- * T-1.4 · 传输原语（整个 `apps/overlay/src` 里**只有这一处** `new WebSocket`）
+ * T-1.4 · 传输原语（整个 `apps/live/src` 里**只有这一处** `new WebSocket`）
  *
  * 把它单独成一个文件有两个用处，不是为了好看：
  *  1. 上屏面的连接行为必须能被整只替换掉，`client.ts` 才能在没有浏览器的 Node 进程里被驱动
  *     （本仓的 DOM 判据都跑在源码 / 产物层，没有真浏览器可用）；
- *  2. 「不发起网络」这条边界有了一个可数的位置 —— `apps/overlay/test/link.test.mjs`
+ *  2. 「不发起网络」这条边界有了一个可数的位置 —— `apps/live/test/link.test.mjs`
  *     按字面数 `new WebSocket` 的命中文件数，多于 1 就是接线接散了。
  *
  * 这里只做形状适配，不含任何重试 / 状态判定：那些都在 `client.ts`，才有注入接缝。

@@ -51,7 +51,7 @@ import {
 } from "./lib/proc.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const OVERLAY_DIR = join(ROOT, "apps", "overlay");
+const OVERLAY_DIR = join(ROOT, "apps", "live");
 const GATEWAY_ENTRY = join(ROOT, "dist", "gateway", "main.js");
 const VITE_BIN = join(ROOT, "node_modules", "vite", "bin", "vite.js");
 const GATEWAY_WAIT_MS = 20000;
@@ -328,7 +328,7 @@ async function main() {
   } catch (e) {
     fail(
       e instanceof Error ? e.message : String(e),
-      "下一步：确认 apps/overlay/vite.config.ts 的 build.rollupOptions.input 形制未改",
+      "下一步：确认 apps/live/vite.config.ts 的 build.rollupOptions.input 形制未改",
     );
     return 1;
   }
@@ -390,7 +390,7 @@ async function main() {
   // LH_GATEWAY_PORT 只在这里转发：vite 的注入位要跟着 `--gateway-port` 走，否则
   // `npm run dev -- --gateway-port <n>` 会把页面指回端口表里 gateway 的默认值（横幅、注入位、
   // /status 三处就该分叉成两个数）。这里不出现端口字面——T-4.4 只许有一份端口表。
-  // 键名与 apps/overlay/gateway-inject.ts 的 GATEWAY_PORT_ENV 同源，漂移由用例机检。
+  // 键名与 apps/live/gateway-inject.ts 的 GATEWAY_PORT_ENV 同源，漂移由用例机检。
   const v = spawnProc("overlay", [VITE_BIN, ...viteServeArgs({ host, port: devPort })], {
     cwd: OVERLAY_DIR,
     env: { ...process.env, LH_GATEWAY_PORT: String(gatewayPort) },

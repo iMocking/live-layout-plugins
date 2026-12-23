@@ -27,9 +27,9 @@
       ],
       "deriveSources": [
         "packages/shared（@soforge/live-layout-shared/server）",
-        "apps/overlay/vite.config.ts 的 input 表（入口清单的唯一来源）",
+        "apps/live/vite.config.ts 的 input 表（入口清单的唯一来源）",
         "scripts/lib/dev.mjs（dev 旗标与 splitArgs 形制）+ cmd/lh-dev/main.go（角色表）+ internal/launch（账本、指纹）",
-        "apps/overlay/gateway-inject.ts（注入位的 env 键名）"
+        "apps/live/gateway-inject.ts（注入位的 env 键名）"
       ],
       "pinNote": "落表族按切换前的现盘读数冻结；switch-3 起由 Go 侧 go test 对账（contract_pack_test.go 与各包 pack 对齐测试），TS 那棵树保留一个评审周期"
     },

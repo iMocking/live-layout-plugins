@@ -41,7 +41,7 @@ import (
 var workspaceExpected = []struct{ name, dir string }{
 	{"@soforge/live-layout-shared", "packages/shared"},
 	{"@soforge/live-layout-gateway", "apps/gateway"},
-	{"@soforge/live-layout-overlay", "apps/overlay"},
+	{"@soforge/live-layout-overlay", "apps/live"},
 }
 
 // tooling 是「装齐了才谈得上构建」的三枚依赖与它们支撑的命令。

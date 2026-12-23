@@ -10,7 +10,7 @@
 //
 // 单一来源纪律（与 JS 侧同源）：
 //   - 端口与主机：`internal/contract/ports.go`（本包**不出现端口字面量**，由 DEC-44 那条扩面机检锁住）；
-//   - 入口清单：`apps/overlay/vite.config.ts` 的 `build.rollupOptions.input` 表（现读，不另写名单）；
+//   - 入口清单：`apps/live/vite.config.ts` 的 `build.rollupOptions.input` 表（现读，不另写名单）；
 //   - 网关地址串：子进程自己那行横幅（`cmd/lh-gateway` 的 ServeBanner 产物），本包只逐字搬运。
 package launch
 

@@ -2,7 +2,7 @@
  * T-2.1 · 本机层（ops）chrome 样式 —— 只在 ops.html 入口装载。
  *
  * - 颜色与尺寸一律引用生成的 `--lh-*` 令牌或它们的 calc 派生：本文件不出现任何色值字面量
- *   （REQ-4 单一来源；仓库 color-single-source 与 apps/overlay/test/lint-scan.test.mjs 都扫得到这里）。
+ *   （REQ-4 单一来源；仓库 color-single-source 与 apps/live/test/lint-scan.test.mjs 都扫得到这里）。
  *   样机自造的 `--op-*` 令牌族没有搬进来——需要更细的字号/间距时，在 `.lh-ops` 上按令牌派生。
  * - 本页**不上屏**，所以允许不透明底与页面滚动；观众可见层那条「无滚动、画布定尺」的纪律
  *   （styles/base.css）不约束本机层，反之这里的样式也不进上屏产物（分区判据）。

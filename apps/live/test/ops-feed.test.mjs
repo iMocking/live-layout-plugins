@@ -12,7 +12,7 @@
  *  - `clamped=true`（生效值 ≠ 配置值：越界被夹或非整数被取整）时点名「按 N 生效，配置写的是 M」：
  *    两者一致时那一行必须不出现。
  *
- * 假根与选择器形制与 apps/overlay/test/ops-rundown.test.mjs 同一套（从真实壳文本解析，
+ * 假根与选择器形制与 apps/live/test/ops-rundown.test.mjs 同一套（从真实壳文本解析，
  * 不支持的选择器直接抛）；两份文件各自自带假根，本仓测试无共享夹具的先例。
  */
 import { test } from "node:test";

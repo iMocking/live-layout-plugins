@@ -301,7 +301,7 @@ func TestPidFingerprintAndNormalizationFromPack(t *testing.T) {
 
 func TestOverlayEntriesFromViteConfigMatchPack(t *testing.T) {
 	p := loadLaunchPack(t)
-	raw, err := os.ReadFile(filepath.Join("..", "..", "apps", "overlay", "vite.config.ts"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "apps", "live", "vite.config.ts"))
 	if err != nil {
 		t.Fatalf("读不到 vite.config.ts：%v", err)
 	}
@@ -325,8 +325,8 @@ func TestOverlayEntriesFromViteConfigMatchPack(t *testing.T) {
 		if !strings.HasPrefix(u.URL, "http://127.0.0.1:5174/"+p.Launchers.OverlayEntries[i].File) {
 			t.Errorf("入口 URL = %q", u.URL)
 		}
-		if strings.Contains(u.URL, "apps/overlay") {
-			t.Errorf("URL 里出现 apps/overlay 前缀：%q", u.URL)
+		if strings.Contains(u.URL, "apps/live") {
+			t.Errorf("URL 里出现 apps/live 前缀：%q", u.URL)
 		}
 	}
 }

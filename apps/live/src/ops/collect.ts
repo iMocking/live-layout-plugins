@@ -38,8 +38,8 @@ import {
  * 本机事件缓冲条数上界的**兜底值**：快照带来 `config.feed.opsBuffer` 之前用它。
  * 口径（第三棒裁决）：这条窗口不是这里自立的第二个数，而是网关侧 `feed.opsBuffer` 的读数，
  * 所以兜底值取配置表里 opsBuffer 的示例值（现读网关侧的默认也是同一个数）。三个数一律由
- * `apps/overlay/test/ops-collect.test.mjs` 按 `packages/shared/src/config.ts` 的字段声明做
- * 漂移锁——与 `apps/overlay/src/feed/feed.ts` 的 FEED_WINDOW↔maxItems 同一手法（配置表在
+ * `apps/live/test/ops-collect.test.mjs` 按 `packages/shared/src/config.ts` 的字段声明做
+ * 漂移锁——与 `apps/live/src/feed/feed.ts` 的 FEED_WINDOW↔maxItems 同一手法（配置表在
  * `@soforge/live-layout-shared/server` 入口，浏览器侧 import 不到，只能源文本对表）。
  */
 export const OPS_EVENT_WINDOW = 200;

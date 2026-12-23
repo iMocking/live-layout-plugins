@@ -148,7 +148,7 @@ func realDeps() deps {
 	}
 	return deps{
 		root:      root,
-		overlay:   filepath.Join(root, "apps", "overlay"),
+		overlay:   filepath.Join(root, "apps", "live"),
 		statePath: launch.DevStatePath(""),
 		exists:    func(p string) bool { _, err := os.Stat(p); return err == nil },
 		readText: func(p string) (string, error) {
@@ -294,12 +294,12 @@ func run(d deps, argv []string, out io.Writer) int {
 	viteConfig := filepath.Join(d.overlay, "vite.config.ts")
 	text, err := d.readText(viteConfig)
 	if err != nil {
-		p.fail("读不到 "+rel(d.root, viteConfig)+"："+err.Error(), "下一步：确认 apps/overlay/vite.config.ts 存在")
+		p.fail("读不到 "+rel(d.root, viteConfig)+"："+err.Error(), "下一步：确认 apps/live/vite.config.ts 存在")
 		return 1
 	}
 	entries, err := launch.ParseOverlayEntries(text)
 	if err != nil {
-		p.fail(err.Error(), "下一步：确认 apps/overlay/vite.config.ts 的 build.rollupOptions.input 形制未改")
+		p.fail(err.Error(), "下一步：确认 apps/live/vite.config.ts 的 build.rollupOptions.input 形制未改")
 		return 1
 	}
 	urls := launch.OverlayURLs(host, devPort, entries)
