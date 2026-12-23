@@ -19,12 +19,15 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/iMocking/live-layout-plugins/internal/contract"
 	"github.com/iMocking/live-layout-plugins/internal/hub"
@@ -343,7 +346,7 @@ func listenErrorReason(err error, port int) string {
 	if isAddrInUse(err) {
 		return "端口 " + portText + " 已被占用。若已有网关在跑，用 http://" +
 			contract.LoopbackHost + ":" + portText + StatusPath +
-			" 看它的状态，或改 config/overlay.config.local.json 的 transport.gateway（DEC-21：不要「再取一条」）。"
+			" 看它的状态，或改 config/config.local.yaml 的 transport.gateway（DEC-21：不要「再取一条」）。"
 	}
 	if isAccessDenied(err) {
 		return "端口 " + portText + " 需要更高权限（<1024 是系统端口）。"
@@ -607,8 +610,9 @@ func (a inboundAPI) ThemeState() *contract.Object {
 	return s.themeState.Clone()
 }
 
-// SaveTheme 是主题唯一写盘入口（DEC-61～DEC-64）：校验 → 落盘 → 新状态。
-// 底稿保留其余字段，在盘配置坏时整帧拒（config-invalid），不静默覆盖用户手改。
+// SaveTheme 是主题唯一写盘入口（DEC-61～DEC-64 / DEC-84）：校验 → 在盘模板 + 覆盖合并 → 只改
+// config/config.local.yaml 的 theme 键（保留其它覆盖键、secrets 与尽量多的注释/键序）→ 落盘 → 新状态。
+// 入库模板 config/config.yaml 缺失 / 不可读 / 非法时整帧拒（config-invalid），不静默用默认值顶替。
 func (a inboundAPI) SaveTheme(theme *contract.Value) *contract.Object {
 	s := a.s
 	issues := contract.ValidateThemeConfig(theme, "theme")
@@ -620,53 +624,91 @@ func (a inboundAPI) SaveTheme(theme *contract.Value) *contract.Object {
 	}
 	normalized := contract.ToThemeConfig(theme)
 
-	s.mu.Lock()
-	base := cloneObject(s.configDoc)
-	s.mu.Unlock()
-	if base == nil {
-		read := paths.ReadJSONFile(s.paths.ConfigFile)
-		if !read.OK && read.Reason != paths.ReasonMissing {
-			s.log.Warn("theme", "在盘配置不可读，拒绝用主题写入覆盖",
-				logging.Fields("reason", read.Reason))
+	baseRead := paths.ReadYAMLFile(s.paths.ConfigBaseFile)
+	if !baseRead.OK {
+		s.log.Warn("theme", "在盘配置不可读，拒绝用主题写入覆盖",
+			logging.Fields("reason", baseRead.Reason))
+		return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+	}
+	if baseRead.Value.Kind != contract.KindObject || baseRead.Value.Obj == nil {
+		checked := contract.ValidateOverlayConfig(baseRead.Value)
+		s.log.Warn("theme", "在盘配置字段非法，拒绝用主题写入覆盖",
+			logging.Fields("fields", joinIssuePaths(checked.Issues)))
+		return contract.ObjectOf(
+			"ok", false, "reasonCode", "config-invalid",
+			"issues", pathMessageValue(checked.Issues),
+		)
+	}
+
+	var doc *yaml.Node
+	data, err := os.ReadFile(s.paths.ConfigLocalFile)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) && !os.IsNotExist(err) {
+			s.log.Warn("theme", "本机覆盖配置不可读，拒绝用主题写入覆盖",
+				logging.Fields("reason", paths.ReasonUnreadable))
 			return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
 		}
-		if read.OK {
-			checked := contract.ValidateOverlayConfig(read.Value)
-			if !checked.OK {
-				s.log.Warn("theme", "在盘配置字段非法，拒绝用主题写入覆盖",
-					logging.Fields("fields", joinIssuePaths(checked.Issues)))
-				return contract.ObjectOf(
-					"ok", false, "reasonCode", "config-invalid",
-					"issues", pathMessageValue(checked.Issues),
-				)
-			}
-			base = read.Value.ObjOrNil()
-			if base == nil {
-				base = contract.ExampleConfigObject()
-			} else {
-				base = base.Clone()
-			}
-		} else {
-			base = contract.ExampleConfigObject()
+		doc = newLocalConfigDoc(contract.ObjectValue(normalized))
+	} else {
+		parsed, _, parseErr := paths.ParseYAMLNode(data)
+		if parseErr != nil {
+			s.log.Warn("theme", "本机覆盖配置非法，拒绝用主题写入覆盖",
+				logging.Fields("reason", paths.ReasonInvalidYAML))
+			return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
 		}
+		if err := ensureYAMLDocumentMapping(parsed); err != nil {
+			s.log.Warn("theme", "本机覆盖配置非法，拒绝用主题写入覆盖",
+				logging.Fields("reason", paths.ReasonInvalidYAML))
+			return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+		}
+		if err := setYAMLTheme(parsed, contract.ObjectValue(normalized)); err != nil {
+			s.log.Warn("theme", "本机覆盖配置非法，拒绝用主题写入覆盖",
+				logging.Fields("reason", paths.ReasonInvalidYAML))
+			return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+		}
+		doc = parsed
 	}
-	doc := base
-	doc.Set("theme", contract.ObjectValue(normalized))
-	verdict := contract.ValidateOverlayConfig(contract.ObjectValue(doc))
-	if !verdict.OK {
+	localValue, err := paths.YAMLNodeValue(doc)
+	if err != nil {
+		s.log.Warn("theme", "本机覆盖配置非法，拒绝用主题写入覆盖",
+			logging.Fields("reason", paths.ReasonInvalidYAML))
+		return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+	}
+
+	merged := runtimecfg.DeepMerge(baseRead.Value, localValue)
+	if merged == nil || merged.Kind != contract.KindObject || merged.Obj == nil {
+		verdict := contract.ValidateOverlayConfig(merged)
+		s.log.Warn("theme", "在盘配置字段非法，拒绝用主题写入覆盖",
+			logging.Fields("fields", joinIssuePaths(verdict.Issues)))
 		return contract.ObjectOf(
 			"ok", false, "reasonCode", "config-invalid",
 			"issues", pathMessageValue(verdict.Issues),
 		)
 	}
-	wrote := persist.WriteAtomic(s.paths.ConfigFile, contract.EncodeIndent(doc)+"\n")
+	merged.Obj.Delete("secrets")
+	verdict := contract.ValidateOverlayConfig(merged)
+	if !verdict.OK {
+		s.log.Warn("theme", "在盘配置字段非法，拒绝用主题写入覆盖",
+			logging.Fields("fields", joinIssuePaths(verdict.Issues)))
+		return contract.ObjectOf(
+			"ok", false, "reasonCode", "config-invalid",
+			"issues", pathMessageValue(verdict.Issues),
+		)
+	}
+	yamlBytes, err := encodeYAMLDoc(doc)
+	if err != nil {
+		s.log.Warn("theme", "主题写盘失败",
+			logging.Fields("reasonCode", "config-invalid", "detail", err.Error()))
+		return contract.ObjectOf("ok", false, "reasonCode", "config-invalid")
+	}
+	wrote := persist.WriteAtomic(s.paths.ConfigLocalFile, string(yamlBytes))
 	if !wrote.OK {
 		s.log.Warn("theme", "主题写盘失败",
 			logging.Fields("reasonCode", wrote.ReasonCode, "detail", wrote.Detail))
 		return contract.ObjectOf("ok", false, "reasonCode", wrote.ReasonCode)
 	}
 	s.mu.Lock()
-	s.configDoc = doc
+	s.configDoc = merged.Obj.Clone()
 	rev := 0
 	if v := s.themeState.Get("rev"); v.IsFiniteNumber() {
 		rev = int(v.Num)

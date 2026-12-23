@@ -1,10 +1,10 @@
 /**
  * 派生文件生成器（T-0.2 / T-0.4）
  *
- * 令牌 → overlay 的 CSS 自定义属性；配置字段表 → 不含真实值的示例配置与示例密钥文件；
+ * 令牌 → overlay 的 CSS 自定义属性；配置字段表 + 密钥占位 → 入库模板 config/config.yaml（YAML）；
  * 契约面 → 跨语言契约件（TS 与 Go 两份实现的共同 oracle，docs/design/go-gateway-migration.md §6）。
  * 单一来源都在 `packages/shared/src`（契约件的入口清单除外：它从 vite 的 input 表现读），
- * 这里的四个产物一律**不许手改**（文件头有 GENERATED 标记）。
+ * 这里的三个产物一律**不许手改**（文件头有 GENERATED 标记）。
  *
  *   node scripts/generate.mjs          写入
  *   node scripts/generate.mjs --check  只比对，漂移则退出码 1（lint/test 用它）
@@ -13,13 +13,15 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import {
-  exampleConfigDocument,
-  exampleSecretsDocument,
-  renderTokensCss,
-} from "@soforge/live-layout-shared/server";
+import { stringify as stringifyYaml } from "yaml";
+import { exampleConfigDocument, renderTokensCss } from "@soforge/live-layout-shared/server";
 import { CONTRACT_REL, renderContractPack } from "./lib/contract-pack.mjs";
 import { REPO_ROOT } from "./lib/repo.mjs";
+
+/** 配置模板的 YAML 形制：固定缩进与不折行，保证跨次运行逐字节一致（DEC-84） */
+function renderConfigYaml() {
+  return stringifyYaml(exampleConfigDocument(), { lineWidth: 0, indent: 2 });
+}
 
 /** 产物清单：相对路径 → 生成函数 */
 export const ARTIFACTS = [
@@ -29,14 +31,9 @@ export const ARTIFACTS = [
     render: () => renderTokensCss(),
   },
   {
-    rel: "config/overlay.config.example.json",
-    label: "示例配置（逐字段说明、无真实值，T-0.4）",
-    render: () => `${JSON.stringify(exampleConfigDocument(), null, 2)}\n`,
-  },
-  {
-    rel: "config/secrets.example.json",
-    label: "示例密钥文件（只有占位符，真值不进仓库，REQ-1）",
-    render: () => `${JSON.stringify(exampleSecretsDocument(), null, 2)}\n`,
+    rel: "config/config.yaml",
+    label: "入库配置模板（默认值 + _readme + _doc + secrets 占位，无真实值，T-0.4 / DEC-84）",
+    render: renderConfigYaml,
   },
   {
     // 契约件走 npm run gen 而不是网关入口旗标：`lh-gateway --emit-contract` 本身就是第二份对外契约面

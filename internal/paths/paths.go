@@ -1,4 +1,4 @@
-// Package paths 是网关侧的文件路径与「只读不抛」的 JSON 装载（对应 apps/gateway/src/paths.ts，REQ-27 / DEC-22）。
+// Package paths 是网关侧的文件路径与「只读不抛」的 YAML 装载（REQ-27 / DEC-22 / DEC-84）。
 //
 // 仓库根发现规则必须与 TS 侧同源（规格 §4.4）：向上最多 8 级找带 `workspaces` 的 package.json，
 // 否则从起点退三级。clone 到别的目录深度时，两端必须读到同一份配置。
@@ -17,24 +17,24 @@ import (
 
 // Paths 是网关用到的路径集（字段与 GatewayPaths 一一对应）。
 type Paths struct {
-	RepoRoot    string
-	ConfigDir   string
-	ConfigFile  string
-	SecretsFile string
-	FilterFile  string
-	DataDir     string
-	RundownFile string
+	RepoRoot        string
+	ConfigDir       string
+	ConfigBaseFile  string
+	ConfigLocalFile string
+	FilterFile      string
+	DataDir         string
+	RundownFile     string
 }
 
 // Overrides 是可选覆写（无 CLI 开关能改配置目录，只有测试与 runner 注入）。
 type Overrides struct {
-	RepoRoot    string
-	ConfigDir   string
-	ConfigFile  string
-	SecretsFile string
-	FilterFile  string
-	DataDir     string
-	RundownFile string
+	RepoRoot        string
+	ConfigDir       string
+	ConfigBaseFile  string
+	ConfigLocalFile string
+	FilterFile      string
+	DataDir         string
+	RundownFile     string
 }
 
 // FindRepoRoot 向上找带 workspaces 字段的 package.json —— 不依赖固定的相对深度。
@@ -87,7 +87,7 @@ func absOr(p string) string {
 	return p
 }
 
-// GatewayPaths 派生四个本机文件路径（文件名由契约层提供，不在此处硬编码）。
+// GatewayPaths 派生本机文件路径（文件名由契约层提供，不在此处硬编码）。
 func GatewayPaths(o Overrides) Paths {
 	repoRoot := o.RepoRoot
 	if repoRoot == "" {
@@ -102,19 +102,19 @@ func GatewayPaths(o Overrides) Paths {
 		dataDir = filepath.Join(repoRoot, "data")
 	}
 	p := Paths{
-		RepoRoot:    repoRoot,
-		ConfigDir:   configDir,
-		DataDir:     dataDir,
-		ConfigFile:  filepath.Join(configDir, "overlay.config.local.json"),
-		SecretsFile: filepath.Join(configDir, contract.SecretsFileName),
-		FilterFile:  filepath.Join(configDir, "danmaku-filter.local.txt"),
-		RundownFile: filepath.Join(dataDir, "rundown.local.json"),
+		RepoRoot:        repoRoot,
+		ConfigDir:       configDir,
+		DataDir:         dataDir,
+		ConfigBaseFile:  filepath.Join(configDir, contract.ConfigBaseFileName),
+		ConfigLocalFile: filepath.Join(configDir, contract.ConfigLocalFileName),
+		FilterFile:      filepath.Join(configDir, "danmaku-filter.local.txt"),
+		RundownFile:     filepath.Join(dataDir, "rundown.local.json"),
 	}
-	if o.ConfigFile != "" {
-		p.ConfigFile = o.ConfigFile
+	if o.ConfigBaseFile != "" {
+		p.ConfigBaseFile = o.ConfigBaseFile
 	}
-	if o.SecretsFile != "" {
-		p.SecretsFile = o.SecretsFile
+	if o.ConfigLocalFile != "" {
+		p.ConfigLocalFile = o.ConfigLocalFile
 	}
 	if o.FilterFile != "" {
 		p.FilterFile = o.FilterFile
@@ -129,41 +129,41 @@ func GatewayPaths(o Overrides) Paths {
 const (
 	ReasonMissing     = "missing"
 	ReasonUnreadable  = "unreadable"
-	ReasonInvalidJSON = "invalid-json"
+	ReasonInvalidYAML = "invalid-yaml"
 )
 
-// JSONReadResult 是 readJsonFile 的返回形制。
-type JSONReadResult struct {
+// ReadResult 是只读装载的返回形制。
+type ReadResult struct {
 	OK     bool
 	Value  *contract.Value
 	Reason string
 	Detail string
 }
 
-// ReadJSONFile 读 JSON：文件不存在是「未配置」，不是错误（REQ-27）。
-func ReadJSONFile(file string) JSONReadResult {
+// ReadYAMLFile 读 YAML：文件不存在是「未配置」，不是错误（REQ-27）。
+func ReadYAMLFile(file string) ReadResult {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err) {
-			return JSONReadResult{OK: false, Reason: ReasonMissing, Detail: file}
+			return ReadResult{OK: false, Reason: ReasonMissing, Detail: file}
 		}
-		return JSONReadResult{OK: false, Reason: ReasonUnreadable, Detail: file + ": " + err.Error()}
+		return ReadResult{OK: false, Reason: ReasonUnreadable, Detail: file + ": " + err.Error()}
 	}
-	value, err := contract.ParseBytes(data)
+	value, err := ParseYAML(data)
 	if err != nil {
-		return JSONReadResult{OK: false, Reason: ReasonInvalidJSON, Detail: file + ": " + err.Error()}
+		return ReadResult{OK: false, Reason: ReasonInvalidYAML, Detail: file + ": " + err.Error()}
 	}
-	return JSONReadResult{OK: true, Value: value}
+	return ReadResult{OK: true, Value: value}
 }
 
 // ReadTextFile 读文本（名单用），区分「不在盘」与「读不到」。
-func ReadTextFile(file string) (string, *JSONReadResult) {
+func ReadTextFile(file string) (string, *ReadResult) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || os.IsNotExist(err) {
-			return "", &JSONReadResult{OK: false, Reason: ReasonMissing, Detail: file}
+			return "", &ReadResult{OK: false, Reason: ReasonMissing, Detail: file}
 		}
-		return "", &JSONReadResult{OK: false, Reason: ReasonUnreadable,
+		return "", &ReadResult{OK: false, Reason: ReasonUnreadable,
 			Detail: file + ": " + err.Error()}
 	}
 	return string(data), nil

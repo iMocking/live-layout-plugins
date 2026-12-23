@@ -3,7 +3,7 @@
  *
  * 依据 docs/02 §6、REQ-11 / REQ-19 / REQ-27 / REQ-1，决策 DEC-1 / DEC-22。
  * 要点：
- * - 配置文件里只有房间标识的**引用名**，真值在 `config/secrets.local.json`（REQ-1 / REQ-27）；
+ * - 配置文件里只有房间标识的**引用名**，真值在 `config/config.local.yaml` 的 `secrets` 段（REQ-1 / REQ-27）；
  * - 校验失败必须给出**字段级错误名**（`path`），不是整坨报错（DEC-22 的代价项）；
  * - 缺文件不是错误，进入「未配置」态（REQ-27），由 apps/gateway 的 loader 表达。
  */
@@ -25,6 +25,7 @@ import {
   validateThemeConfig,
   type ThemeConfig,
 } from "./theme.js";
+import { exampleSecretsDocument } from "./secrets.js";
 import { canvasTokens, SAFE_INSET } from "./tokens.js";
 
 export type IssueCode =
@@ -141,14 +142,14 @@ export const OVERLAY_CONFIG_FIELDS: Record<string, ConfigField> = Object.freeze(
     fields: Object.freeze({
       idRef: Object.freeze({
         kind: "string",
-        doc: "指向 secrets.local.json 中 rooms 表的键名；房间号本身不写在这里",
+        doc: "指向 config/config.local.yaml 的 secrets.rooms 表的键名；房间号本身不写在这里",
         pattern: REF_PATTERN,
         patternHint: REF_HINT,
         example: "primary",
       }),
       codeRef: Object.freeze({
         kind: "string",
-        doc: "指向 secrets.local.json 中 codes 表的键名；主播身份码本身不写在这里",
+        doc: "指向 config/config.local.yaml 的 secrets.codes 表的键名；主播身份码本身不写在这里",
         pattern: REF_PATTERN,
         patternHint: REF_HINT,
         example: "host",
@@ -676,9 +677,9 @@ export function overlayConfigJsonSchema(): JsonSchema {
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     $id: "https://live-layout.local/schema/overlay.config.schema.json",
-    title: "overlay.config.local.json",
+    title: "config.yaml",
     description:
-      "直播布局叠加插件的本地运行配置。房间标识与身份码只以引用名出现，真值在 config/secrets.local.json（REQ-1 / REQ-27 / DEC-22）。",
+      "直播布局叠加插件的配置契约：入库模板 config/config.yaml 提供默认值，本机覆盖写 config/config.local.yaml（gitignored）。房间标识与身份码只以引用名出现，真值只填在 config/config.local.yaml 的 secrets 段（REQ-1 / REQ-27 / DEC-22 / DEC-84）。",
     type: "object",
     required: Object.keys(OVERLAY_CONFIG_FIELDS),
     additionalProperties: false,
@@ -735,12 +736,14 @@ export function exampleConfigObject(): Record<string, unknown> {
 export function exampleConfigDocument(): Record<string, unknown> {
   return {
     _readme: [
-      "复制本文件为 config/overlay.config.local.json（已被 .gitignore 忽略）后按需修改。",
-      "本示例文件不含任何真实房间号 / 身份码 / 密钥：房间标识与身份码只写引用名，",
-      "真值放 config/secrets.local.json（同样被忽略）。见 docs/02-技术方案.md §6。",
+      "本文件是入库的默认配置模板（config/config.yaml）：所有字段给出默认值。",
+      "本机覆盖写在 config/config.local.yaml（已被 .gitignore 忽略，只写需要改的键；对象递归合并，标量与数组整体替换）。",
+      "本模板不含任何真实房间号 / 身份码 / 密钥：房间标识与身份码只写引用名，真值只填在 config/config.local.yaml 的 secrets 段。",
+      "见 docs/02-技术方案.md §6。",
     ].join(" "),
     _doc: configFieldDocs(),
     ...exampleConfigObject(),
+    secrets: exampleSecretsDocument(),
   };
 }
 

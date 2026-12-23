@@ -1,13 +1,11 @@
 /**
- * 密钥/身份码的引用机制（docs/02 §6、REQ-1 / REQ-27 / DEC-1 / DEC-22）
+ * 密钥/身份码的引用机制（docs/02 §6、REQ-1 / REQ-27 / DEC-1 / DEC-22 / DEC-84）
  *
  * 配置文件里只有引用名（`room.idRef` / `room.codeRef`），真值放在被 gitignore 的
- * `config/secrets.local.json`。本模块是纯函数：不碰文件系统（读文件在 apps/gateway），
+ * `config/config.local.yaml` 的顶层 `secrets:` 段。本模块是纯函数：不碰文件系统（读文件在 Go 网关），
  * 也不把原文写进任何日志或产物（REQ-34 / REQ-21）。
  */
 import type { OverlayConfig } from "./config.js";
-
-export const SECRETS_FILE_NAME = "secrets.local.json";
 
 export interface CredentialEntry {
   accessKey?: string;
@@ -91,7 +89,7 @@ export function resolveRoomRefs(
   const missing: string[] = [];
 
   if (!config) missing.push("config（未找到运行配置文件）");
-  if (!secrets) missing.push(`secrets（未找到 config/${SECRETS_FILE_NAME}）`);
+  if (!secrets) missing.push("secrets（未找到 config/config.local.yaml 的 secrets 段）");
 
   const idState = secrets ? refState(secrets.rooms, idRef) : "missing";
   const codeState = secrets ? refState(secrets.codes, codeRef) : "missing";
@@ -133,10 +131,9 @@ export function resolveCredential(
   return ok ? { state: "present", entry } : { state: "placeholder" };
 }
 
+/** 示例密钥段（仅 rooms / codes / credentials 三表；说明折进 config 顶层 `_readme`） */
 export function exampleSecretsDocument(): Record<string, unknown> {
   return {
-    _readme:
-      "复制为 config/secrets.local.json 后填入真值。本文件与 secrets.local.json 之外，任何位置都不允许出现房间号、身份码或 access_secret（REQ-1 / REQ-21）。",
     rooms: { primary: "<你的房间号>" },
     codes: { host: "<主播身份码>" },
     credentials: {

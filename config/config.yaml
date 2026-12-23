@@ -1,0 +1,69 @@
+_readme: 本文件是入库的默认配置模板（config/config.yaml）：所有字段给出默认值。 本机覆盖写在 config/config.local.yaml（已被 .gitignore 忽略，只写需要改的键；对象递归合并，标量与数组整体替换）。 本模板不含任何真实房间号 / 身份码 / 密钥：房间标识与身份码只写引用名，真值只填在 config/config.local.yaml 的 secrets 段。 见 docs/02-技术方案.md §6。
+_doc:
+  room: 房间标识：只存放指向密钥文件的引用名，真值不进仓库（REQ-1 / REQ-27 / DEC-1）
+  room.idRef: 指向 config/config.local.yaml 的 secrets.rooms 表的键名；房间号本身不写在这里
+  room.codeRef: 指向 config/config.local.yaml 的 secrets.codes 表的键名；主播身份码本身不写在这里
+  source: 数据源选择（REQ-20 / DEC-7）
+  source.active: 当前数据源：stub=桩（v1 默认与验收路径）、open=官方通道、enhancer=非官方增强
+  source.seed: 桩源种子；同种子必须逐条重放出同一序列（REQ-25）
+  source.enhancer: 非官方增强开关（REQ-19 / DEC-11）
+  source.enhancer.enabled: 是否允许建立非官方连接；出厂默认 false
+  source.enhancer.ackRisk: 是否已确认非公开接口的法律与存续风险；与 enabled 同时为 true 才连接（摩擦设计）
+  thresholds: 上屏阈值（REQ-11）
+  thresholds.giftCoin: 礼物金瓜子阈值，价值 ≥ 该值才进入观众可见层；改后即时生效不需重启
+  audio: 本机提示音（REQ-18 / DEC-13）；只在本机层播放，不进推流音轨
+  audio.volume: 提示音音量，0 为完全静音
+  audio.enabled: 提示音总开关
+  layout: 画布与安全区（REQ-5 / REQ-6 / DEC-4）
+  layout.canvas: 画布规格；v1 只有横屏 16:9，不做竖屏（REQ-7）
+  layout.safeInset: 内容安全区内缩比例；固定 0.05（1920×1080 下左右各 96px、上下各 54px）
+  layout.slots: 槽位覆写表，键取自 frame / title / metrics / feed / figure / status；值是 {x,y,w,h,z} 的任意子集，缺省沿用令牌组合值。信息槽覆写后仍必须落在 HUD 内容包络内（DEC-69：外框内侧 40px），frame 不越画布
+  feed: 事件流容量（REQ-10 / REQ-16）
+  feed.maxItems: 观众可见层事件流的滚动窗口条数
+  feed.opsBuffer: 本机层弹幕缓冲上限，超出丢弃最旧
+  filter: 不上屏名单（REQ-17）；文件本身是 gitignore 的本机文件
+  filter.path: "名单文件路径（相对 config/），每行一条规则、支持 # 注释、热加载"
+  transport: 传输端点（DEC-18 / DEC-23）；联调地址由配置注入而不是代码常量（REQ-30）
+  transport.gateway: 网关本地 WebSocket 地址；只允许环回地址，绝不公网暴露（REQ-21）
+  transport.devServer: overlay 开发服务地址；直播姬「素材 → 浏览器」填这个值（docs/02 §1）
+  theme: 版式模板 + 风格主题（DEC-61～DEC-64）：template 选版式，style 选六套预设之一，overrides 再逐项覆盖色值/圆角/线宽/字体/背景/立绘/分区开关/文案；由主题编辑器写入
+  theme.template: 版式模板：cyber = 科技 HUD（既有上屏面）；classic = 经典分区（参考图布局，分区可配）
+  theme.style: 风格预设：cute / tech / warm / game / cyber / ink 六选一；清空 overrides 即回到所选预设
+room:
+  idRef: primary
+  codeRef: host
+source:
+  active: stub
+  seed: 0
+  enhancer:
+    enabled: false
+    ackRisk: false
+thresholds:
+  giftCoin: 5000
+audio:
+  volume: 0.4
+  enabled: true
+layout:
+  canvas: 1920x1080
+  safeInset: 0.05
+  slots: {}
+feed:
+  maxItems: 8
+  opsBuffer: 200
+filter:
+  path: danmaku-filter.local.txt
+transport:
+  gateway: ws://127.0.0.1:5310
+  devServer: http://127.0.0.1:5173
+theme:
+  template: cyber
+  style: cyber
+secrets:
+  rooms:
+    primary: <你的房间号>
+  codes:
+    host: <主播身份码>
+  credentials:
+    default:
+      accessKey: <开放平台 access_key>
+      accessSecret: <开放平台 access_secret>

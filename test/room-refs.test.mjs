@@ -7,15 +7,16 @@
  *
  * 断言的不是「看起来没有」，而是**机制本身**：
  *   配置文件里只有引用名（room.idRef / room.codeRef），
- *   真值只存在于被 gitignore 的 config/secrets.local.json 的表里，
- *   两边靠引用名对接。把示例原样复制过去必须仍然停在「未配置」，
- *   否则示例就成了能直接跑起来的假凭据。
+ *   真值只存在于被 gitignore 的 config/config.local.yaml 的 secrets 段里，
+ *   两边靠引用名对接。把入库模板原样复制过去必须仍然停在「未配置」，
+ *   否则模板就成了能直接跑起来的假凭据。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
 import {
   isPlaceholderValue,
   resolveRoomRefs,
@@ -26,13 +27,19 @@ import { scanText } from "../scripts/lib/scan.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-const CONFIG_EXAMPLE = join(REPO_ROOT, "config", "overlay.config.example.json");
-const SECRETS_EXAMPLE = join(REPO_ROOT, "config", "secrets.example.json");
+const CONFIG_TEMPLATE = join(REPO_ROOT, "config", "config.yaml");
 const GITIGNORE = join(REPO_ROOT, ".gitignore");
 
-const configExample = JSON.parse(readFileSync(CONFIG_EXAMPLE, "utf8"));
-const secretsExample = JSON.parse(readFileSync(SECRETS_EXAMPLE, "utf8"));
+const configExample = parseYaml(readFileSync(CONFIG_TEMPLATE, "utf8"));
+const secretsExample = configExample.secrets;
 const gitignore = readFileSync(GITIGNORE, "utf8");
+
+/** 运行时 config 在校验前已剥掉 secrets 段（装载器与 SaveTheme 同口径） */
+function configWithoutSecrets() {
+  const clone = structuredClone(configExample);
+  delete clone.secrets;
+  return clone;
+}
 
 /** 房间号形态：5 位以上的纯数字。真值只允许出现在这个形态里，所以引用名绝不能是它 */
 const ROOM_NUMBER_SHAPE = /^[0-9]{5,}$/;
@@ -79,10 +86,10 @@ test("idRef / codeRef 是引用名形态，不是房间号 / 身份码形态", (
   }
 });
 
-test("示例配置全文没有任何密钥/房间号形态的字面量（扫描器口径，config 作用域）", () => {
-  const text = readFileSync(CONFIG_EXAMPLE, "utf8");
-  const hits = scanText(text, { scopes: ["config"], file: "config/overlay.config.example.json" });
-  assert.deepEqual(hits, [], `示例配置必须扫不出东西：${JSON.stringify(hits)}`);
+test("模板全文没有任何密钥/房间号形态的字面量（扫描器口径，config 作用域）", () => {
+  const text = readFileSync(CONFIG_TEMPLATE, "utf8");
+  const hits = scanText(text, { scopes: ["config"], file: "config/config.yaml" });
+  assert.deepEqual(hits, [], `模板配置必须扫不出东西：${JSON.stringify(hits)}`);
 });
 
 test("把真值塞进配置文件，同一把尺子必须报出来（证明上一条不是空断言）", () => {
@@ -91,7 +98,7 @@ test("把真值塞进配置文件，同一把尺子必须报出来（证明上�
   tampered.room.idRef = ["9", "0", "1", "2", "3", "4"].join("");
   const hits = scanText(JSON.stringify(tampered, null, 2), {
     scopes: ["config"],
-    file: "config/overlay.config.example.json",
+    file: "config/config.yaml",
   });
   assert.ok(
     hits.some((h) => h.ruleId === "room-id-literal"),
@@ -108,10 +115,10 @@ test("把真值塞进配置文件，同一把尺子必须报出来（证明上�
 });
 
 /* ------------------------------------------------------------------ *
- * 2. 真值只在密钥文件那一侧，且示例里全是占位符
+ * 2. 真值只在密钥段那一侧，且模板里全是占位符
  * ------------------------------------------------------------------ */
 
-test("示例密钥文件的每一个值都是占位形态（复制过去不会变成假凭据）", () => {
+test("模板 secrets 段的每一个值都是占位形态（复制过去不会变成假凭据）", () => {
   const all = leaves(secretsExample).filter(([path]) => !path.startsWith("_"));
   assert.ok(all.length >= 4, "示例密钥至少要有 rooms / codes / credentials 三类占位");
   for (const [path, value] of all) {
@@ -121,21 +128,21 @@ test("示例密钥文件的每一个值都是占位形态（复制过去不会�
   }
 });
 
-test("引用机制接得上：config 的 idRef / codeRef 在密钥表里都有对应条目", () => {
+test("引用机制接得上：config 的 idRef / codeRef 在 secrets 段里都有对应条目", () => {
   assert.equal(typeof secretsExample.rooms, "object");
   assert.equal(typeof secretsExample.codes, "object");
   assert.ok(
     configExample.room.idRef in secretsExample.rooms,
-    `rooms 表要有示例引用名 ${configExample.room.idRef}`,
+    `secrets.rooms 要有引用名 ${configExample.room.idRef}`,
   );
   assert.ok(
     configExample.room.codeRef in secretsExample.codes,
-    `codes 表要有示例引用名 ${configExample.room.codeRef}`,
+    `secrets.codes 要有引用名 ${configExample.room.codeRef}`,
   );
 });
 
-test("示例原样复制 → 未配置；两个引用都填真值 → 才 configured", () => {
-  const config = validateOverlayConfig(configExample);
+test("模板 secrets 段原样带占位 → 未配置；两个引用都填真值 → 才 configured", () => {
+  const config = validateOverlayConfig(configWithoutSecrets());
   assert.equal(config.ok, true, JSON.stringify(config.issues));
 
   const asCopied = resolveRoomRefs(config.value, secretsExample);
@@ -168,16 +175,17 @@ test(".gitignore 覆盖真实配置、密钥与名单三类本机文件", () => 
     .filter((l) => l.length > 0 && !l.startsWith("#"));
   for (const need of [
     "*.local.json",
-    "config/overlay.config.local.json",
-    "config/secrets.local.json",
-    "config/danmaku-filter.local.txt",
+    "*.local.yaml",
+    "config/config.local.yaml",
+    "*.local.txt",
+    "*.local.bak",
   ]) {
     assert.ok(patterns.includes(need), `.gitignore 缺少 ${need}`);
   }
   assert.ok(patterns.includes("*.local.txt"), "名单文件要按通配也覆盖一遍，改名不易漏");
 });
 
-test("示例配置对每一个字段路径都有中文说明（T-0.4 的「含逐字段说明」）", () => {
+test("模板配置对每一个字段路径都有中文说明（T-0.4 的「含逐字段说明」）", () => {
   const doc = configExample._doc;
   assert.equal(typeof doc, "object");
   const authored = { ...configExample };
@@ -185,14 +193,16 @@ test("示例配置对每一个字段路径都有中文说明（T-0.4 的「含�
   delete authored._readme;
   const dataPaths = leaves(authored)
     .map(([path]) => path)
-    .filter((path) => !path.startsWith("layout.slots"));
-  assert.ok(dataPaths.length >= 12, "摊平出的字段路径过少，说明 leaves() 或示例结构变了");
+    .filter((path) => !path.startsWith("layout.slots"))
+    .filter((path) => path !== "secrets" && !path.startsWith("secrets."));
+  assert.ok(dataPaths.length >= 12, "摊平出的字段路径过少，说明 leaves() 或模板结构变了");
   for (const path of dataPaths) {
     assert.ok(doc[path], `_doc 缺少字段说明：${path}`);
     assert.ok(doc[path].length >= 6, `${path} 的说明过于敷衍：${doc[path]}`);
   }
-  assert.match(configExample._readme, /不含任何真实/, "示例文件要在开头声明自己不含真实值");
-  assert.match(configExample._readme, /overlay\.config\.local\.json/, "要说明复制成哪个文件");
+  assert.match(configExample._readme, /不含任何真实/, "模板文件要在开头声明自己不含真实值");
+  assert.match(configExample._readme, /config\.local\.yaml/, "要说明本机覆盖写在哪个文件");
+  assert.equal("_readme" in configExample.secrets, false, "secrets 段不再单独带 _readme");
 });
 
 test("示例配置的引用名与 docs/02 §6 的约定一致（primary / host）", () => {

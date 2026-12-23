@@ -111,7 +111,7 @@ test("源码面扫描非空：真的扫到了文件，构建产物全部排除�
   assert.equal(
     scanned.some((f) => isLocalOnly(f.rel)),
     false,
-    "本机忽略文件混进了扫描面（config/secrets.local.json 一类会让 lint 恒红）",
+    "本机忽略文件混进了扫描面（config/config.local.yaml 一类会让 lint 恒红）",
   );
   // 手写面的关键目录一个都不能少，否则「绿」来自漏扫
   const roots = new Set(scanned.map((f) => f.rel.split("/")[0]));
@@ -227,8 +227,8 @@ test("本机忽略文件不进扫描面：本地密钥 / 名单 / 数据 / 日�
   const leak = `${SECRET_KEY} = "${FAKE_SECRET}"\n`;
   const room = `const stageNumber = ${FAKE_ROOM_ID};\n`;
   const localFiles = [
-    "config/secrets.local.json",
-    "config/overlay.config.local.json",
+    "config/config.local.yaml",
+    "config/extra.local.yaml",
     "config/danmaku-filter.local.txt",
     "config/extra.local.jsonc",
     "config/backup.local.bak",
@@ -239,7 +239,7 @@ test("本机忽略文件不进扫描面：本地密钥 / 名单 / 数据 / 日�
     "src/debug.log",
   ];
   for (const rel of localFiles) writeFileSync(join(root, rel), room + leak, "utf8");
-  const control = "config/overlay.config.example.json";
+  const control = "config/config.yaml";
   writeFileSync(join(root, control), room, "utf8");
   writeFileSync(join(root, "src/main.ts"), "export const ok = 1;\n", "utf8");
 
@@ -251,7 +251,7 @@ test("本机忽略文件不进扫描面：本地密钥 / 名单 / 数据 / 日�
   assert.equal(isLocalOnly("data-format.ts"), false, "目录名按整段匹配，不是前缀匹配");
 
   const { findings, scanned, excluded, skippedLocal } = scanRepo({ root });
-  const candidateLocal = localFiles.filter((rel) => /\.(?:json|jsonc|txt)$/.test(rel));
+  const candidateLocal = localFiles.filter((rel) => /\.(?:json|jsonc|yaml|txt)$/.test(rel));
   assert.deepEqual([...skippedLocal].sort(), [...candidateLocal].sort());
   assert.deepEqual(
     scanned.map((f) => f.rel).sort(),
@@ -820,15 +820,11 @@ test("仓库外的假凭据被同一个扫描器抓到（负例走真实文件�
     room: { idRef: FAKE_ROOM_ID, codeRef: FAKE_SECRET },
     _doc: { "room.idRef": "这里塞的是真值，应该被扫出来" },
   };
-  // 用示例配置名而不是 *.local.json：后者是本机忽略文件，scanRepo 按设计跳过它
-  writeFileSync(
-    join(root, "config", "overlay.config.example.json"),
-    JSON.stringify(planted, null, 2),
-    "utf8",
-  );
+  // 用入库模板名而不是 *.local.yaml：后者是本机忽略文件，scanRepo 按设计跳过它
+  writeFileSync(join(root, "config", "config.yaml"), JSON.stringify(planted, null, 2), "utf8");
   writeFileSync(join(root, "leak.md"), `${SECRET_KEY} = "${FAKE_SECRET}"\n`, "utf8");
 
-  assert.deepEqual(scopesOf("config/overlay.config.example.json", "{}"), ["config"]);
+  assert.deepEqual(scopesOf("config/config.yaml", "{}"), ["config"]);
 
   const { findings, scanned } = scanRepo({ root });
   assert.equal(scanned.length, 2);
@@ -836,7 +832,7 @@ test("仓库外的假凭据被同一个扫描器抓到（负例走真实文件�
   assert.ok(byRule.has("room-id-literal"), `假房间号没被抓到：${JSON.stringify(findings)}`);
   assert.ok(byRule.has("secret-shaped-literal"), `假密钥没被抓到：${JSON.stringify(findings)}`);
   assert.ok(
-    findings.some((h) => h.file === "config/overlay.config.example.json" && h.line > 0),
+    findings.some((h) => h.file === "config/config.yaml" && h.line > 0),
     "命中要带可定位的文件与行号",
   );
   assert.ok(

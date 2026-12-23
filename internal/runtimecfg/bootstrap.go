@@ -54,51 +54,87 @@ func messageFor(issues []contract.Issue) string {
 	return strings.Join(parts, "; ")
 }
 
-// LoadBootstrap 读配置 + 密钥并给出状态。任何 IO 失败都被吸收成状态，而不是异常。
+// LoadBootstrap 读入库模板 + 本机覆盖（YAML）并给出状态。任何 IO 失败都被吸收成状态，而不是异常。
 //
 // 传入零值 Paths 时按 paths.GatewayPaths 现算（对应 TS 的默认参 `paths = gatewayPaths()`）。
 func LoadBootstrap(p paths.Paths) Bootstrap {
-	if p.ConfigFile == "" {
+	if p.ConfigBaseFile == "" {
 		p = paths.GatewayPaths(paths.Overrides{
-			RepoRoot:    p.RepoRoot,
-			ConfigDir:   p.ConfigDir,
-			DataDir:     p.DataDir,
-			SecretsFile: p.SecretsFile,
-			FilterFile:  p.FilterFile,
-			RundownFile: p.RundownFile,
+			RepoRoot:        p.RepoRoot,
+			ConfigDir:       p.ConfigDir,
+			DataDir:         p.DataDir,
+			ConfigBaseFile:  p.ConfigBaseFile,
+			ConfigLocalFile: p.ConfigLocalFile,
+			FilterFile:      p.FilterFile,
+			RundownFile:     p.RundownFile,
 		})
 	}
-	configFile := paths.ReadJSONFile(p.ConfigFile)
+	baseFile := paths.ReadYAMLFile(p.ConfigBaseFile)
 
-	if !configFile.OK {
-		if configFile.Reason == paths.ReasonMissing {
+	if !baseFile.OK {
+		if baseFile.Reason == paths.ReasonMissing {
 			return Bootstrap{
 				State: StateUnconfigured,
-				Message: "未配置：缺少 " + p.ConfigFile +
-					"。下一步：复制 config/overlay.config.example.json 为 overlay.config.local.json",
+				Message: "未配置：缺少 " + p.ConfigBaseFile +
+					"。下一步：从版本库恢复入库模板 config/config.yaml（本机覆盖写 " + p.ConfigLocalFile + "）",
 				Issues:  []contract.Issue{},
-				Missing: []string{p.ConfigFile},
+				Missing: []string{p.ConfigBaseFile},
 				Paths:   p,
 			}
 		}
 		return Bootstrap{
 			State:   StateInvalid,
-			Message: "配置文件无法读取（" + configFile.Reason + "）：" + configFile.Detail,
+			Message: "配置文件无法读取（" + baseFile.Reason + "）：" + baseFile.Detail,
 			Issues: []contract.Issue{{
-				Path: "(file)", Code: "type", Message: configFile.Detail,
-				Expected: "json", Received: configFile.Reason,
+				Path: "(file)", Code: "type", Message: baseFile.Detail,
+				Expected: "yaml", Received: baseFile.Reason,
 			}},
 			Missing: []string{},
 			Paths:   p,
 		}
 	}
 
-	result := contract.ValidateOverlayConfig(configFile.Value)
+	localFile := paths.ReadYAMLFile(p.ConfigLocalFile)
+	if !localFile.OK && localFile.Reason != paths.ReasonMissing {
+		return Bootstrap{
+			State:   StateInvalid,
+			Message: "本机覆盖配置无法读取（" + localFile.Reason + "）：" + localFile.Detail,
+			Issues: []contract.Issue{{
+				Path: "(file)", Code: "type", Message: localFile.Detail,
+				Expected: "yaml", Received: localFile.Reason,
+			}},
+			Missing: []string{},
+			Paths:   p,
+		}
+	}
+
+	merged := baseFile.Value.DeepClone()
+	if localFile.OK {
+		merged = DeepMerge(merged, localFile.Value)
+	}
+	if merged == nil || merged.Kind != contract.KindObject || merged.Obj == nil {
+		result := contract.ValidateOverlayConfig(merged)
+		return Bootstrap{
+			State: StateInvalid,
+			Message: "配置字段非法：" + messageFor(result.Issues) +
+				"。下一步：按字段名修正 " + p.ConfigLocalFile + "（本机覆盖）或 " + p.ConfigBaseFile + "（模板）",
+			Issues:  result.Issues,
+			Missing: []string{},
+			Paths:   p,
+		}
+	}
+	var secrets *contract.Object
+	if sv := merged.Obj.Get("secrets"); sv.Kind != contract.KindMissing {
+		secrets = sv.ObjOrNil()
+	}
+	configRaw := merged.Obj.Clone()
+	configRaw.Delete("secrets")
+	result := contract.ValidateOverlayConfig(contract.ObjectValue(configRaw))
 	if !result.OK || result.Value == nil {
 		return Bootstrap{
 			State: StateInvalid,
 			Message: "配置字段非法：" + messageFor(result.Issues) +
-				"。下一步：按字段名修正 " + p.ConfigFile,
+				"。下一步：按字段名修正 " + p.ConfigLocalFile + "（本机覆盖）或 " + p.ConfigBaseFile + "（模板）",
 			Issues:  result.Issues,
 			Missing: []string{},
 			Paths:   p,
@@ -106,32 +142,14 @@ func LoadBootstrap(p paths.Paths) Bootstrap {
 	}
 	config := result.Value
 
-	secretsFile := paths.ReadJSONFile(p.SecretsFile)
-	if !secretsFile.OK && secretsFile.Reason != paths.ReasonMissing {
-		return Bootstrap{
-			State:   StateInvalid,
-			Message: "密钥文件无法读取（" + secretsFile.Reason + "）：" + secretsFile.Detail,
-			Issues: []contract.Issue{{
-				Path: "secrets", Code: "type", Message: secretsFile.Detail,
-				Expected: "json", Received: secretsFile.Reason,
-			}},
-			Missing: []string{},
-			Config:  config,
-			Paths:   p,
-		}
-	}
-
-	var secrets *contract.Object
-	if secretsFile.OK {
-		secrets = secretsFile.Value.ObjOrNil()
-	}
 	room := contract.ResolveRoomRefs(config, secrets)
 
 	if room.State == "unconfigured" {
 		return Bootstrap{
 			State: StateUnconfigured,
-			Message: "未配置：" + room.Summary + "。下一步：在 " + p.SecretsFile +
-				" 中填写 rooms." + room.IDRef + " / codes." + room.CodeRef + "（该文件已被 gitignore）",
+			Message: "未配置：" + room.Summary + "。下一步：在 " + p.ConfigLocalFile +
+				" 的 secrets 段中填写 secrets.rooms." + room.IDRef + " / secrets.codes." + room.CodeRef +
+				"（该文件已被 gitignore）",
 			Issues:  []contract.Issue{},
 			Missing: room.Missing,
 			Config:  config,

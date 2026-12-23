@@ -6,9 +6,6 @@ package contract
 
 import "strings"
 
-// SecretsFileName 是密钥文档的文件名（TS 侧同名导出 SECRETS_FILE_NAME）。
-const SecretsFileName = "secrets.local.json"
-
 // RefPresent / RefMissing / RefPlaceholder 是引用在密钥文档中的解析状态。
 const (
 	RefPresent     = "present"
@@ -98,7 +95,7 @@ func ResolveRoomRefs(config *Object, secrets *Object) RoomResolution {
 		missing = append(missing, "config（未找到运行配置文件）")
 	}
 	if secrets == nil {
-		missing = append(missing, "secrets（未找到 config/"+SecretsFileName+"）")
+		missing = append(missing, "secrets（未找到 config/config.local.yaml 的 secrets 段）")
 	}
 
 	var rooms, codes *Object
@@ -177,12 +174,9 @@ func ResolveCredential(secrets *Object, name string) (string, *Object) {
 	return RefPlaceholder, entry.Obj
 }
 
-// ExampleSecretsDocument 是示例密钥文档（逐字；值都是尖括号占位，不含真值形制）。
+// ExampleSecretsDocument 是示例密钥段（仅 rooms / codes / credentials 三表；值都是尖括号占位，不含真值形制）。
 func ExampleSecretsDocument() *Object {
 	return ObjectOf(
-		"_readme",
-		"复制为 config/secrets.local.json 后填入真值。本文件与 secrets.local.json 之外，"+
-			"任何位置都不允许出现房间号、身份码或 access_secret（REQ-1 / REQ-21）。",
 		"rooms", ObjectOf("primary", "<你的房间号>"),
 		"codes", ObjectOf("host", "<主播身份码>"),
 		"credentials", ObjectOf("default", ObjectOf(

@@ -90,13 +90,13 @@ npm run doctor
 
 配置目录固定在 `<仓库根>/config`（Go 运行期 `internal/paths` 持有；TS `apps/gateway/src/paths.ts` 仅历史实现，没有命令行开关能改它）：
 
-| 文件                        | 说明                                                                     |
-| --------------------------- | ------------------------------------------------------------------------ |
-| `overlay.config.local.json` | 本机生效配置（由 `overlay.config.example.json` 复制；已被 `.gitignore`） |
-| `secrets.local.json`        | 凭据面，与配置分离，同样不入库                                           |
-| `danmaku-filter.local.txt`  | 不上屏名单（每行一条，允许注释与空行）                                   |
+| 文件                       | 说明                                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `config/config.yaml`       | 入库默认配置模板（全字段默认值 + `_doc` 逐字段说明 + `secrets` 占位，由 `npm run gen` 生成；DEC-84）       |
+| `config/config.local.yaml` | 本机覆盖（只写需要改的键 + 真实 `secrets`；已被 `.gitignore`，启动时与模板深合并；缺失时按模板默认值运行） |
+| `danmaku-filter.local.txt` | 不上屏名单（每行一条，允许注释与空行）                                                                     |
 
-删除真实配置后网关不退出，而是报「未配置」状态。配置可热改（`config.apply`），名单改动会触发重读。**落盘统一收敛在 Go 的 `internal/persist`**（临时文件 + 原子改名 + 保留上一份可读副本；TS 侧 `apps/gateway/src/persist.ts` 保留一个评审周期、不在运行路径上）：清单（`rundown.save`）、不上屏名单（`filter.append`）与主题（`theme.save`，M2c）三条写帧都会写盘。**`config.apply` 的补丁仍只改运行期有效值、不写回文件**（它的落盘与 `config.applied` 回显帧属 `docs/03` 的 T-2b.2 主体，尚未落码）——所以与主题无关的运行期补丁在重启后回到 `overlay.config.local.json` 的内容。**主题是例外：`theme.save` 写 `overlay.config.local.json` 的 `theme` 字段并保留其余字段**；在盘配置是坏 JSON 或字段非法时整帧拒覆盖（回执带 `reasonCode` + 字段级 `issues`），不改盘。示例配置已带一份 `theme` 块（缺省 `cyber` × `cyber`，与旧画面等价）。
+删除本机覆盖 `config/config.local.yaml` 网关不退出（按模板默认值运行）；连入库模板 `config/config.yaml` 也缺失时进入「未配置」态并提示从版本库恢复。配置可热改（`config.apply`），名单改动会触发重读。**落盘统一收敛在 Go 的 `internal/persist`**（临时文件 + 原子改名 + 保留上一份可读副本；TS 侧 `apps/gateway/src/persist.ts` 保留一个评审周期、不在运行路径上）：清单（`rundown.save`）、不上屏名单（`filter.append`）与主题（`theme.save`，M2c）三条写帧都会写盘。**`config.apply` 的补丁仍只改运行期有效值、不写回文件**（它的落盘与 `config.applied` 回显帧属 `docs/03` 的 T-2b.2 主体，尚未落码）——所以与主题无关的运行期补丁在重启后回到 `config/config.yaml` 与本机覆盖 `config/config.local.yaml` 深合并后的内容。**主题是例外：`theme.save` 只改 `config/config.local.yaml` 的 `theme` 键**（其他覆盖键与尽量多的注释 / 键序保留；本机文件缺失时创建只含 `theme` 的覆盖文件），写盘前与模板 `config/config.yaml` 深合并、剥离 `secrets` 后校验；模板或本机覆盖损坏 / 字段非法时整帧拒覆盖（`reasonCode: "config-invalid"`，字段非法另带 `issues`），不改盘。入库模板 `config/config.yaml` 已带一份 `theme` 块（缺省 `cyber` × `cyber`，与旧画面等价）。**配置目录 2026-12-23 起为 YAML（DEC-84）**：示例模板 `config/config.yaml` 入库、真值只写被忽略的 `config/config.local.yaml`；读取只认 YAML，旧 `overlay.config.local.json` 已在一次性迁移后删除。
 
 ## 本机安全边界
 
@@ -121,7 +121,7 @@ npm run doctor
 - 真机项（`docs/04` 的 B 组）必须由用户在装有直播姬的机器上回填，自动化跑不出 alpha 结论。
 - 非官方来源的三项指标（看过 / 在线 / 粉丝数）默认关闭、只在 ops 侧渲染，且属 `enhancerOnly`。
 - **ops 页不再只是壳，但只有两块面板是真读数**：8 块面板位里，**当日计划**与**普通弹幕（本机滚动）**已落（随 `68887db`，形制见 DEC-57～DEC-60），其余六块写的仍是「这块将来放什么」的说明文案——看见那六块里的数字别当成运行状态。顶栏两枚 chip 现在一枚接了（脏计数「待提交 N 项」，只在顶栏一处外显）、另一枚（被拒来源）仍刻意 `hidden`，因为它唯一的可消费源是网关 `/status` 的拒绝计数，而 `/status` 的只读外显归 T-2.7（DEC-58）。
-- **主题是一套「生效主题」而非命名主题库**：版式模板 2 枚（`cyber` / `classic`）× 6 套只读预设（`cute` / `tech` / `warm` / `game` / `cyber` / `ink`），用户修改以「预设 + 覆盖」存在 `overlay.config.local.json` 的 `theme` 字段（缺省 `cyber` × `cyber`，与旧画面等价——`renderOverlayFor` 对 `cyber` / `null` 的逐字节相同由 overlay 用例锁住）；没有保存多套主题、导入导出或命名收藏（REQ-48 明列未做）。经典模板的几何坐标冻结在 `CLASSIC_LAYOUT`，**不消费 `layout.slots`**——改槽位不会移动经典分区（T-2b.1 尚未接线）。
+- **主题是一套「生效主题」而非命名主题库**：版式模板 2 枚（`cyber` / `classic`）× 6 套只读预设（`cute` / `tech` / `warm` / `game` / `cyber` / `ink`），用户修改以「预设 + 覆盖」存在 `config/config.local.yaml` 的 `theme` 键（DEC-84 起；缺省 `cyber` × `cyber`，与旧画面等价——`renderOverlayFor` 对 `cyber` / `null` 的逐字节相同由 overlay 用例锁住）；没有保存多套主题、导入导出或命名收藏（REQ-48 明列未做）。经典模板的几何坐标冻结在 `CLASSIC_LAYOUT`，**不消费 `layout.slots`**——改槽位不会移动经典分区（T-2b.1 尚未接线）。
 - **主题的自动化验证止于单元 / 静态层**：草稿模型、`structureKey`、锚点同形、网关写通道共 39 条用例（shared `theme` 8 + overlay `theme` 16 + `gateway-theme` 15，均为 `node --test`）；**浏览器级点按 E2E（交互改草稿 → 预览跟随 → 保存 → 上屏热更）与直播姬内嵌内核实测均未做**——那是 `docs/04` 的 B-10 人工腿，未验证前不得写成端到端已验。
 - **主题位图素材只收内嵌 base64 data URI**：png / jpeg / webp / gif 四种 MIME，单张上限 6 万字符（`THEME_ASSET_MAX_CHARS`）、背景 + 三张贴图（左右立绘 + 形象站位）四张**共用** 18 万字符总池（`THEME_ASSET_TOTAL_MAX_CHARS` = 单张 × 3，DEC-77 加第四枚槽位时未抬池）；超限、外链 URL 或别的 MIME 一律被 `isValidThemeAsset` / `validateThemeConfig` 拒。编辑器上传时原图已在单张上限内就原样收下（GIF 动图不被重编码），超限才用 canvas 逐档缩小（最长边 720 → 40 px，质量 0.9 / 0.75，先 WebP、浏览器不支持编码时回落 PNG）；素材不落文件、不进资产目录。**额度可见**（DEC-78）：编辑器「背景与立绘」分区顶部的额度条显示四张各自的池内字符数、合计与余量，读数与校验器共用共享包的 `themeAssetLengths`（不是界面另算一遍）；`classic` 不渲染形象站位但那枚仍占池，额度条把它单列成「不渲染仍占额度」的提示。
 - **页面现在不用手写查询参数就能连上网关**：两枚入口 HTML（`index.html` / `probe.html`，DEC-83 起 `dist/live` 只构建这两枚；dev server 下 ops / preview / editor 源页也照旧注入）由 vite 在构建期注入一行 `window.__LH_GATEWAY__`（DEC-54），解析优先级是 **`?gw=` 查询参数 > 注入值 > 不建连**（DEC-55）——手写参数是覆盖手段，不再是必经步骤。两级都拿不到时页面进 `unconfigured`、**根本不建连**（不是重试失败），画面仍是零数据的完整画面；看到"画面正常但一动不动"，先确认注入有没有落地（在产物 HTML 里搜 `__LH_GATEWAY__`），再看地址栏。**构建侧的端口只认环境变量 `LH_GATEWAY_PORT`**：`--gateway-port` 只在 dev 侧由 runner（Go `lh-dev`）自动转发，静态托管要连非默认网关得写 `LH_GATEWAY_PORT=<n> npm run build`，否则注入指默认端口且**无声**（DEC-54 代价①）。绕过 runner 的旁路（`npm run dev --workspace @soforge/live-layout-overlay`、`npm run preview --workspace …`）**不会转发注入位环境变量**，页面注入会指默认端口（§9.7 项 h）。

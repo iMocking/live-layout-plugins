@@ -28,7 +28,7 @@ func sampleBootstrap() runtimecfg.Bootstrap {
 		Issues: []contract.Issue{{
 			Path: "source.seed", Code: "max", Message: "取值超过上限", Expected: "上限 1e9", Received: "1e999",
 		}},
-		Missing: []string{"secrets.local.json"},
+		Missing: []string{"config.local.yaml"},
 		Room: &contract.RoomResolution{
 			IDRef: "room.room_id", CodeRef: "live_codes[0]", Summary: "尾 4 位 ****",
 		},

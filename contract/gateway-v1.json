@@ -1528,7 +1528,7 @@
       {
         "path": "room.idRef",
         "kind": "string",
-        "doc": "指向 secrets.local.json 中 rooms 表的键名；房间号本身不写在这里",
+        "doc": "指向 config/config.local.yaml 的 secrets.rooms 表的键名；房间号本身不写在这里",
         "example": "primary",
         "pattern": "^[a-z][a-z0-9_-]{0,31}$",
         "patternHint": "引用名（小写字母开头的短名），不是房间号或身份码本身"
@@ -1536,7 +1536,7 @@
       {
         "path": "room.codeRef",
         "kind": "string",
-        "doc": "指向 secrets.local.json 中 codes 表的键名；主播身份码本身不写在这里",
+        "doc": "指向 config/config.local.yaml 的 secrets.codes 表的键名；主播身份码本身不写在这里",
         "example": "host",
         "pattern": "^[a-z][a-z0-9_-]{0,31}$",
         "patternHint": "引用名（小写字母开头的短名），不是房间号或身份码本身"
@@ -3178,15 +3178,15 @@
   },
   "persist": {
     "files": {
-      "configFile": "overlay.config.local.json",
-      "secretsFile": "secrets.local.json",
+      "configBaseFile": "config.yaml",
+      "configLocalFile": "config.local.yaml",
       "filterFile": "danmaku-filter.local.txt",
       "rundownFile": "rundown.local.json",
       "dirs": {
         "config": "config",
         "data": "data"
       },
-      "namingRule": "本机可写的东西一律带 `.local.` 词段，`.gitignore` 已有的四条覆盖它们（DEC-51 的边界）"
+      "namingRule": "本机可写的东西一律带 `.local.` 词段；`config/config.yaml` 是入库默认模板（不带 `.local.`），本机覆盖写 `config/config.local.yaml`（DEC-51 的边界 / DEC-84）"
     },
     "backup": {
       "suffix": ".local.bak",
@@ -3196,6 +3196,11 @@
         {
           "file": "rundown.local.json",
           "expect": "rundown.local.bak"
+        },
+        {
+          "file": "config.local.yaml",
+          "expect": "config.local.bak",
+          "note": "DEC-84：config/config.local.yaml 的原子写副本名（被 *.local.bak 覆盖）"
         },
         {
           "file": "a.local.jsonc",

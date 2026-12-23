@@ -823,6 +823,11 @@ function transportFamily() {
 /** 副本名向量：只喂**文件名片段**，目录轴由 `dirname + join` 各自保留（分隔符形制不参与对账） */
 const BACKUP_VECTORS = [
   { file: "rundown.local.json", expect: "rundown.local.bak" },
+  {
+    file: "config.local.yaml",
+    expect: "config.local.bak",
+    note: "DEC-84：config/config.local.yaml 的原子写副本名（被 *.local.bak 覆盖）",
+  },
   { file: "a.local.jsonc", expect: "a.local.bak" },
   { file: "notes.txt", expect: "notes.txt.local.bak" },
   {
@@ -840,13 +845,13 @@ const BACKUP_VECTORS = [
 function persistFamily() {
   return {
     files: {
-      configFile: "overlay.config.local.json",
-      secretsFile: shared.SECRETS_FILE_NAME,
+      configBaseFile: "config.yaml",
+      configLocalFile: "config.local.yaml",
       filterFile: "danmaku-filter.local.txt",
       rundownFile: "rundown.local.json",
       dirs: { config: "config", data: "data" },
       namingRule:
-        "本机可写的东西一律带 `.local.` 词段，`.gitignore` 已有的四条覆盖它们（DEC-51 的边界）",
+        "本机可写的东西一律带 `.local.` 词段；`config/config.yaml` 是入库默认模板（不带 `.local.`），本机覆盖写 `config/config.local.yaml`（DEC-51 的边界 / DEC-84）",
     },
     backup: {
       suffix: ".local.bak",

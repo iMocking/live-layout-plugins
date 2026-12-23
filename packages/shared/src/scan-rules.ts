@@ -237,7 +237,7 @@ export const SCAN_RULES: readonly ScanRule[] = Object.freeze([
     // 6~10 位纯数字。13 位毫秒时间戳、4 位端口、4 位画布尺寸不会被命中。
     pattern: /(?<![0-9])[0-9]{6,10}(?![0-9])/g,
     strip: HEX_COLOR_LITERAL,
-    hint: "房间号只能以引用名出现在配置里（room.idRef → config/secrets.local.json），见 docs/02 §6",
+    hint: "房间号只能以引用名出现在配置里（room.idRef → config/config.local.yaml 的 secrets 段），见 docs/02 §6",
   }),
   rule({
     id: "secret-shaped-literal",
@@ -246,7 +246,7 @@ export const SCAN_RULES: readonly ScanRule[] = Object.freeze([
     scopes: ["source", "config", "manifest", "dist", "doc", "generated"],
     pattern: SECRET_ASSIGMENT,
     requiresRealValue: true,
-    hint: "改为引用名（room.idRef / room.codeRef），真值只进被 gitignore 的 secrets.local.json",
+    hint: "改为引用名（room.idRef / room.codeRef），真值只进被 gitignore 的 config/config.local.yaml 的 secrets 段",
   }),
   rule({
     id: "high-entropy-token",
@@ -257,7 +257,7 @@ export const SCAN_RULES: readonly ScanRule[] = Object.freeze([
     // 同时含字母与数字才算「像密钥」，否则长标识符与纯分隔线会误报。
     pattern:
       /(?<![A-Za-z0-9+/=_-])(?=[A-Za-z0-9+/=_-]*[0-9])(?=[A-Za-z0-9+/=_-]*[A-Za-z])[A-Za-z0-9+/=_-]{28,}(?![A-Za-z0-9+/=_-])/g,
-    hint: "源码与配置里不应出现长随机串；密钥放 secrets.local.json，示例值用 <占位> 形态",
+    hint: "源码与配置里不应出现长随机串；密钥只放 config/config.local.yaml 的 secrets 段，示例值用 <占位> 形态",
   }),
   rule({
     id: "crlf-or-bom",

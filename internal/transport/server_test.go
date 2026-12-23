@@ -89,7 +89,7 @@ func startTestServer(t *testing.T, clock *testClock, tune func(*Options)) *Serve
 	boot := runtimecfg.Bootstrap{
 		State:   runtimecfg.StateUnconfigured,
 		Message: "未配置：装配层用例探针",
-		Missing: []string{"overlay.config.local.json"},
+		Missing: []string{p.ConfigLocalFile},
 		Paths:   p,
 	}
 	o := Options{
@@ -1096,8 +1096,46 @@ func drainUntilEOF(br *bufio.Reader) error {
 
 /* =============================== 入站写面（inboundAPI 七条腿） =============================== */
 
-func TestThemeSaveWritesConfigAndBumpsRev(t *testing.T) {
+func writeServerFile(t *testing.T, file, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatalf("建目录失败：%v", err)
+	}
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		t.Fatalf("写夹具文件失败：%v", err)
+	}
+}
+
+// writeThemeBase 落一份入库模板（JSON 是 YAML 1.2 子集，yaml.v3 可直接读）。
+func writeThemeBase(t *testing.T, s *Server) {
+	t.Helper()
+	writeServerFile(t, s.paths.ConfigBaseFile, contract.Encode(contract.ExampleConfigDocument()))
+}
+
+func readYAMLObject(t *testing.T, file string) *contract.Object {
+	t.Helper()
+	res := paths.ReadYAMLFile(file)
+	if !res.OK {
+		t.Fatalf("读 YAML 失败（%s）：%+v", file, res)
+	}
+	if res.Value == nil || res.Value.Kind != contract.KindObject || res.Value.Obj == nil {
+		t.Fatalf("YAML 根不是对象：%s", contract.Encode(res.Value))
+	}
+	return res.Value.Obj
+}
+
+// TestThemeSaveCreatesLocalYAMLWhenAbsent 断 DEC-84 的主路径：模板在盘、本机覆盖原本不存在时，
+// SaveTheme 新建 config.local.yaml 且只写 theme 键（不把整份默认配置复制进去）。
+func TestThemeSaveCreatesLocalYAMLWhenAbsent(t *testing.T) {
 	s := startTestServer(t, nil, nil)
+	writeThemeBase(t, s)
+	baseBefore, err := os.ReadFile(s.paths.ConfigBaseFile)
+	if err != nil {
+		t.Fatalf("读模板失败：%v", err)
+	}
+	if _, err := os.Stat(s.paths.ConfigLocalFile); !os.IsNotExist(err) {
+		t.Fatalf("夹具前提：本机覆盖本应不存在（%v）", err)
+	}
 	api := inboundAPI{s: s}
 	before := api.ThemeState()
 	if before.Get("rev").Num != 0 {
@@ -1117,28 +1155,206 @@ func TestThemeSaveWritesConfigAndBumpsRev(t *testing.T) {
 	if got := after.Get("config").Get("template").Str; got != "classic" {
 		t.Errorf("回显 config.template = %q", got)
 	}
-	written, err := os.ReadFile(s.paths.ConfigFile)
+	written, err := os.ReadFile(s.paths.ConfigLocalFile)
 	if err != nil {
-		t.Fatalf("配置未落盘：%v", err)
+		t.Fatalf("本机覆盖未落盘：%v", err)
 	}
-	if !strings.Contains(string(written), `"template": "classic"`) {
-		t.Errorf("配置正文未含新值：%s", head(string(written), 400))
+	doc := readYAMLObject(t, s.paths.ConfigLocalFile)
+	if keys := doc.Keys(); len(keys) != 1 || keys[0] != "theme" {
+		t.Errorf("新建的覆盖文件应只含 theme 键，得到 %v", keys)
 	}
-	if !bytes.HasSuffix(written, []byte("}\n")) {
-		t.Error("配置应缩进落盘并以换行结尾（与 TS 写盘一致）")
+	if got := doc.Get("theme").Get("template").Str; got != "classic" {
+		t.Errorf("落盘 theme.template = %q", got)
 	}
-	// 非法主题必须拒写，且不得覆盖既有配置
+	if got := doc.Get("theme").Get("style").Str; got != "ink" {
+		t.Errorf("落盘 theme.style = %q", got)
+	}
+	if !strings.Contains(string(written), "theme:") || doc.Has("secrets") {
+		t.Errorf("落盘正文形制不符：%s", head(string(written), 300))
+	}
+	if !bytes.HasSuffix(written, []byte("\n")) {
+		t.Error("YAML 应以换行结尾")
+	}
+	if backup := filepath.Join(s.paths.ConfigDir, "config.local.bak"); fileExists(backup) {
+		t.Error("本机覆盖原本不存在，不该凭空留下备份")
+	}
+	baseAfter, err := os.ReadFile(s.paths.ConfigBaseFile)
+	if err != nil || !bytes.Equal(baseBefore, baseAfter) {
+		t.Error("SaveTheme 动了入库模板 config.yaml")
+	}
+	// 非法主题必须拒写，且不得覆盖既有本机覆盖
 	bad := api.SaveTheme(contract.ObjectValue(contract.ObjectOf("template", 42)))
 	if bad != nil && bad.Get("ok").Bool {
 		t.Errorf("非法主题应被拒，得到 %v", bad)
 	}
-	again, err := os.ReadFile(s.paths.ConfigFile)
+	again, err := os.ReadFile(s.paths.ConfigLocalFile)
 	if err != nil {
-		t.Fatalf("复读配置失败：%v", err)
+		t.Fatalf("复读本机覆盖失败：%v", err)
 	}
 	if string(again) != string(written) {
-		t.Error("被拒的写入动了配置文件")
+		t.Error("被拒的写入动了本机覆盖")
 	}
+}
+
+// TestThemeSavePreservesLocalOverridesSecretsAndBackup 断 SaveTheme 只改 theme 键：
+// 其它覆盖键、secrets 段、键序与注释保留；原子写留下 config.local.bak。
+func TestThemeSavePreservesLocalOverridesSecretsAndBackup(t *testing.T) {
+	s := startTestServer(t, nil, nil)
+	writeThemeBase(t, s)
+	localBefore := "" +
+		"# 手写注释：阈值与密钥\n" +
+		"thresholds:\n" +
+		"  giftCoin: 123\n" +
+		"theme:\n" +
+		"  template: cyber\n" +
+		"  style: cyber\n" +
+		"secrets:\n" +
+		"  rooms:\n" +
+		"    primary: \"<占位房间>\"\n" +
+		"  codes:\n" +
+		"    host: \"<占位身份码>\"\n"
+	writeServerFile(t, s.paths.ConfigLocalFile, localBefore)
+
+	api := inboundAPI{s: s}
+	result := api.SaveTheme(contract.ObjectValue(contract.ObjectOf("template", "classic", "style", "ink")))
+	if result == nil || !result.Get("ok").Bool {
+		t.Fatalf("主题保存未成功：%v", result)
+	}
+	doc := readYAMLObject(t, s.paths.ConfigLocalFile)
+	if keys := doc.Keys(); len(keys) != 3 || keys[0] != "thresholds" || keys[1] != "theme" || keys[2] != "secrets" {
+		t.Errorf("键序或其它覆盖键未保留：%v", keys)
+	}
+	if got := doc.Get("thresholds").Get("giftCoin").Num; got != 123 {
+		t.Errorf("其它覆盖键被改动：%v", got)
+	}
+	if got := doc.Get("theme").Get("template").Str; got != "classic" {
+		t.Errorf("theme 未更新：%s", contract.Encode(doc.Get("theme")))
+	}
+	if got := doc.Get("secrets").Get("rooms").Get("primary").Str; got != "<占位房间>" {
+		t.Errorf("secrets.rooms 丢失：%s", contract.Encode(doc.Get("secrets")))
+	}
+	if got := doc.Get("secrets").Get("codes").Get("host").Str; got != "<占位身份码>" {
+		t.Errorf("secrets.codes 丢失：%s", contract.Encode(doc.Get("secrets")))
+	}
+	raw, err := os.ReadFile(s.paths.ConfigLocalFile)
+	if err != nil {
+		t.Fatalf("读本机覆盖失败：%v", err)
+	}
+	if !strings.Contains(string(raw), "# 手写注释：阈值与密钥") {
+		t.Errorf("其它键的注释被抹掉：%s", head(string(raw), 300))
+	}
+	backupPath := filepath.Join(s.paths.ConfigDir, "config.local.bak")
+	if filepath.Base(backupPath) != "config.local.bak" {
+		t.Fatalf("备份命名漂移：%q", backupPath)
+	}
+	backup, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatalf("未留下 config.local.bak 备份：%v", err)
+	}
+	if string(backup) != localBefore {
+		t.Error("备份不是写入前的原文")
+	}
+	if got := api.ThemeState().Get("rev").Num; got != 1 {
+		t.Errorf("保存后 rev = %v，应为 1", got)
+	}
+}
+
+// TestThemeSaveRejectsWhenDiskConfigInvalid 断拒绝面：模板缺失/坏 YAML/不可读/字段非法、
+// 本机覆盖坏 YAML/合出字段非法都整帧拒（config-invalid），且不落盘、不产生备份。
+func TestThemeSaveRejectsWhenDiskConfigInvalid(t *testing.T) {
+	theme := func() *contract.Value {
+		return contract.ObjectValue(contract.ObjectOf("template", "classic", "style", "ink"))
+	}
+	t.Run("模板缺失", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		result := inboundAPI{s: s}.SaveTheme(theme())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("缺模板应 config-invalid：%s", contract.Encode(result))
+		}
+		if fileExists(s.paths.ConfigLocalFile) {
+			t.Error("模板缺失时不得创建本机覆盖")
+		}
+	})
+	t.Run("模板坏 YAML", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		writeServerFile(t, s.paths.ConfigBaseFile, "theme: [oops\n")
+		result := inboundAPI{s: s}.SaveTheme(theme())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("模板坏 YAML 应 config-invalid：%s", contract.Encode(result))
+		}
+		if fileExists(s.paths.ConfigLocalFile) {
+			t.Error("模板坏 YAML 时不得创建本机覆盖")
+		}
+	})
+	t.Run("模板不可读", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		if err := os.MkdirAll(s.paths.ConfigBaseFile, 0o755); err != nil {
+			t.Fatalf("造模板目录夹具失败：%v", err)
+		}
+		result := inboundAPI{s: s}.SaveTheme(theme())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("模板不可读应 config-invalid：%s", contract.Encode(result))
+		}
+	})
+	t.Run("模板字段非法", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		raw, err := contract.Parse(contract.Encode(contract.ExampleConfigDocument()))
+		if err != nil {
+			t.Fatalf("夹具解析失败：%v", err)
+		}
+		raw.Obj.Get("audio").Obj.Set("volume", contract.Num(42))
+		writeServerFile(t, s.paths.ConfigBaseFile, contract.Encode(raw.Obj))
+		result := inboundAPI{s: s}.SaveTheme(theme())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("模板字段非法应 config-invalid：%s", contract.Encode(result))
+		}
+		if !strings.Contains(contract.Encode(result), "audio.volume") {
+			t.Errorf("拒因应带字段级 issue：%s", contract.Encode(result))
+		}
+		if fileExists(s.paths.ConfigLocalFile) {
+			t.Error("校验失败时不得创建本机覆盖")
+		}
+	})
+	t.Run("本机覆盖坏 YAML", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		writeThemeBase(t, s)
+		localBefore := "theme: [oops\n"
+		writeServerFile(t, s.paths.ConfigLocalFile, localBefore)
+		result := inboundAPI{s: s}.SaveTheme(theme())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("本机覆盖坏 YAML 应 config-invalid：%s", contract.Encode(result))
+		}
+		if raw, _ := os.ReadFile(s.paths.ConfigLocalFile); string(raw) != localBefore {
+			t.Error("被拒的写入动了本机覆盖")
+		}
+		if fileExists(filepath.Join(s.paths.ConfigDir, "config.local.bak")) {
+			t.Error("被拒的写入不该产生备份")
+		}
+	})
+	t.Run("合出字段非法", func(t *testing.T) {
+		s := startTestServer(t, nil, nil)
+		writeThemeBase(t, s)
+		localBefore := "audio:\n  volume: 42\n"
+		writeServerFile(t, s.paths.ConfigLocalFile, localBefore)
+		result := inboundAPI{s: s}.SaveTheme(theme())
+		if result == nil || result.Get("ok").Bool || result.Get("reasonCode").Str != "config-invalid" {
+			t.Fatalf("合并后字段非法应 config-invalid：%s", contract.Encode(result))
+		}
+		if !strings.Contains(contract.Encode(result), "audio.volume") {
+			t.Errorf("拒因应带字段级 issue：%s", contract.Encode(result))
+		}
+		if raw, _ := os.ReadFile(s.paths.ConfigLocalFile); string(raw) != localBefore {
+			t.Error("被拒的写入动了本机覆盖")
+		}
+		if fileExists(filepath.Join(s.paths.ConfigDir, "config.local.bak")) {
+			t.Error("被拒的写入不该产生备份")
+		}
+	})
+}
+
+func fileExists(file string) bool {
+	_, err := os.Stat(file)
+	return err == nil
 }
 
 // TestConfigApplyOverSocketChangesEffective 走真帧而非直调 api：Origin 命中白名单才放行，

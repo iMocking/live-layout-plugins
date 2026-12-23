@@ -1,6 +1,8 @@
-// 装载三态与脱敏视图用例（对照 dist/gateway/bootstrap.js 的现盘行为）。
+// 装载三态与脱敏视图用例（对照 config.yaml 模板 + config.local.yaml 深合并的现盘行为，DEC-84）。
 //
 // 夹具一律建在仓库之外的临时目录（t.TempDir），路径全部拼出来：源码里不留绝对路径字面量。
+// JSON 是 YAML 1.2 的子集，所以「完整示例配置」夹具仍可用 contract.Encode 生成（yaml.v3 能直接读）；
+// 覆盖片段与密钥段则用块形 YAML 字面量，钉住真正的 YAML 入口。
 package runtimecfg
 
 import (
@@ -41,28 +43,35 @@ func scratchPaths(t *testing.T, withConfigDir bool) paths.Paths {
 	return p
 }
 
-func validConfigJSON(t *testing.T) string {
+func validConfigYAML(t *testing.T) string {
 	t.Helper()
 	return contract.Encode(contract.ObjectValue(contract.ExampleConfigObject()))
 }
 
-func TestLoadBootstrapUnconfiguredWhenConfigMissing(t *testing.T) {
+func templateConfigYAML(t *testing.T) string {
+	t.Helper()
+	return contract.Encode(contract.ExampleConfigDocument())
+}
+
+func TestLoadBootstrapUnconfiguredWhenBaseMissing(t *testing.T) {
 	p := scratchPaths(t, true)
-	if _, err := os.Stat(p.ConfigFile); err == nil {
-		t.Fatal("夹具目录里不该有配置文件")
+	// 本机覆盖存在也不能顶替入库模板：缺 config.yaml 就是未配置态
+	mustWrite(t, p.ConfigLocalFile, "thresholds:\n  giftCoin: 123\n")
+	if _, err := os.Stat(p.ConfigBaseFile); err == nil {
+		t.Fatal("夹具目录里不该有入库模板")
 	}
 	b := LoadBootstrap(p)
 	if b.State != StateUnconfigured {
-		t.Fatalf("缺配置必须是未配置态而不是抛错：%+v", b.State)
+		t.Fatalf("缺模板必须是未配置态而不是抛错：%+v", b.State)
 	}
 	if !strings.Contains(b.Message, "未配置") || !strings.Contains(b.Message, "下一步") {
 		t.Errorf("失败项必须给出下一步动作：%q", b.Message)
 	}
-	if !strings.Contains(b.Message, "overlay.config.example.json") {
-		t.Errorf("下一步要指向示例文件：%q", b.Message)
+	if !strings.Contains(b.Message, "config.yaml") || !strings.Contains(b.Message, p.ConfigBaseFile) {
+		t.Errorf("下一步要指向从版本库恢复的入库模板：%q", b.Message)
 	}
-	if len(b.Missing) != 1 || b.Missing[0] != p.ConfigFile {
-		t.Errorf("missing 要含配置文件路径：%v", b.Missing)
+	if len(b.Missing) != 1 || b.Missing[0] != p.ConfigBaseFile {
+		t.Errorf("missing 要含模板文件路径：%v", b.Missing)
 	}
 	if len(b.Issues) != 0 {
 		t.Errorf("文件缺失不是字段错误：%+v", b.Issues)
@@ -70,7 +79,7 @@ func TestLoadBootstrapUnconfiguredWhenConfigMissing(t *testing.T) {
 	if b.Config != nil || b.Room != nil {
 		t.Error("未配置态不得带出配置或房间解析")
 	}
-	if b.Paths.ConfigFile != p.ConfigFile {
+	if b.Paths.ConfigBaseFile != p.ConfigBaseFile {
 		t.Error("装载结果要原样带回路数集")
 	}
 
@@ -82,7 +91,7 @@ func TestLoadBootstrapUnconfiguredWhenConfigMissing(t *testing.T) {
 		view.Get("thresholds").Kind != contract.KindNull {
 		t.Errorf("没配置时字段本身要在且为 null：%s", contract.Encode(view))
 	}
-	if got, want := contract.Encode(view.Get("missing")), contract.Encode(contract.Array(contract.Str(p.ConfigFile))); got != want {
+	if got, want := contract.Encode(view.Get("missing")), contract.Encode(contract.Array(contract.Str(p.ConfigBaseFile))); got != want {
 		t.Errorf("视图 missing 不符：%s", got)
 	}
 	if encoded := contract.Encode(view.Get("issues")); encoded != "[]" {
@@ -98,12 +107,12 @@ func TestLoadBootstrapWithoutConfigDir(t *testing.T) {
 	}
 }
 
-func TestLoadBootstrapInvalidJSON(t *testing.T) {
+func TestLoadBootstrapInvalidBaseYAML(t *testing.T) {
 	p := scratchPaths(t, true)
-	mustWrite(t, p.ConfigFile, "{ this is not json")
+	mustWrite(t, p.ConfigBaseFile, "source: [stub\n")
 	b := LoadBootstrap(p)
 	if b.State != StateInvalid {
-		t.Fatalf("畸形 JSON 必须是 invalid：%+v", b.State)
+		t.Fatalf("畸形 YAML 必须是 invalid：%+v", b.State)
 	}
 	if !strings.Contains(b.Message, "无法读取") {
 		t.Errorf("文案要说明读不动：%q", b.Message)
@@ -113,7 +122,7 @@ func TestLoadBootstrapInvalidJSON(t *testing.T) {
 	}
 	assertIssues(t, b.Issues, []wantIssue{{
 		path: "(file)", code: "type", message: b.Issues[0].Message,
-		expected: "json", received: paths.ReasonInvalidJSON,
+		expected: "yaml", received: paths.ReasonInvalidYAML,
 	}})
 	if b.Config != nil {
 		t.Error("非法配置不得带进运行时")
@@ -122,13 +131,13 @@ func TestLoadBootstrapInvalidJSON(t *testing.T) {
 
 func TestLoadBootstrapInvalidFields(t *testing.T) {
 	p := scratchPaths(t, true)
-	raw, err := contract.Parse(validConfigJSON(t))
+	raw, err := contract.Parse(validConfigYAML(t))
 	if err != nil {
 		t.Fatalf("示例配置解析失败：%v", err)
 	}
 	raw.Obj.Get("audio").Obj.Set("volume", contract.Num(42))
 	raw.Obj.Get("source").Obj.Set("active", contract.Str("bilibili"))
-	mustWrite(t, p.ConfigFile, contract.Encode(raw.Obj))
+	mustWrite(t, p.ConfigBaseFile, contract.Encode(raw.Obj))
 
 	b := LoadBootstrap(p)
 	if b.State != StateInvalid {
@@ -144,8 +153,9 @@ func TestLoadBootstrapInvalidFields(t *testing.T) {
 	if strings.Join(named, ",") != "enum@source.active,max@audio.volume" {
 		t.Errorf("字段级错误名不符：%v", named)
 	}
-	if !strings.Contains(b.Message, "下一步") || !strings.Contains(b.Message, p.ConfigFile) {
-		t.Errorf("要给出修复动作与目标文件：%q", b.Message)
+	if !strings.Contains(b.Message, "下一步") || !strings.Contains(b.Message, p.ConfigLocalFile) ||
+		!strings.Contains(b.Message, p.ConfigBaseFile) {
+		t.Errorf("要给出修复动作与两个目标文件：%q", b.Message)
 	}
 	if !strings.Contains(b.Message, "配置字段非法：") {
 		t.Errorf("messageFor 的拼法不符：%q", b.Message)
@@ -155,26 +165,92 @@ func TestLoadBootstrapInvalidFields(t *testing.T) {
 	}
 }
 
-// 配置合法但密钥缺失 / 引用缺失 / 值是占位形制：都是未配置态，且 config 仍然可用。
+func TestLoadBootstrapInvalidLocalYAML(t *testing.T) {
+	p := scratchPaths(t, true)
+	mustWrite(t, p.ConfigBaseFile, validConfigYAML(t))
+	mustWrite(t, p.ConfigLocalFile, "audio: [1, 2\n")
+	b := LoadBootstrap(p)
+	if b.State != StateInvalid {
+		t.Fatalf("本机覆盖坏 YAML 必须是 invalid：%+v", b.State)
+	}
+	if !strings.Contains(b.Message, "本机覆盖配置无法读取") {
+		t.Errorf("文案要指名本机覆盖：%q", b.Message)
+	}
+	if len(b.Issues) != 1 {
+		t.Fatalf("期望一条 file 级 issue：%+v", b.Issues)
+	}
+	assertIssues(t, b.Issues, []wantIssue{{
+		path: "(file)", code: "type", message: b.Issues[0].Message,
+		expected: "yaml", received: paths.ReasonInvalidYAML,
+	}})
+	if b.Config != nil {
+		t.Error("本机覆盖非法时不得带出 config")
+	}
+}
+
+func TestLoadBootstrapInvalidLocalFields(t *testing.T) {
+	p := scratchPaths(t, true)
+	mustWrite(t, p.ConfigBaseFile, validConfigYAML(t))
+	mustWrite(t, p.ConfigLocalFile, "audio:\n  volume: 42\n")
+	b := LoadBootstrap(p)
+	if b.State != StateInvalid {
+		t.Fatalf("合并后字段非法必须是 invalid：%+v", b.State)
+	}
+	assertIssues(t, b.Issues, []wantIssue{{
+		path: "audio.volume", code: "max", message: b.Issues[0].Message,
+		expected: "<= 1", received: "number",
+	}})
+	if !strings.Contains(b.Message, p.ConfigLocalFile) || !strings.Contains(b.Message, p.ConfigBaseFile) {
+		t.Errorf("修复文案要点名两份文件：%q", b.Message)
+	}
+	if b.Config != nil {
+		t.Error("非法配置不得带出 config")
+	}
+}
+
+func TestLoadBootstrapLocalUnreadable(t *testing.T) {
+	p := scratchPaths(t, true)
+	mustWrite(t, p.ConfigBaseFile, validConfigYAML(t))
+	if err := os.MkdirAll(p.ConfigLocalFile, 0o755); err != nil {
+		t.Fatalf("造本机覆盖目录失败：%v", err)
+	}
+	b := LoadBootstrap(p)
+	if b.State != StateInvalid {
+		t.Fatalf("本机覆盖不可读必须是 invalid：%+v", b.State)
+	}
+	if !strings.Contains(b.Message, "本机覆盖配置无法读取（"+paths.ReasonUnreadable+"）") {
+		t.Errorf("文案要说明不可读：%q", b.Message)
+	}
+	assertIssues(t, b.Issues, []wantIssue{{
+		path: "(file)", code: "type", message: b.Issues[0].Message,
+		expected: "yaml", received: paths.ReasonUnreadable,
+	}})
+}
+
+// 配置合法但密钥缺失 / 值是占位形态 / 只缺一半：都是未配置态，且 config 仍然可用。
 func TestLoadBootstrapUnconfiguredSecretRefs(t *testing.T) {
 	p := scratchPaths(t, true)
-	mustWrite(t, p.ConfigFile, validConfigJSON(t))
-
+	mustWrite(t, p.ConfigBaseFile, validConfigYAML(t))
+	// 本机覆盖缺省是合法的（不算错）
 	b := LoadBootstrap(p)
 	if b.State != StateUnconfigured {
 		t.Fatalf("缺密钥必须是未配置态：%+v", b.State)
 	}
-	if len(b.Missing) != 1 || b.Missing[0] != "secrets（未找到 config/"+contract.SecretsFileName+"）" {
-		t.Errorf("missing 要指名缺哪个文件：%v", b.Missing)
+	if len(b.Missing) != 1 || b.Missing[0] != "secrets（未找到 config/config.local.yaml 的 secrets 段）" {
+		t.Errorf("missing 要指名缺 config.local.yaml 的 secrets 段：%v", b.Missing)
 	}
-	if !strings.Contains(b.Message, contract.SecretsFileName) || !strings.Contains(b.Message, "下一步") {
-		t.Errorf("文案要指向密钥文件与下一步：%q", b.Message)
+	if !strings.Contains(b.Message, p.ConfigLocalFile) || !strings.Contains(b.Message, "下一步") ||
+		!strings.Contains(b.Message, "secrets 段") {
+		t.Errorf("文案要指向本机覆盖的 secrets 段与下一步：%q", b.Message)
 	}
-	if !strings.Contains(b.Message, "rooms.primary") || !strings.Contains(b.Message, "codes.host") {
+	if !strings.Contains(b.Message, "secrets.rooms.primary") || !strings.Contains(b.Message, "secrets.codes.host") {
 		t.Errorf("下一步要点名引用名：%q", b.Message)
 	}
 	if b.Config == nil || b.Config.Get("source").Get("active").Str != "stub" {
 		t.Error("配置本身仍然合法可用")
+	}
+	if b.Config != nil && b.Config.Has("secrets") {
+		t.Error("secrets 段必须在校验前剥掉，不得进入运行时 config")
 	}
 	if b.Room == nil || b.Room.IDRef != "primary" || b.Room.CodeRef != "host" {
 		t.Errorf("房间引用名要给出：%+v", b.Room)
@@ -186,65 +262,52 @@ func TestLoadBootstrapUnconfiguredSecretRefs(t *testing.T) {
 		t.Errorf("摘要形制不符：%q", b.Room.Summary)
 	}
 
-	// 密钥在盘但值是占位形态
+	// 入库模板自带 secrets 占位段：值是占位形态也是未配置态
 	p2 := scratchPaths(t, true)
-	mustWrite(t, p2.ConfigFile, validConfigJSON(t))
-	mustWrite(t, p2.SecretsFile, contract.Encode(contract.ExampleSecretsDocument()))
+	mustWrite(t, p2.ConfigBaseFile, templateConfigYAML(t))
 	b2 := LoadBootstrap(p2)
 	if b2.State != StateUnconfigured {
 		t.Fatalf("占位密钥必须是未配置态：%+v", b2.State)
 	}
-	found := false
-	for _, item := range b2.Missing {
-		if strings.Contains(item, "占位值") {
-			found = true
-		}
-	}
-	if !found {
+	joint := strings.Join(b2.Missing, "|")
+	if !strings.Contains(joint, "rooms.primary（占位值）") || !strings.Contains(joint, "codes.host（占位值）") {
 		t.Errorf("missing 要标出占位值：%v", b2.Missing)
 	}
+	if b2.Config == nil || b2.Config.Has("secrets") {
+		t.Errorf("模板的 secrets 段不得进入运行时 config：%+v", b2.Config)
+	}
 
-	// 密钥只有 rooms：missing 只剩 codes
+	// 本机覆盖只填了 rooms：missing 只剩 codes（且是从模板占位段深合并后的结果）
 	p3 := scratchPaths(t, true)
-	mustWrite(t, p3.ConfigFile, validConfigJSON(t))
-	mustWrite(t, p3.SecretsFile, contract.Encode(contract.ObjectOf(
-		"rooms", contract.ObjectOf("primary", fixtureRoomID))))
+	mustWrite(t, p3.ConfigBaseFile, templateConfigYAML(t))
+	mustWrite(t, p3.ConfigLocalFile, "secrets:\n  rooms:\n    primary: \""+fixtureRoomID+"\"\n")
 	b3 := LoadBootstrap(p3)
-	if b3.State != StateUnconfigured || len(b3.Missing) != 1 || b3.Missing[0] != "codes.host" {
+	if b3.State != StateUnconfigured || len(b3.Missing) != 1 || b3.Missing[0] != "codes.host（占位值）" {
 		t.Errorf("只缺身份码时 missing 要只剩一条：%+v", b3.Missing)
 	}
-}
-
-func TestLoadBootstrapSecretsUnreadable(t *testing.T) {
-	p := scratchPaths(t, true)
-	mustWrite(t, p.ConfigFile, validConfigJSON(t))
-	mustWrite(t, p.SecretsFile, "nonsense")
-	b := LoadBootstrap(p)
-	if b.State != StateInvalid {
-		t.Fatalf("密钥 JSON 坏必须是 invalid：%+v", b.State)
+	if b3.Room == nil || !b3.Room.HasRoomID || b3.Room.RoomID != fixtureRoomID || b3.Room.HasCode {
+		t.Errorf("rooms 已填要反映在解析结果里：%+v", b3.Room)
 	}
-	if !strings.Contains(b.Message, "密钥文件无法读取（") {
-		t.Errorf("文案要指名密钥文件：%q", b.Message)
-	}
-	assertIssues(t, b.Issues, []wantIssue{{
-		path: "secrets", code: "type", message: b.Issues[0].Message,
-		expected: "json", received: paths.ReasonInvalidJSON,
-	}})
-	if b.Config == nil {
-		t.Error("仍要保留已校验通过的配置")
+	if b3.Config == nil || b3.Config.Has("secrets") {
+		t.Error("深合并后的 secrets 同样不得进入运行时 config")
 	}
 }
 
 func TestLoadBootstrapReadyAndRedactedStatus(t *testing.T) {
 	p := scratchPaths(t, true)
-	mustWrite(t, p.ConfigFile, validConfigJSON(t))
-	mustWrite(t, p.SecretsFile, contract.Encode(contract.ObjectOf(
-		"rooms", contract.ObjectOf("primary", fixtureRoomID),
-		"codes", contract.ObjectOf("host", fixtureRoomCode),
-	)))
+	mustWrite(t, p.ConfigBaseFile, templateConfigYAML(t))
+	// 本机覆盖只写差异键：改一个阈值 + 填真密钥；其余字段沿用模板默认值
+	mustWrite(t, p.ConfigLocalFile, ""+
+		"thresholds:\n"+
+		"  giftCoin: 88\n"+
+		"secrets:\n"+
+		"  rooms:\n"+
+		"    primary: \""+fixtureRoomID+"\"\n"+
+		"  codes:\n"+
+		"    host: \""+fixtureRoomCode+"\"\n")
 	b := LoadBootstrap(p)
 	if b.State != StateReady {
-		t.Fatalf("配置 + 密钥齐备应是 ready：%+v", b.State)
+		t.Fatalf("模板 + 本机覆盖合出密钥齐备应是 ready：%+v", b.State)
 	}
 	if !strings.HasPrefix(b.Message, "已配置：") {
 		t.Errorf("ready 文案形制不符：%q", b.Message)
@@ -260,6 +323,22 @@ func TestLoadBootstrapReadyAndRedactedStatus(t *testing.T) {
 	}
 	if !strings.Contains(b.Room.Summary, "code=set(len=") {
 		t.Errorf("摘要只说在不在、多长：%q", b.Room.Summary)
+	}
+	if b.Config == nil || b.Config.Has("secrets") {
+		t.Fatal("secrets 段必须在校验前剥掉")
+	}
+	if b.Config.Get("thresholds").Obj.Get("giftCoin").Num != 88 {
+		t.Errorf("本机覆盖未生效：%s", contract.Encode(b.Config.Get("thresholds")))
+	}
+	if !b.Config.Get("audio").Obj.Get("enabled").Bool || b.Config.Get("source").Obj.Get("active").Str != "stub" {
+		t.Error("模板里未被覆盖的默认值必须保留（对象深合并）")
+	}
+	configDump := contract.Encode(b.Config)
+	if strings.Contains(configDump, fixtureRoomID) || strings.Contains(configDump, fixtureRoomCode) {
+		t.Errorf("运行时 config 不得带上密钥原文：%s", configDump)
+	}
+	if b.Config.Get("secrets").Kind != contract.KindMissing {
+		t.Error("运行时 config 不得带上 secrets 键")
 	}
 
 	view := RedactedStatus(b)
@@ -277,7 +356,7 @@ func TestLoadBootstrapReadyAndRedactedStatus(t *testing.T) {
 	if view.Get("source").Obj.Get("active").Str != "stub" {
 		t.Errorf("source 投影不符：%s", contract.Encode(view.Get("source")))
 	}
-	if view.Get("thresholds").Obj.Get("giftCoin").Num != float64(contract.DefaultGiftCoin) {
+	if view.Get("thresholds").Obj.Get("giftCoin").Num != 88 {
 		t.Errorf("thresholds 投影不符：%s", contract.Encode(view.Get("thresholds")))
 	}
 

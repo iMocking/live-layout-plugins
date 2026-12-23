@@ -85,11 +85,15 @@ func TestFindRepoRootOnRealCheckoutFindsManifestWithWorkspaces(t *testing.T) {
 	if info, err := os.Stat(manifest); err != nil || info.IsDir() {
 		t.Fatalf("从包目录向上没找到可用清单（root=%q）：%v", root, err)
 	}
-	res := ReadJSONFile(manifest)
-	if !res.OK {
-		t.Fatalf("根清单装载失败：%v %v", res.Reason, res.Detail)
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatalf("根清单读取失败：%v", err)
 	}
-	if res.Value.Obj.Get("workspaces").Kind == contract.KindMissing {
+	parsed, err := contract.ParseBytes(raw)
+	if err != nil || parsed.Kind != contract.KindObject {
+		t.Fatalf("根清单装载失败：%v", err)
+	}
+	if parsed.Obj.Get("workspaces").Kind == contract.KindMissing {
 		t.Errorf("%q 无 workspaces 字段，根发现规则与现盘脱钩", root)
 	}
 }
@@ -107,8 +111,8 @@ func TestGatewayPathsDerivesFromRepoRootAndHonorsOverrides(t *testing.T) {
 	}{
 		{"ConfigDir", p.ConfigDir, filepath.Join(root, "config")},
 		{"DataDir", p.DataDir, filepath.Join(root, "data")},
-		{"ConfigFile", p.ConfigFile, filepath.Join(root, "config", "overlay.config.local.json")},
-		{"SecretsFile", p.SecretsFile, filepath.Join(root, "config", contract.SecretsFileName)},
+		{"ConfigBaseFile", p.ConfigBaseFile, filepath.Join(root, "config", "config.yaml")},
+		{"ConfigLocalFile", p.ConfigLocalFile, filepath.Join(root, "config", "config.local.yaml")},
 		{"FilterFile", p.FilterFile, filepath.Join(root, "config", "danmaku-filter.local.txt")},
 		{"RundownFile", p.RundownFile, filepath.Join(root, "data", "rundown.local.json")},
 	} {
@@ -119,7 +123,7 @@ func TestGatewayPathsDerivesFromRepoRootAndHonorsOverrides(t *testing.T) {
 	// 每枚覆写各自生效，且不牵连兄弟字段（DataDir 改了不该动 ConfigDir）
 	over := GatewayPaths(Overrides{
 		RepoRoot: root, DataDir: filepath.Join(root, "elsewhere"),
-		SecretsFile: filepath.Join(root, "config", "alt.secrets.json"),
+		ConfigLocalFile: filepath.Join(root, "config", "alt.local.yaml"),
 	})
 	if over.ConfigDir != p.ConfigDir {
 		t.Errorf("DataDir 覆写牵连 ConfigDir：%q", over.ConfigDir)
@@ -127,55 +131,91 @@ func TestGatewayPathsDerivesFromRepoRootAndHonorsOverrides(t *testing.T) {
 	if over.RundownFile != filepath.Join(root, "elsewhere", "rundown.local.json") {
 		t.Errorf("RundownFile 未跟 DataDir：%q", over.RundownFile)
 	}
-	if over.SecretsFile == p.SecretsFile || !strings.HasSuffix(over.SecretsFile, "alt.secrets.json") {
-		t.Errorf("SecretsFile 覆写未生效：%q", over.SecretsFile)
+	if over.ConfigLocalFile == p.ConfigLocalFile || !strings.HasSuffix(over.ConfigLocalFile, "alt.local.yaml") {
+		t.Errorf("ConfigLocalFile 覆写未生效：%q", over.ConfigLocalFile)
 	}
-	// 默认派生的四份本机文件都带 `.local.`（这条约定决定它们不被 git 收走）
-	if contract.SecretsFileName != "secrets.local.json" {
-		t.Errorf("契约层的密钥文件名变了：%q", contract.SecretsFileName)
+	if over.ConfigBaseFile != p.ConfigBaseFile {
+		t.Errorf("ConfigLocalFile 覆写牵连 ConfigBaseFile：%q", over.ConfigBaseFile)
 	}
-	for _, f := range []string{p.ConfigFile, p.SecretsFile, p.FilterFile, p.RundownFile} {
+	// 契约层的两个文件名与派生默认值一致；入库模板不带 .local.，本机文件才带
+	if contract.ConfigBaseFileName != "config.yaml" || contract.ConfigLocalFileName != "config.local.yaml" {
+		t.Errorf("契约层的配置文件名变了：%q / %q", contract.ConfigBaseFileName, contract.ConfigLocalFileName)
+	}
+	for _, f := range []string{p.ConfigLocalFile, p.FilterFile, p.RundownFile} {
 		if !strings.Contains(filepath.Base(f), ".local.") {
 			t.Errorf("本机清单形制漂移：%q", f)
 		}
 	}
+	if strings.Contains(filepath.Base(p.ConfigBaseFile), ".local.") {
+		t.Errorf("入库模板不应带 .local. 词段：%q", p.ConfigBaseFile)
+	}
 }
 
-func TestReadJSONFileTriState(t *testing.T) {
+func TestReadYAMLFileTriState(t *testing.T) {
 	dir := t.TempDir()
 
-	missing := ReadJSONFile(filepath.Join(dir, "nope.json"))
+	missing := ReadYAMLFile(filepath.Join(dir, "nope.yaml"))
 	if missing.OK || missing.Reason != ReasonMissing {
 		t.Errorf("不存在的文件应为 missing（未配置不是错误），得到 %+v", missing)
 	}
-	if missing.Detail != filepath.Join(dir, "nope.json") {
+	if missing.Detail != filepath.Join(dir, "nope.yaml") {
 		t.Errorf("missing 的 Detail 应为路径本身：%q", missing.Detail)
 	}
 	if missing.Value != nil {
 		t.Error("missing 仍带出 Value")
 	}
 
-	good := ReadJSONFile(writeFile(t, filepath.Join(dir, "ok.json"), `{"a":1,"b":"x"}`))
+	good := ReadYAMLFile(writeFile(t, filepath.Join(dir, "ok.yaml"), ""+
+		"a: 1\n"+
+		"b: \"x\"\n"+
+		"nested:\n"+
+		"  flag: true\n"+
+		"  ratio: 0.05\n"+
+		"  empty: null\n"+
+		"list:\n"+
+		"  - 1\n"+
+		"  - two\n"))
 	if !good.OK || good.Reason != "" {
-		t.Fatalf("合法文件读取失败：%+v", good)
-	}
-	if good.Value.Obj.Get("a").Num != 1 || good.Value.Obj.Get("b").Str != "x" {
-		t.Errorf("载荷不符：%v", good.Value.Obj.Keys())
+		t.Fatalf("合法 YAML 读取失败：%+v", good)
 	}
 	// 键序 = 盘上序（契约靠它出线上顺序，解析不得排成字典序）
-	if keys := good.Value.Obj.Keys(); len(keys) != 2 || keys[0] != "a" || keys[1] != "b" {
+	if keys := good.Value.Obj.Keys(); strings.Join(keys, ",") != "a,b,nested,list" {
 		t.Errorf("键序被打乱：%v", keys)
 	}
-
-	bad := ReadJSONFile(writeFile(t, filepath.Join(dir, "bad.json"), `{"a":`))
-	if bad.OK || bad.Reason != ReasonInvalidJSON {
-		t.Errorf("坏 JSON 应为 invalid-json，得到 %+v", bad)
+	if good.Value.Obj.Get("a").Num != 1 || good.Value.Obj.Get("b").Str != "x" {
+		t.Errorf("标量形制不符：%s", contract.Encode(good.Value))
 	}
-	if !strings.HasPrefix(bad.Detail, filepath.Join(dir, "bad.json")) {
-		t.Errorf("invalid-json 的 Detail 未带文件名：%q", bad.Detail)
+	if nested := good.Value.Obj.Get("nested").Obj; !nested.Get("flag").Bool ||
+		nested.Get("ratio").Num != 0.05 || nested.Get("empty").Kind != contract.KindNull {
+		t.Errorf("嵌套标量形制不符：%s", contract.Encode(good.Value.Obj.Get("nested")))
+	}
+	if list := good.Value.Obj.Get("list"); list.Kind != contract.KindArray || len(list.Arr) != 2 ||
+		list.Arr[0].Num != 1 || list.Arr[1].Str != "two" {
+		t.Errorf("序列形制不符：%s", contract.Encode(list))
 	}
 
-	dirAsFile := ReadJSONFile(dir)
+	badCases := []struct {
+		name string
+		body string
+	}{
+		{"畸形 YAML", "a: [1, 2\n"},
+		{"重复键", "a: 1\na: 2\n"},
+		{"非字符串键", "1: a\n"},
+		{"多文档", "a: 1\n---\nb: 2\n"},
+		{"非有限数", "a: .nan\n"},
+	}
+	for _, tc := range badCases {
+		file := writeFile(t, filepath.Join(dir, "bad-"+tc.name+".yaml"), tc.body)
+		bad := ReadYAMLFile(file)
+		if bad.OK || bad.Reason != ReasonInvalidYAML {
+			t.Errorf("%s 应为 invalid-yaml，得到 %+v", tc.name, bad)
+		}
+		if !strings.HasPrefix(bad.Detail, file) {
+			t.Errorf("%s 的 invalid-yaml Detail 未带文件名：%q", tc.name, bad.Detail)
+		}
+	}
+
+	dirAsFile := ReadYAMLFile(dir)
 	if dirAsFile.OK || dirAsFile.Reason != ReasonUnreadable {
 		t.Errorf("目录应落 unreadable，得到 %+v", dirAsFile)
 	}

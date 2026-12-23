@@ -26,6 +26,13 @@ var IssueCodes = []string{
 // DocKeys 是示例文件里允许出现的说明性键（校验器忽略，不算 unknown-key）。
 var DocKeys = []string{"_readme", "_doc"}
 
+// ConfigBaseFileName / ConfigLocalFileName 是 config 目录两份 YAML 的文件名（DEC-84）。
+// config/config.yaml 入库（默认模板）；config/config.local.yaml 仅本机（gitignored 覆盖写 + secrets 段）。
+const (
+	ConfigBaseFileName  = "config.yaml"
+	ConfigLocalFileName = "config.local.yaml"
+)
+
 const (
 	refPattern     = `^[a-z][a-z0-9_-]{0,31}$`
 	refHint        = "引用名（小写字母开头的短名），不是房间号或身份码本身"
@@ -88,14 +95,14 @@ var OverlayConfigFields = []NamedField{
 	named("room", object("房间标识：只存放指向密钥文件的引用名，真值不进仓库（REQ-1 / REQ-27 / DEC-1）",
 		named("idRef", &ConfigField{
 			Kind:        FkString,
-			Doc:         "指向 secrets.local.json 中 rooms 表的键名；房间号本身不写在这里",
+			Doc:         "指向 config/config.local.yaml 的 secrets.rooms 表的键名；房间号本身不写在这里",
 			Pattern:     refPattern,
 			PatternHint: refHint,
 			Example:     Str("primary"),
 		}),
 		named("codeRef", &ConfigField{
 			Kind:        FkString,
-			Doc:         "指向 secrets.local.json 中 codes 表的键名；主播身份码本身不写在这里",
+			Doc:         "指向 config/config.local.yaml 的 secrets.codes 表的键名；主播身份码本身不写在这里",
 			Pattern:     refPattern,
 			PatternHint: refHint,
 			Example:     Str("host"),
@@ -547,16 +554,18 @@ func ExampleConfigObject() *Object {
 	return raw
 }
 
-// ExampleConfigDocument 是示例配置整份文档（_readme + _doc + 字段示例）。
+// ExampleConfigDocument 是入库模板 config/config.yaml 的整份文档（_readme + _doc + 字段默认值 + secrets 占位）。
 func ExampleConfigDocument() *Object {
 	doc := NewObject()
-	doc.Set("_readme", Str("复制本文件为 config/overlay.config.local.json（已被 .gitignore 忽略）后按需修改。 "+
-		"本示例文件不含任何真实房间号 / 身份码 / 密钥：房间标识与身份码只写引用名， "+
-		"真值放 config/secrets.local.json（同样被忽略）。见 docs/02-技术方案.md §6。"))
+	doc.Set("_readme", Str("本文件是入库的默认配置模板（config/config.yaml）：所有字段给出默认值。 "+
+		"本机覆盖写在 config/config.local.yaml（已被 .gitignore 忽略，只写需要改的键；对象递归合并，标量与数组整体替换）。 "+
+		"本模板不含任何真实房间号 / 身份码 / 密钥：房间标识与身份码只写引用名，真值只填在 config/config.local.yaml 的 secrets 段。 "+
+		"见 docs/02-技术方案.md §6。"))
 	doc.Set("_doc", ObjectValue(ConfigFieldDocs()))
 	example := ExampleConfigObject()
 	for _, key := range example.Keys() {
 		doc.Set(key, example.Get(key))
 	}
+	doc.Set("secrets", ObjectValue(ExampleSecretsDocument()))
 	return doc
 }

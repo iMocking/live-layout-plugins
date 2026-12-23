@@ -118,10 +118,10 @@ type contractPack struct {
 	} `json:"transport"`
 	Persist struct {
 		Files struct {
-			ConfigFile  string `json:"configFile"`
-			SecretsFile string `json:"secretsFile"`
-			FilterFile  string `json:"filterFile"`
-			RundownFile string `json:"rundownFile"`
+			ConfigBaseFile  string `json:"configBaseFile"`
+			ConfigLocalFile string `json:"configLocalFile"`
+			FilterFile      string `json:"filterFile"`
+			RundownFile     string `json:"rundownFile"`
 		} `json:"files"`
 	} `json:"persist"`
 	CLI struct {
@@ -303,8 +303,11 @@ func TestPackGoConstants(t *testing.T) {
 	if strings.Join(p.ConfigFields.SlotNames, ",") != strings.Join(contract.SlotNames, ",") {
 		t.Errorf("槽位名件内 %v，Go %v", p.ConfigFields.SlotNames, contract.SlotNames)
 	}
-	if p.Persist.Files.SecretsFile != contract.SecretsFileName {
-		t.Errorf("密钥文件名件内 %q，Go %q", p.Persist.Files.SecretsFile, contract.SecretsFileName)
+	if p.Persist.Files.ConfigBaseFile != contract.ConfigBaseFileName {
+		t.Errorf("入库配置模板文件名件内 %q，Go %q", p.Persist.Files.ConfigBaseFile, contract.ConfigBaseFileName)
+	}
+	if p.Persist.Files.ConfigLocalFile != contract.ConfigLocalFileName {
+		t.Errorf("本机覆盖配置文件名件内 %q，Go %q", p.Persist.Files.ConfigLocalFile, contract.ConfigLocalFileName)
 	}
 
 	if len(p.Metrics.Definitions) != len(contract.MetricWhitelist) {

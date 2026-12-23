@@ -8,16 +8,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iMocking/live-layout-plugins/internal/contract"
 	"github.com/iMocking/live-layout-plugins/internal/paths"
 )
 
 type persistPack struct {
 	Files struct {
-		ConfigFile  string `json:"configFile"`
-		SecretsFile string `json:"secretsFile"`
-		FilterFile  string `json:"filterFile"`
-		RundownFile string `json:"rundownFile"`
-		Dirs        struct {
+		ConfigBaseFile  string `json:"configBaseFile"`
+		ConfigLocalFile string `json:"configLocalFile"`
+		FilterFile      string `json:"filterFile"`
+		RundownFile     string `json:"rundownFile"`
+		Dirs            struct {
 			Config string `json:"config"`
 			Data   string `json:"data"`
 		} `json:"dirs"`
@@ -97,11 +98,11 @@ func goSources(t *testing.T, dir string) string {
 func TestPackPersistFilesAndBackupVectors(t *testing.T) {
 	p := readPersistPack(t)
 	gp := paths.GatewayPaths(paths.Overrides{RepoRoot: "/repo"})
-	if got := filepath.Base(gp.ConfigFile); got != p.Files.ConfigFile {
-		t.Errorf("配置文件名 = %q，契约件 %q", got, p.Files.ConfigFile)
+	if got := filepath.Base(gp.ConfigBaseFile); got != p.Files.ConfigBaseFile || got != contract.ConfigBaseFileName {
+		t.Errorf("入库配置模板文件名 = %q，契约件 %q，契约常量 %q", got, p.Files.ConfigBaseFile, contract.ConfigBaseFileName)
 	}
-	if got := filepath.Base(gp.SecretsFile); got != p.Files.SecretsFile || got != "secrets.local.json" {
-		t.Errorf("密钥文件名 = %q，契约件 %q", got, p.Files.SecretsFile)
+	if got := filepath.Base(gp.ConfigLocalFile); got != p.Files.ConfigLocalFile || got != contract.ConfigLocalFileName {
+		t.Errorf("本机覆盖配置文件名 = %q，契约件 %q，契约常量 %q", got, p.Files.ConfigLocalFile, contract.ConfigLocalFileName)
 	}
 	if got := filepath.Base(gp.FilterFile); got != p.Files.FilterFile {
 		t.Errorf("名单文件名 = %q，契约件 %q", got, p.Files.FilterFile)

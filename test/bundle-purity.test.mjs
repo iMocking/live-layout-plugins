@@ -53,9 +53,9 @@ const EXPLICIT_FORBIDDEN = [
 
 /** 开发期 / Node 侧模块的指纹字符串：出现在浏览器产物里就说明模块被内联进来了 */
 const MODULE_FINGERPRINTS = [
-  "overlay.config.local.json",
+  "config/config.local.yaml",
   "观众可见层事件流的滚动窗口条数",
-  "复制本文件为",
+  "本机覆盖写在",
   "set(len=",
   "（占位值）",
 ];

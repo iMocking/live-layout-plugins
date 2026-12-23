@@ -130,7 +130,7 @@ export function scanText(text, { scopes = ["source"], file = "<inline>" } = {}) 
  * 产物纯净性由 test/bundle-purity.test.mjs 直接读 dist 断言（DEFECT 2）。
  *
  * `excluded` 记录被排除的构建产物，`skippedLocal` 记录被跳过的本机忽略文件（`isLocalOnly`：
- * `*.local.json|jsonc|txt|bak` / `*.log` 与 `data/`、`logs/` 等目录），`scanned` 是**真正被扫到的
+ * `*.local.json|jsonc|yaml|txt|bak` / `*.log` 与 `data/`、`logs/` 等目录），`scanned` 是**真正被扫到的
  * 文件**，供调用方打印数量，让「一次静默的空扫描」无法蒙混过关。
  */
 export function scanRepo({ root = REPO_ROOT, skip = () => false } = {}) {
