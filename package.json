@@ -1,6 +1,6 @@
 {
   "name": "soforge-live-plugins",
-  "version": "0.0.0",
+  "version": "0.26.1223",
   "private": true,
   "type": "module",
   "description": "哔哩哔哩直播姬直播布局叠加插件（npm workspaces monorepo，见 docs/）",
