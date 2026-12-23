@@ -14,7 +14,7 @@ export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", 
 export const SKIP_DIRS = new Set(["node_modules", ".git", ".qoder", "coverage", ".pnpm"]);
 
 /** 不做内容扫描的文件（锁文件里全是哈希，与「零秘密」无关，改用文件名断言） */
-export const SKIP_FILES = new Set(["package-lock.json"]);
+export const SKIP_FILES = new Set(["package-lock.json", "go.sum"]);
 
 /**
  * 构建产物（`npm run build` / `vite build` 派生）——**负向文本扫描的事实来源不包括它们**。
@@ -85,7 +85,16 @@ const TEXT_EXT = new Set([
   ".txt",
   ".yaml",
   ".yml",
+  // Go 网关（cmd/ 与 internal/）—— 不进这张表，「仓内不出现真房间号 / 凭据形态」这条
+  // REQ-1 / REQ-21 的不变量就只管一半语言（docs/design/go-gateway-migration.md §5 项 5）。
+  ".go",
 ]);
+/**
+ * `go.mod` / `go.work` 这类文件按 `listFiles` 的扩展名推导会算成 `.mod` / `.work`：
+ * 把 `.mod` 整族放进来会连带吸进别的东西，所以按**文件名**收，且 `go.sum` 走上面的
+ * SKIP_FILES（锁文件全是 h1: 摘要，逐条撞 high-entropy-token，与 package-lock 同处理）。
+ */
+const MODULE_TEXT_NAMES = new Set(["go.mod", "go.work"]);
 const DOT_TEXT = new Set([".gitignore", ".editorconfig", ".prettierrc", ".prettierignore"]);
 
 export function toPosix(p) {
@@ -114,7 +123,13 @@ export function listFiles(root = REPO_ROOT) {
       if (SKIP_FILES.has(rel.split("/").pop())) continue;
       const dotfile = entry.name.startsWith(".") && !entry.name.slice(1).includes(".");
       const ext = entry.name.includes(".") ? `.${entry.name.split(".").pop()}` : "";
-      if (TEXT_EXT.has(ext) || DOT_TEXT.has(entry.name) || dotfile) out.push({ rel, abs });
+      if (
+        TEXT_EXT.has(ext) ||
+        MODULE_TEXT_NAMES.has(entry.name) ||
+        DOT_TEXT.has(entry.name) ||
+        dotfile
+      )
+        out.push({ rel, abs });
     }
   }
   return out.sort((a, b) => a.rel.localeCompare(b.rel));

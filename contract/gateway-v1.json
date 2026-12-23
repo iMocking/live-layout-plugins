@@ -1,0 +1,4034 @@
+{
+  "meta": {
+    "marker": "GENERATED — 由 npm run gen 从 scripts/lib/contract-pack.mjs 生成，请勿手改；漂移由 npm run gen:check 判红",
+    "schema": "gateway-contract-pack/v1",
+    "generator": "scripts/lib/contract-pack.mjs",
+    "regenerate": "npm run gen",
+    "check": "npm run gen:check",
+    "consumers": [
+      "test/contract-pack.test.mjs（TS 侧对账）",
+      "internal/contract/contract_pack_test.go（Go 侧对账）"
+    ],
+    "provenance": {
+      "derive": [
+        "envelope",
+        "events",
+        "metrics",
+        "configFields",
+        "ports",
+        "launchers"
+      ],
+      "pin": [
+        "transport",
+        "persist",
+        "redact",
+        "cli",
+        "stub"
+      ],
+      "deriveSources": [
+        "packages/shared（@soforge/live-layout-shared/server）",
+        "apps/overlay/vite.config.ts 的 input 表（入口清单的唯一来源）",
+        "scripts/lib/dev.mjs 与 scripts/dev.mjs（旗标、账本、指纹形制）",
+        "apps/overlay/gateway-inject.ts（注入位的 env 键名）"
+      ],
+      "pinNote": "落表族今天只存在于 apps/gateway/src，switch-3 要删那棵树；让生成器读 dist/gateway 等于把 oracle 建在要被删的一侧"
+    },
+    "fixtureHygiene": "键名以 Parts 结尾的是分段数组，消费侧 join(\"\") 后使用；6–10 位整数走 10 幂字符串、字节量走 KiB。本件在 source 扫描面里，形制违规由 npm run lint 判红，不用豁免位",
+    "familyOrder": [
+      "envelope",
+      "events",
+      "metrics",
+      "configFields",
+      "ports",
+      "launchers",
+      "transport",
+      "persist",
+      "redact",
+      "cli",
+      "stub"
+    ],
+    "numberForms": {
+      "10 幂字符串": "6–10 位整数的 10 幂形制（如 1e6）；消费侧 Number / ParseFloat 还原",
+      "KiB": "{ KiB, assert } 对象；实现值 = KiB * 1024",
+      "原样数字": "4 位及以下与 13 位毫秒时间戳（后者不会被 6–10 位判据命中）"
+    }
+  },
+  "envelope": {
+    "version": 1,
+    "supportedVersions": [
+      1
+    ],
+    "fields": [
+      "v",
+      "seq",
+      "ts",
+      "source",
+      "type",
+      "payload"
+    ],
+    "sources": [
+      "stub",
+      "open",
+      "enhancer",
+      "gateway"
+    ],
+    "ignoreReasons": [
+      "malformed",
+      "unsupported-version",
+      "unknown-type"
+    ],
+    "verdictOrder": [
+      "raw 非对象 / 数组 / null",
+      "seq 与 ts 必须是有限数（按 seq→ts 顺序）",
+      "source 必须在 SOURCE_KINDS ∪ {gateway}",
+      "type 必须是字符串",
+      "payload 必须是对象",
+      "v 必须在 SUPPORTED_ENVELOPE_VERSIONS 内",
+      "type ∈ CONTROL_TYPES ⇒ 直接放行（控制类不校验载荷）",
+      "type ∉ EVENT_TYPES ⇒ unknown-type",
+      "parseNormalized(payload 摊平) 失败 ⇒ unknown-type + 解析 detail"
+    ],
+    "vectors": [
+      {
+        "name": "非对象：null",
+        "input": null,
+        "expect": {
+          "accepted": false,
+          "reason": "malformed",
+          "detail": "envelope 必须是对象"
+        }
+      },
+      {
+        "name": "非对象：字符串",
+        "input": "x",
+        "expect": {
+          "accepted": false,
+          "reason": "malformed",
+          "detail": "envelope 必须是对象"
+        }
+      },
+      {
+        "name": "非对象：数组",
+        "input": [],
+        "expect": {
+          "accepted": false,
+          "reason": "malformed",
+          "detail": "envelope 必须是对象"
+        }
+      },
+      {
+        "name": "空对象（seq 先于 ts）",
+        "input": {},
+        "expect": {
+          "accepted": false,
+          "reason": "malformed",
+          "detail": "seq 必须是数字"
+        }
+      },
+      {
+        "name": "seq 非数字",
+        "input": {
+          "v": 1,
+          "seq": "1",
+          "ts": 1700000000000,
+          "source": "stub",
+          "type": "chat.raw",
+          "payload": {}
+        },
+        "expect": {
+          "accepted": false,
+          "reason": "malformed",
+          "detail": "seq 必须是数字"
+        }
+      },
+      {
+        "name": "ts 缺失",
+        "input": {
+          "v": 1,
+          "seq": 1,
+          "source": "stub",
+          "type": "chat.raw",
+          "payload": {}
+        },
+        "expect": {
+          "accepted": false,
+          "reason": "malformed",
+          "detail": "ts 必须是数字"
+        }
+      },
+      {
+        "name": "source 非法",
+        "input": {
+          "v": 1,
+          "seq": 1,
+          "ts": 1700000000000,
+          "source": "overlay",
+          "type": "chat.raw",
+          "payload": {}
+        },
+        "expect": {
+          "accepted": false,
+          "reason": "malformed",
+          "detail": "source 非法"
+        }
+      },
+      {
+        "name": "source = gateway 合法",
+        "input": {
+          "v": 1,
+          "seq": 1,
+          "ts": 1700000000000,
+          "source": "stub",
+          "type": "session.hello",
+          "payload": {}
+        },
+        "expect": {
+          "accepted": true
+        }
+      },
+      {
+        "name": "type 非字符串",
+        "input": {
+          "v": 1,
+          "seq": 1,
+          "ts": 1700000000000,
+          "source": "stub",
+          "type": 7,
+          "payload": {}
+        },
+        "expect": {
+          "accepted": false,
+          "reason": "malformed",
+          "detail": "type 必须是字符串"
+        }
+      },
+      {
+        "name": "payload 非对象",
+        "input": {
+          "v": 1,
+          "seq": 1,
+          "ts": 1700000000000,
+          "source": "stub",
+          "type": "chat.raw",
+          "payload": "x"
+        },
+        "expect": {
+          "accepted": false,
+          "reason": "malformed",
+          "detail": "payload 必须是对象"
+        }
+      },
+      {
+        "name": "版本高于支持表（在 payload 之后判）",
+        "input": {
+          "v": 2,
+          "seq": 1,
+          "ts": 1700000000000,
+          "source": "stub",
+          "type": "nope"
+        },
+        "expect": {
+          "accepted": false,
+          "reason": "malformed",
+          "detail": "payload 必须是对象"
+        }
+      },
+      {
+        "name": "版本非整数",
+        "input": {
+          "v": 1.5,
+          "seq": 1,
+          "ts": 1700000000000,
+          "source": "stub",
+          "type": "chat.raw",
+          "payload": {}
+        },
+        "expect": {
+          "accepted": false,
+          "reason": "unsupported-version",
+          "detail": "v=1.5 不在支持版本 1 内"
+        }
+      },
+      {
+        "name": "控制类放行",
+        "input": {
+          "v": 1,
+          "seq": 1,
+          "ts": 1700000000000,
+          "source": "stub",
+          "type": "session.hello",
+          "payload": {
+            "view": "ops"
+          }
+        },
+        "expect": {
+          "accepted": true
+        }
+      },
+      {
+        "name": "未知 type",
+        "input": {
+          "v": 1,
+          "seq": 1,
+          "ts": 1700000000000,
+          "source": "stub",
+          "type": "event.nope",
+          "payload": {}
+        },
+        "expect": {
+          "accepted": false,
+          "reason": "unknown-type",
+          "detail": "未知 type=event.nope"
+        }
+      },
+      {
+        "name": "已知 type 但载荷不符",
+        "input": {
+          "v": 1,
+          "seq": 1,
+          "ts": 1700000000000,
+          "source": "stub",
+          "type": "event.gift",
+          "payload": {}
+        },
+        "expect": {
+          "accepted": false,
+          "reason": "unknown-type",
+          "detail": "giftName"
+        }
+      },
+      {
+        "name": "事件放行",
+        "input": {
+          "v": 1,
+          "seq": 1,
+          "ts": 1700000000000,
+          "source": "stub",
+          "type": "event.follow",
+          "payload": {
+            "actor": {
+              "openId": "stub-openid-a1"
+            }
+          }
+        },
+        "expect": {
+          "accepted": true
+        }
+      }
+    ],
+    "wireTypes": [
+      "event.guard",
+      "event.gift",
+      "event.follow",
+      "event.sc",
+      "chat.raw",
+      "chat.cmd",
+      "enter.note",
+      "metric.like",
+      "metric.live",
+      "metric.extended",
+      "pin.ask",
+      "session.hello",
+      "session.snapshot",
+      "session.end",
+      "link.status",
+      "config.apply",
+      "action.pin",
+      "rundown.save",
+      "rundown.state",
+      "filter.append",
+      "theme.save",
+      "theme.state"
+    ]
+  },
+  "events": {
+    "eventTypes": [
+      "event.guard",
+      "event.gift",
+      "event.follow",
+      "event.sc",
+      "chat.raw",
+      "chat.cmd",
+      "enter.note",
+      "metric.like",
+      "metric.live",
+      "metric.extended",
+      "pin.ask"
+    ],
+    "controlTypes": [
+      "session.hello",
+      "session.snapshot",
+      "session.end",
+      "link.status",
+      "config.apply",
+      "action.pin",
+      "rundown.save",
+      "rundown.state",
+      "filter.append",
+      "theme.save",
+      "theme.state"
+    ],
+    "wireTypes": [
+      "event.guard",
+      "event.gift",
+      "event.follow",
+      "event.sc",
+      "chat.raw",
+      "chat.cmd",
+      "enter.note",
+      "metric.like",
+      "metric.live",
+      "metric.extended",
+      "pin.ask",
+      "session.hello",
+      "session.snapshot",
+      "session.end",
+      "link.status",
+      "config.apply",
+      "action.pin",
+      "rundown.save",
+      "rundown.state",
+      "filter.append",
+      "theme.save",
+      "theme.state"
+    ],
+    "overlayEventTypes": [
+      "event.guard",
+      "event.gift",
+      "event.follow",
+      "pin.ask"
+    ],
+    "nonOverlayEventTypes": [
+      "chat.raw",
+      "chat.cmd",
+      "enter.note",
+      "metric.like",
+      "metric.live",
+      "metric.extended"
+    ],
+    "overlayListGap": [
+      "event.sc"
+    ],
+    "extendedMetricKeys": [
+      "watched",
+      "online",
+      "fans"
+    ],
+    "rundownTime": {
+      "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+      "hint": "时间须写成 HH:MM（24 小时制，两位小时），例如 20:30",
+      "accept": [
+        "00:00",
+        "09:05",
+        "20:30",
+        "23:59"
+      ],
+      "reject": [
+        "24:00",
+        "7:30",
+        "20-30",
+        "",
+        "20:60"
+      ]
+    },
+    "defaultGiftCoin": 5000,
+    "giftThreshold": {
+      "compare": ">=",
+      "expression": "coinValue * count >= thresholds.giftCoin",
+      "vectors": [
+        {
+          "coinValue": 5000,
+          "count": 1,
+          "giftCoin": 5000,
+          "qualified": true
+        },
+        {
+          "coinValue": 4999,
+          "count": 1,
+          "giftCoin": 5000,
+          "qualified": false
+        },
+        {
+          "coinValue": 2500,
+          "count": 2,
+          "giftCoin": 5000,
+          "qualified": true
+        }
+      ]
+    },
+    "ignoredCodes": [
+      "malformed",
+      "unknown-type",
+      "bad-actor",
+      "bad-metric-key"
+    ],
+    "actorFields": {
+      "required": [
+        "openId"
+      ],
+      "optional": [
+        "uid",
+        "nickname",
+        "face"
+      ]
+    },
+    "vectors": [
+      {
+        "name": "非对象",
+        "input": null,
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "事件必须是对象"
+        }
+      },
+      {
+        "name": "未知类型",
+        "input": {
+          "t": "event.nope"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "unknown-type",
+          "detail": "未知事件类型 event.nope"
+        }
+      },
+      {
+        "name": "缺 t",
+        "input": {
+          "actor": {
+            "openId": "x"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "unknown-type",
+          "detail": "未知事件类型 undefined"
+        }
+      },
+      {
+        "name": "actor 缺失（要求 actor 的型）",
+        "input": {
+          "t": "event.follow"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor 必须是对象"
+        }
+      },
+      {
+        "name": "actor 非对象",
+        "input": {
+          "t": "event.follow",
+          "actor": "x"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor 必须是对象"
+        }
+      },
+      {
+        "name": "actor 缺 openId",
+        "input": {
+          "t": "event.follow",
+          "actor": {
+            "uid": 1
+          }
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor.openId 必填（规范字段）"
+        }
+      },
+      {
+        "name": "openId 空串",
+        "input": {
+          "t": "event.follow",
+          "actor": {
+            "openId": ""
+          }
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor.openId 必填（规范字段）"
+        }
+      },
+      {
+        "name": "chat.raw 的 origin 缺省按 open",
+        "input": {
+          "t": "chat.raw",
+          "actor": {
+            "openId": "stub-openid-a5"
+          },
+          "text": "x"
+        },
+        "expect": {
+          "ok": true,
+          "event": {
+            "t": "chat.raw",
+            "actor": {
+              "openId": "stub-openid-a5"
+            },
+            "text": "x",
+            "origin": "open"
+          }
+        }
+      },
+      {
+        "name": "chat.raw 的 origin 非 unofficial 也按 open",
+        "input": {
+          "t": "chat.raw",
+          "actor": {
+            "openId": "stub-openid-a5"
+          },
+          "text": "x",
+          "origin": "whatever"
+        },
+        "expect": {
+          "ok": true,
+          "event": {
+            "t": "chat.raw",
+            "actor": {
+              "openId": "stub-openid-a5"
+            },
+            "text": "x",
+            "origin": "open"
+          }
+        }
+      },
+      {
+        "name": "metric.extended 的 key 不在三项表",
+        "input": {
+          "t": "metric.extended",
+          "key": "likes",
+          "value": 1
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-metric-key",
+          "detail": "extended key likes"
+        }
+      },
+      {
+        "name": "event.guard 可缺 months/text",
+        "input": {
+          "t": "event.guard",
+          "actor": {
+            "openId": "stub-openid-a1"
+          },
+          "tier": "舰长"
+        },
+        "expect": {
+          "ok": true,
+          "event": {
+            "t": "event.guard",
+            "actor": {
+              "openId": "stub-openid-a1"
+            },
+            "tier": "舰长"
+          }
+        }
+      },
+      {
+        "name": "gift 的 coinValue 非数",
+        "input": {
+          "t": "event.gift",
+          "actor": {
+            "openId": "stub-openid-a2"
+          },
+          "giftName": "小星星",
+          "coinValue": "5000",
+          "count": 1
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "coinValue/count"
+        }
+      },
+      {
+        "name": "event.guard 缺 actor",
+        "input": {
+          "t": "event.guard",
+          "tier": "总督",
+          "months": 2,
+          "text": "x"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor 必须是对象"
+        }
+      },
+      {
+        "name": "event.guard 缺 tier",
+        "input": {
+          "t": "event.guard",
+          "actor": {
+            "openId": "stub-openid-a1"
+          },
+          "months": 2,
+          "text": "x"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "tier"
+        }
+      },
+      {
+        "name": "event.gift 缺 actor",
+        "input": {
+          "t": "event.gift",
+          "giftName": "小星星",
+          "coinValue": 5000,
+          "count": 1
+        },
+        "expect": {
+          "ok": true,
+          "event": {
+            "t": "event.gift",
+            "giftName": "小星星",
+            "coinValue": 5000,
+            "count": 1
+          }
+        }
+      },
+      {
+        "name": "event.gift 缺 giftName",
+        "input": {
+          "t": "event.gift",
+          "actor": {
+            "openId": "stub-openid-a2"
+          },
+          "coinValue": 5000,
+          "count": 1
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "giftName"
+        }
+      },
+      {
+        "name": "event.gift 缺 coinValue",
+        "input": {
+          "t": "event.gift",
+          "actor": {
+            "openId": "stub-openid-a2"
+          },
+          "giftName": "小星星",
+          "count": 1
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "coinValue/count"
+        }
+      },
+      {
+        "name": "event.gift 缺 count",
+        "input": {
+          "t": "event.gift",
+          "actor": {
+            "openId": "stub-openid-a2"
+          },
+          "giftName": "小星星",
+          "coinValue": 5000
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "coinValue/count"
+        }
+      },
+      {
+        "name": "event.follow 缺 actor",
+        "input": {
+          "t": "event.follow"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor 必须是对象"
+        }
+      },
+      {
+        "name": "event.sc 缺 actor",
+        "input": {
+          "t": "event.sc",
+          "amount": 200,
+          "text": "上舰"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor 必须是对象"
+        }
+      },
+      {
+        "name": "event.sc 缺 amount",
+        "input": {
+          "t": "event.sc",
+          "actor": {
+            "openId": "stub-openid-a4"
+          },
+          "text": "上舰"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "amount/text"
+        }
+      },
+      {
+        "name": "event.sc 缺 text",
+        "input": {
+          "t": "event.sc",
+          "actor": {
+            "openId": "stub-openid-a4"
+          },
+          "amount": 200
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "amount/text"
+        }
+      },
+      {
+        "name": "chat.raw 缺 actor",
+        "input": {
+          "t": "chat.raw",
+          "text": "晚上好",
+          "origin": "unofficial"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor 必须是对象"
+        }
+      },
+      {
+        "name": "chat.raw 缺 text",
+        "input": {
+          "t": "chat.raw",
+          "actor": {
+            "openId": "stub-openid-a5"
+          },
+          "origin": "unofficial"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "text"
+        }
+      },
+      {
+        "name": "chat.cmd 缺 actor",
+        "input": {
+          "t": "chat.cmd",
+          "text": "/draw"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor 必须是对象"
+        }
+      },
+      {
+        "name": "chat.cmd 缺 text",
+        "input": {
+          "t": "chat.cmd",
+          "actor": {
+            "openId": "stub-openid-a6"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "text"
+        }
+      },
+      {
+        "name": "enter.note 缺 actor",
+        "input": {
+          "t": "enter.note"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor 必须是对象"
+        }
+      },
+      {
+        "name": "metric.like 缺 total",
+        "input": {
+          "t": "metric.like"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "total"
+        }
+      },
+      {
+        "name": "metric.live 缺 state",
+        "input": {
+          "t": "metric.live"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "state"
+        }
+      },
+      {
+        "name": "metric.extended 缺 key",
+        "input": {
+          "t": "metric.extended",
+          "value": 9
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-metric-key",
+          "detail": "extended key undefined"
+        }
+      },
+      {
+        "name": "metric.extended 缺 value",
+        "input": {
+          "t": "metric.extended",
+          "key": "watched"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "value"
+        }
+      },
+      {
+        "name": "pin.ask 缺 actor",
+        "input": {
+          "t": "pin.ask",
+          "text": "求翻牌",
+          "refId": "ask-cmd-1"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "bad-actor",
+          "detail": "actor 必须是对象"
+        }
+      },
+      {
+        "name": "pin.ask 缺 text",
+        "input": {
+          "t": "pin.ask",
+          "actor": {
+            "openId": "stub-openid-b1"
+          },
+          "refId": "ask-cmd-1"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "refId/text"
+        }
+      },
+      {
+        "name": "pin.ask 缺 refId",
+        "input": {
+          "t": "pin.ask",
+          "actor": {
+            "openId": "stub-openid-b1"
+          },
+          "text": "求翻牌"
+        },
+        "expect": {
+          "ok": false,
+          "ignored": "malformed",
+          "detail": "refId/text"
+        }
+      }
+    ],
+    "metricAccumulation": [
+      {
+        "t": "event.guard",
+        "payload": {
+          "actor": {
+            "openId": "stub-openid-a1"
+          },
+          "tier": "总督",
+          "months": 2,
+          "text": "x"
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": null,
+          "guardCount": 1,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        }
+      },
+      {
+        "t": "event.gift",
+        "payload": {
+          "actor": {
+            "openId": "stub-openid-a2"
+          },
+          "giftName": "小星星",
+          "coinValue": 5000,
+          "count": 1
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        }
+      },
+      {
+        "t": "event.follow",
+        "payload": {
+          "actor": {
+            "openId": "stub-openid-a3"
+          }
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": 1,
+          "watched": null,
+          "online": null,
+          "fans": null
+        }
+      },
+      {
+        "t": "event.sc",
+        "payload": {
+          "actor": {
+            "openId": "stub-openid-a4"
+          },
+          "amount": 200,
+          "text": "上舰"
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": 1,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        }
+      },
+      {
+        "t": "chat.raw",
+        "payload": {
+          "actor": {
+            "openId": "stub-openid-a5"
+          },
+          "text": "晚上好",
+          "origin": "unofficial"
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        }
+      },
+      {
+        "t": "chat.cmd",
+        "payload": {
+          "actor": {
+            "openId": "stub-openid-a6"
+          },
+          "text": "/draw"
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        }
+      },
+      {
+        "t": "enter.note",
+        "payload": {
+          "actor": {
+            "openId": "stub-openid-a7"
+          }
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        }
+      },
+      {
+        "t": "metric.like",
+        "payload": {
+          "total": 3
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": 3,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        }
+      },
+      {
+        "t": "metric.live",
+        "payload": {
+          "state": "started"
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        }
+      },
+      {
+        "t": "metric.extended",
+        "payload": {
+          "key": "watched",
+          "value": 9
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": 9,
+          "online": null,
+          "fans": null
+        }
+      },
+      {
+        "t": "pin.ask",
+        "payload": {
+          "actor": {
+            "openId": "stub-openid-b1"
+          },
+          "text": "求翻牌",
+          "refId": "ask-cmd-1"
+        },
+        "from": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": null,
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        },
+        "to": {
+          "likeTotal": null,
+          "guardCount": null,
+          "giftQualifiedCount": null,
+          "superChatCount": null,
+          "liveDuration": null,
+          "pinText": "求翻牌",
+          "followCount": null,
+          "watched": null,
+          "online": null,
+          "fans": null
+        }
+      }
+    ]
+  },
+  "metrics": {
+    "keys": [
+      "likeTotal",
+      "guardCount",
+      "giftQualifiedCount",
+      "superChatCount",
+      "liveDuration",
+      "pinText",
+      "followCount",
+      "watched",
+      "online",
+      "fans"
+    ],
+    "definitions": [
+      {
+        "key": "likeTotal",
+        "label": "点赞累计",
+        "officialType": "LIKE",
+        "enhancerType": null,
+        "enhancerOnly": false,
+        "defaultOn": true,
+        "layer": "overlay",
+        "emptyForm": "—",
+        "note": "官方长连累计值（REQ-9）"
+      },
+      {
+        "key": "guardCount",
+        "label": "上舰事件数",
+        "officialType": "GUARD",
+        "enhancerType": null,
+        "enhancerOnly": false,
+        "defaultOn": true,
+        "layer": "overlay",
+        "emptyForm": "—",
+        "note": "按事件计数"
+      },
+      {
+        "key": "giftQualifiedCount",
+        "label": "达标礼物数",
+        "officialType": "SEND_GIFT",
+        "enhancerType": null,
+        "enhancerOnly": false,
+        "defaultOn": true,
+        "layer": "overlay",
+        "emptyForm": "—",
+        "note": "按 thresholds.giftCoin 以 ≥ 过滤后计数（REQ-11）"
+      },
+      {
+        "key": "superChatCount",
+        "label": "Super Chat 数",
+        "officialType": "SUPER_CHAT",
+        "enhancerType": null,
+        "enhancerOnly": false,
+        "defaultOn": true,
+        "layer": "overlay",
+        "emptyForm": "—",
+        "note": "按事件计数"
+      },
+      {
+        "key": "liveDuration",
+        "label": "直播进行时长",
+        "officialType": "LIVE_START / LIVE_END",
+        "enhancerType": null,
+        "enhancerOnly": false,
+        "defaultOn": true,
+        "layer": "overlay",
+        "emptyForm": "—",
+        "note": "由 metric.live 状态推进（docs/02 §3.2）"
+      },
+      {
+        "key": "pinText",
+        "label": "翻牌提问文本",
+        "officialType": "LIVE_OPEN_PLATFORM_DM",
+        "enhancerType": null,
+        "enhancerOnly": false,
+        "defaultOn": false,
+        "layer": "overlay",
+        "emptyForm": "—",
+        "note": "默认关闭（DEC-65：HUD 只留六格图标指标）；置顶事件仍走 feed 的 pin 行；候选来源随模式而变，受限原因见 DEC-19"
+      },
+      {
+        "key": "followCount",
+        "label": "新关注",
+        "officialType": null,
+        "enhancerType": "ROOM_REAL_TIME_MESSAGE_UPDATE",
+        "enhancerOnly": false,
+        "defaultOn": true,
+        "layer": "overlay",
+        "emptyForm": "—",
+        "note": "官方类型清单中无关注事件；真实运行时 enhancer 关闭则该类型不产生（DEC-20）"
+      },
+      {
+        "key": "watched",
+        "label": "看过",
+        "officialType": null,
+        "enhancerType": "WATCHED_CHANGE",
+        "enhancerOnly": true,
+        "defaultOn": false,
+        "layer": "ops",
+        "emptyForm": "—",
+        "note": "仅非官方来源，默认关闭，且开启后也只在本机层显示（REQ-19）"
+      },
+      {
+        "key": "online",
+        "label": "在线",
+        "officialType": null,
+        "enhancerType": "ONLINE_RANK_COUNT",
+        "enhancerOnly": true,
+        "defaultOn": false,
+        "layer": "ops",
+        "emptyForm": "—",
+        "note": "有上限截断，即便开启也不是真在线数（DEC-10）"
+      },
+      {
+        "key": "fans",
+        "label": "粉丝数",
+        "officialType": null,
+        "enhancerType": "ROOM_REAL_TIME_MESSAGE_UPDATE",
+        "enhancerOnly": true,
+        "defaultOn": false,
+        "layer": "ops",
+        "emptyForm": "—",
+        "note": "仅非官方来源，默认关闭（REQ-19）"
+      }
+    ],
+    "overlayKeys": [
+      "likeTotal",
+      "guardCount",
+      "giftQualifiedCount",
+      "superChatCount",
+      "liveDuration",
+      "pinText",
+      "followCount"
+    ],
+    "enhancerOnlyKeys": [
+      "watched",
+      "online",
+      "fans"
+    ],
+    "overlayDefaultOrder": [
+      "likeTotal",
+      "guardCount",
+      "giftQualifiedCount",
+      "superChatCount",
+      "liveDuration",
+      "followCount"
+    ],
+    "overlayForbiddenKeys": [
+      "watched",
+      "online",
+      "fans"
+    ],
+    "derivation": {
+      "overlayKeys": "definitions.filter(layer === 'overlay').map(key)",
+      "enhancerOnlyKeys": "definitions.filter(enhancerOnly === true).map(key)",
+      "overlayDefaultOrder": "definitions.filter(layer === 'overlay' && defaultOn === true).map(key)",
+      "overlayForbiddenKeys": "keys.filter(k => !overlayKeys.includes(k))"
+    },
+    "officialMessageTypes": [
+      "LIVE_OPEN_PLATFORM_DM",
+      "SEND_GIFT",
+      "GUARD",
+      "SUPER_CHAT",
+      "LIKE",
+      "LIVE_ROOM_ENTER",
+      "LIVE_START",
+      "LIVE_END"
+    ],
+    "enhancerEventTypes": [
+      "WATCHED_CHANGE",
+      "ONLINE_RANK_COUNT",
+      "ROOM_REAL_TIME_MESSAGE_UPDATE"
+    ],
+    "definitionFields": [
+      "key",
+      "label",
+      "officialType",
+      "enhancerType",
+      "enhancerOnly",
+      "defaultOn",
+      "layer",
+      "emptyForm",
+      "note"
+    ]
+  },
+  "configFields": {
+    "rootOrder": [
+      "room",
+      "source",
+      "thresholds",
+      "audio",
+      "layout",
+      "feed",
+      "filter",
+      "transport",
+      "theme"
+    ],
+    "rows": [
+      {
+        "path": "room",
+        "kind": "object",
+        "doc": "房间标识：只存放指向密钥文件的引用名，真值不进仓库（REQ-1 / REQ-27 / DEC-1）",
+        "children": [
+          "idRef",
+          "codeRef"
+        ]
+      },
+      {
+        "path": "room.idRef",
+        "kind": "string",
+        "doc": "指向 secrets.local.json 中 rooms 表的键名；房间号本身不写在这里",
+        "example": "primary",
+        "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+        "patternHint": "引用名（小写字母开头的短名），不是房间号或身份码本身"
+      },
+      {
+        "path": "room.codeRef",
+        "kind": "string",
+        "doc": "指向 secrets.local.json 中 codes 表的键名；主播身份码本身不写在这里",
+        "example": "host",
+        "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+        "patternHint": "引用名（小写字母开头的短名），不是房间号或身份码本身"
+      },
+      {
+        "path": "source",
+        "kind": "object",
+        "doc": "数据源选择（REQ-20 / DEC-7）",
+        "children": [
+          "active",
+          "seed",
+          "enhancer"
+        ]
+      },
+      {
+        "path": "source.active",
+        "kind": "string",
+        "doc": "当前数据源：stub=桩（v1 默认与验收路径）、open=官方通道、enhancer=非官方增强",
+        "example": "stub",
+        "enum": [
+          "stub",
+          "open",
+          "enhancer"
+        ]
+      },
+      {
+        "path": "source.seed",
+        "kind": "integer",
+        "doc": "桩源种子；同种子必须逐条重放出同一序列（REQ-25）",
+        "example": 0,
+        "min": 0,
+        "max": "1e9"
+      },
+      {
+        "path": "source.enhancer",
+        "kind": "object",
+        "doc": "非官方增强开关（REQ-19 / DEC-11）",
+        "children": [
+          "enabled",
+          "ackRisk"
+        ]
+      },
+      {
+        "path": "source.enhancer.enabled",
+        "kind": "boolean",
+        "doc": "是否允许建立非官方连接；出厂默认 false",
+        "example": false
+      },
+      {
+        "path": "source.enhancer.ackRisk",
+        "kind": "boolean",
+        "doc": "是否已确认非公开接口的法律与存续风险；与 enabled 同时为 true 才连接（摩擦设计）",
+        "example": false
+      },
+      {
+        "path": "thresholds",
+        "kind": "object",
+        "doc": "上屏阈值（REQ-11）",
+        "children": [
+          "giftCoin"
+        ]
+      },
+      {
+        "path": "thresholds.giftCoin",
+        "kind": "integer",
+        "doc": "礼物金瓜子阈值，价值 ≥ 该值才进入观众可见层；改后即时生效不需重启",
+        "example": 5000,
+        "min": 1,
+        "max": "1e7"
+      },
+      {
+        "path": "audio",
+        "kind": "object",
+        "doc": "本机提示音（REQ-18 / DEC-13）；只在本机层播放，不进推流音轨",
+        "children": [
+          "volume",
+          "enabled"
+        ]
+      },
+      {
+        "path": "audio.volume",
+        "kind": "number",
+        "doc": "提示音音量，0 为完全静音",
+        "example": 0.4,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "path": "audio.enabled",
+        "kind": "boolean",
+        "doc": "提示音总开关",
+        "example": true
+      },
+      {
+        "path": "layout",
+        "kind": "object",
+        "doc": "画布与安全区（REQ-5 / REQ-6 / DEC-4）",
+        "children": [
+          "canvas",
+          "safeInset",
+          "slots"
+        ]
+      },
+      {
+        "path": "layout.canvas",
+        "kind": "string",
+        "doc": "画布规格；v1 只有横屏 16:9，不做竖屏（REQ-7）",
+        "example": "1920x1080",
+        "const": "1920x1080"
+      },
+      {
+        "path": "layout.safeInset",
+        "kind": "number",
+        "doc": "内容安全区内缩比例；固定 0.05（1920×1080 下左右各 96px、上下各 54px）",
+        "example": 0.05,
+        "const": 0.05
+      },
+      {
+        "path": "layout.slots",
+        "kind": "slots",
+        "doc": "槽位覆写表，键取自 frame / title / metrics / feed / figure / status；值是 {x,y,w,h,z} 的任意子集，缺省沿用令牌组合值。信息槽覆写后仍必须落在 HUD 内容包络内（DEC-69：外框内侧 40px），frame 不越画布",
+        "example": {
+          "sidebar": {
+            "x": 0,
+            "y": 0
+          },
+          "title": {
+            "x": 1700,
+            "y": 900,
+            "w": 400,
+            "h": 300
+          }
+        }
+      },
+      {
+        "path": "feed",
+        "kind": "object",
+        "doc": "事件流容量（REQ-10 / REQ-16）",
+        "children": [
+          "maxItems",
+          "opsBuffer"
+        ]
+      },
+      {
+        "path": "feed.maxItems",
+        "kind": "integer",
+        "doc": "观众可见层事件流的滚动窗口条数",
+        "example": 8,
+        "min": 1,
+        "max": 64
+      },
+      {
+        "path": "feed.opsBuffer",
+        "kind": "integer",
+        "doc": "本机层弹幕缓冲上限，超出丢弃最旧",
+        "example": 200,
+        "min": 20,
+        "max": 5000
+      },
+      {
+        "path": "filter",
+        "kind": "object",
+        "doc": "不上屏名单（REQ-17）；文件本身是 gitignore 的本机文件",
+        "children": [
+          "path"
+        ]
+      },
+      {
+        "path": "filter.path",
+        "kind": "string",
+        "doc": "名单文件路径（相对 config/），每行一条规则、支持 # 注释、热加载",
+        "example": "danmaku-filter.local.txt",
+        "pattern": "^[A-Za-z0-9._/-]{1,120}\\.txt$",
+        "patternHint": "以 .txt 结尾的相对路径，例如 danmaku-filter.local.txt"
+      },
+      {
+        "path": "transport",
+        "kind": "object",
+        "doc": "传输端点（DEC-18 / DEC-23）；联调地址由配置注入而不是代码常量（REQ-30）",
+        "children": [
+          "gateway",
+          "devServer"
+        ]
+      },
+      {
+        "path": "transport.gateway",
+        "kind": "string",
+        "doc": "网关本地 WebSocket 地址；只允许环回地址，绝不公网暴露（REQ-21）",
+        "example": "ws://127.0.0.1:5310",
+        "pattern": "^ws://127\\.0\\.0\\.1:[0-9]{2,5}$",
+        "patternHint": "ws://127.0.0.1:<port>"
+      },
+      {
+        "path": "transport.devServer",
+        "kind": "string",
+        "doc": "overlay 开发服务地址；直播姬「素材 → 浏览器」填这个值（docs/02 §1）",
+        "example": "http://127.0.0.1:5173",
+        "pattern": "^http://127\\.0\\.0\\.1:[0-9]{2,5}$",
+        "patternHint": "http://127.0.0.1:<port>"
+      },
+      {
+        "path": "theme",
+        "kind": "theme",
+        "doc": "版式模板 + 风格主题（DEC-61～DEC-64）：template 选版式，style 选六套预设之一，overrides 再逐项覆盖色值/圆角/线宽/字体/背景/立绘/分区开关/文案；由主题编辑器写入",
+        "example": {
+          "template": "cyber",
+          "style": "cyber"
+        }
+      }
+    ],
+    "leafKinds": [
+      "string",
+      "integer",
+      "number",
+      "boolean",
+      "object",
+      "slots",
+      "theme"
+    ],
+    "issueCodes": [
+      "missing",
+      "type",
+      "const",
+      "enum",
+      "min",
+      "max",
+      "pattern",
+      "unknown-key",
+      "out-of-safe-area",
+      "conflict"
+    ],
+    "docKeys": [
+      "_readme",
+      "_doc"
+    ],
+    "slotNames": [
+      "frame",
+      "title",
+      "metrics",
+      "feed",
+      "figure",
+      "status"
+    ],
+    "slotCoords": [
+      "x",
+      "y",
+      "w",
+      "h",
+      "z"
+    ],
+    "defaultSlotZ": {
+      "frame": 0,
+      "title": 2,
+      "metrics": 3,
+      "feed": 4,
+      "figure": 1,
+      "status": 5
+    },
+    "checkOrder": {
+      "root": [
+        "非对象即返回（不再往下走）",
+        "逐组 walk",
+        "根未知字段",
+        "跨字段 conflict（仅在前面零 issue 时才跑）"
+      ],
+      "object": [
+        "非对象判 type",
+        "缺子字段判 missing",
+        "递归 walk",
+        "未知键判 unknown-key"
+      ],
+      "string": [
+        "type",
+        "const",
+        "enum",
+        "pattern"
+      ],
+      "number": [
+        "type/有限数",
+        "integer 整数性",
+        "const",
+        "min",
+        "max"
+      ],
+      "boolean": [
+        "type",
+        "const"
+      ],
+      "slots": [
+        "非对象判 type",
+        "槽名越界 unknown-key",
+        "坐标名越界 unknown-key",
+        "坐标类型",
+        "包围盒越界 out-of-safe-area"
+      ]
+    },
+    "conflict": {
+      "path": "source.enhancer.ackRisk",
+      "code": "conflict",
+      "when": "source.active === 'enhancer' && !(enhancer.enabled && enhancer.ackRisk)",
+      "onlyAfterCleanLeafChecks": true
+    },
+    "vectors": [
+      {
+        "name": "示例配置本身必须通过",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "stub",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": 5000
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {}
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          }
+        },
+        "expect": {
+          "ok": true,
+          "issues": []
+        }
+      },
+      {
+        "name": "根不是对象",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "stub",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": 5000
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {}
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          },
+          "length": 0
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "length",
+              "code": "unknown-key"
+            }
+          ]
+        }
+      },
+      {
+        "name": "整份缺失（逐条 missing）",
+        "input": {},
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "room",
+              "code": "missing"
+            },
+            {
+              "path": "source",
+              "code": "missing"
+            },
+            {
+              "path": "thresholds",
+              "code": "missing"
+            },
+            {
+              "path": "audio",
+              "code": "missing"
+            },
+            {
+              "path": "layout",
+              "code": "missing"
+            },
+            {
+              "path": "feed",
+              "code": "missing"
+            },
+            {
+              "path": "filter",
+              "code": "missing"
+            },
+            {
+              "path": "transport",
+              "code": "missing"
+            },
+            {
+              "path": "theme",
+              "code": "missing"
+            }
+          ]
+        }
+      },
+      {
+        "name": "根未知字段",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "stub",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": 5000
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {}
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          },
+          "bogus": 1
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "bogus",
+              "code": "unknown-key"
+            }
+          ]
+        }
+      },
+      {
+        "name": "组内未知字段",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "stub",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": 5000
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true,
+            "loudness": 1
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {}
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "audio.loudness",
+              "code": "unknown-key"
+            }
+          ]
+        }
+      },
+      {
+        "name": "类型不符（integer 收到字符串）",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "stub",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": "5000"
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {}
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "thresholds.giftCoin",
+              "code": "type"
+            }
+          ]
+        }
+      },
+      {
+        "name": "min 越界",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "stub",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": -1
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {}
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "thresholds.giftCoin",
+              "code": "min"
+            }
+          ]
+        }
+      },
+      {
+        "name": "enum 之外",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "official",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": 5000
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {}
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "source.active",
+              "code": "enum"
+            }
+          ]
+        }
+      },
+      {
+        "name": "pattern 不符（引用名写成房间号形制）",
+        "input": {
+          "room": {
+            "idRef": "12345",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "stub",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": 5000
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {}
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "room.idRef",
+              "code": "pattern"
+            }
+          ]
+        }
+      },
+      {
+        "name": "槽位名越界",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "stub",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": 5000
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {
+              "sidebar": {
+                "x": 0,
+                "y": 0
+              }
+            }
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "layout.slots.sidebar",
+              "code": "unknown-key"
+            }
+          ]
+        }
+      },
+      {
+        "name": "槽位坐标名越界",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "stub",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": 5000
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {
+              "sidebar": {
+                "x": 0,
+                "y": 0
+              },
+              "title": {
+                "x": 0,
+                "y": 0,
+                "w": 400,
+                "h": 120,
+                "r": 10
+              }
+            }
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "layout.slots.sidebar",
+              "code": "unknown-key"
+            },
+            {
+              "path": "layout.slots.title.r",
+              "code": "unknown-key"
+            },
+            {
+              "path": "layout.slots.title",
+              "code": "out-of-safe-area"
+            }
+          ]
+        }
+      },
+      {
+        "name": "槽位包围盒越出内容包络",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "stub",
+            "seed": 0,
+            "enhancer": {
+              "enabled": false,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": 5000
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {
+              "sidebar": {
+                "x": 0,
+                "y": 0
+              },
+              "title": {
+                "x": 1700,
+                "y": 900,
+                "w": 400,
+                "h": 300
+              }
+            }
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "layout.slots.sidebar",
+              "code": "unknown-key"
+            },
+            {
+              "path": "layout.slots.title",
+              "code": "out-of-safe-area"
+            }
+          ]
+        }
+      },
+      {
+        "name": "唯一那条跨字段冲突",
+        "input": {
+          "room": {
+            "idRef": "primary",
+            "codeRef": "host"
+          },
+          "source": {
+            "active": "enhancer",
+            "seed": 0,
+            "enhancer": {
+              "enabled": true,
+              "ackRisk": false
+            }
+          },
+          "thresholds": {
+            "giftCoin": 5000
+          },
+          "audio": {
+            "volume": 0.4,
+            "enabled": true
+          },
+          "layout": {
+            "canvas": "1920x1080",
+            "safeInset": 0.05,
+            "slots": {
+              "sidebar": {
+                "x": 0,
+                "y": 0
+              },
+              "title": {
+                "x": 1700,
+                "y": 900,
+                "w": 400,
+                "h": 300
+              }
+            }
+          },
+          "feed": {
+            "maxItems": 8,
+            "opsBuffer": 200
+          },
+          "filter": {
+            "path": "danmaku-filter.local.txt"
+          },
+          "transport": {
+            "gateway": "ws://127.0.0.1:5310",
+            "devServer": "http://127.0.0.1:5173"
+          },
+          "theme": {
+            "template": "cyber",
+            "style": "cyber"
+          }
+        },
+        "expect": {
+          "ok": false,
+          "issues": [
+            {
+              "path": "layout.slots.sidebar",
+              "code": "unknown-key"
+            },
+            {
+              "path": "layout.slots.title",
+              "code": "out-of-safe-area"
+            }
+          ]
+        }
+      }
+    ],
+    "jsonSchemaTopKeys": [
+      "$schema",
+      "$id",
+      "title",
+      "description",
+      "type",
+      "required",
+      "additionalProperties",
+      "properties"
+    ]
+  },
+  "ports": {
+    "defaults": {
+      "gateway": 5310,
+      "devServer": 5173
+    },
+    "loopbackHost": "127.0.0.1",
+    "wsUrlTemplate": "ws://127.0.0.1:{port}",
+    "devUrlTemplate": "http://127.0.0.1:{port}",
+    "range": {
+      "min": 1,
+      "max": 65535,
+      "integerOnly": true,
+      "digitsOnly": true
+    },
+    "singleSourceNote": "端口表只允许 packages/shared/src/ports.ts 一处；Go 侧 internal/contract/ports.go 与本件是它的两份对账，不是副本"
+  },
+  "launchers": {
+    "names": [
+      "lh-gateway",
+      "lh-dev",
+      "lh-stop",
+      "lh-doctor"
+    ],
+    "buildTargets": [
+      "lh-gateway"
+    ],
+    "outputDir": "dist/gateway",
+    "platformSuffix": {
+      "win32": ".exe",
+      "posix": ""
+    },
+    "artifactRel": {
+      "win32": [
+        "dist/gateway/lh-gateway.exe",
+        "dist/gateway/lh-dev.exe",
+        "dist/gateway/lh-stop.exe",
+        "dist/gateway/lh-doctor.exe"
+      ],
+      "posix": [
+        "dist/gateway/lh-gateway",
+        "dist/gateway/lh-dev",
+        "dist/gateway/lh-stop",
+        "dist/gateway/lh-doctor"
+      ]
+    },
+    "soleOwnerOfArtifactPath": "scripts/lib/go.mjs（唯一入口 node scripts/build-go.mjs）",
+    "gatewayFlags": [
+      "--serve",
+      "--host",
+      "--port",
+      "--loose-port",
+      "--source",
+      "--seed",
+      "--pace",
+      "--heartbeat",
+      "--json"
+    ],
+    "devFlags": {
+      "value": [
+        "--port",
+        "--dev-port",
+        "--gateway-port",
+        "--source"
+      ],
+      "bool": [
+        "--no-gateway",
+        "--help",
+        "-h"
+      ],
+      "portAlias": {
+        "--port": "--dev-port"
+      },
+      "sourceValues": [
+        "stub",
+        "open",
+        "enhancer"
+      ]
+    },
+    "stopFlags": [
+      "--help",
+      "-h"
+    ],
+    "doctorFlags": [],
+    "rejections": [
+      {
+        "argv": [
+          "5174"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不接受位置参数"
+        }
+      },
+      {
+        "argv": [
+          "--dev-port",
+          "5174",
+          "5311"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不接受位置参数"
+        }
+      },
+      {
+        "argv": [
+          "--nope",
+          "1"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不认识旗标"
+        }
+      },
+      {
+        "argv": [
+          "--dev-port"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "缺值"
+        }
+      },
+      {
+        "argv": [
+          "--gateway-port",
+          "-1"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "缺值"
+        }
+      },
+      {
+        "argv": [
+          "--host",
+          "0.0.0.0"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不接受 --host"
+        }
+      },
+      {
+        "argv": [
+          "--host=0.0.0.0"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不接受 --host"
+        }
+      },
+      {
+        "argv": [
+          "--source",
+          "official"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "只认 stub / open / enhancer"
+        }
+      },
+      {
+        "argv": [
+          "--dev-port",
+          "abc"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "纯数字端口"
+        }
+      },
+      {
+        "argv": [
+          "--dev-port",
+          "0"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "越界"
+        }
+      },
+      {
+        "argv": [
+          "--dev-port",
+          "70000"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "越界"
+        }
+      },
+      {
+        "argv": [
+          "--dev-port",
+          "5174",
+          "--gateway-port",
+          "5174"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不能同值"
+        }
+      }
+    ],
+    "splitArgsProjection": {
+      "unsetTo": null,
+      "dropKeys": [
+        "seen"
+      ]
+    },
+    "acceptVectors": [
+      {
+        "argv": [],
+        "expect": {
+          "devPort": null,
+          "gatewayPort": null,
+          "source": null,
+          "noGateway": false,
+          "help": false
+        }
+      },
+      {
+        "argv": [
+          "--port",
+          "5199"
+        ],
+        "expect": {
+          "devPort": 5199,
+          "gatewayPort": null,
+          "source": null,
+          "noGateway": false,
+          "help": false
+        }
+      },
+      {
+        "argv": [
+          "--gateway-port",
+          "5311",
+          "--source",
+          "stub"
+        ],
+        "expect": {
+          "devPort": null,
+          "gatewayPort": 5311,
+          "source": "stub",
+          "noGateway": false,
+          "help": false
+        }
+      }
+    ],
+    "gatewayServeArgs": {
+      "empty": [
+        "--serve"
+      ],
+      "withPort": [
+        "--serve",
+        "--port",
+        "9"
+      ],
+      "note": "不覆盖端口时只给 --serve，不许塞 --port undefined"
+    },
+    "viteServeArgs": [
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "9",
+      "--strictPort"
+    ],
+    "ledger": {
+      "pathTemplate": "{tmp}/live-layout-dev/state.json",
+      "relativePath": "live-layout-dev/state.json",
+      "topKeys": [
+        "version",
+        "host",
+        "startedAt",
+        "root",
+        "procs"
+      ],
+      "procKeys": [
+        "kind",
+        "pid",
+        "port",
+        "fingerprint"
+      ],
+      "kinds": [
+        "gateway",
+        "overlay"
+      ],
+      "commandSource": "按 pid 现查进程命令行，不在账本里",
+      "derivedFrom": "scripts/lib/dev.mjs 的 devStatePath + scripts/dev.mjs 的 recordState"
+    },
+    "pidFingerprint": {
+      "gateway": "dist/gateway/main.js",
+      "overlay": "vite",
+      "afterSwitch": "网关那一枚必须换成 Go 产物名（§9.6 项 1），扩展名轴要一起归一"
+    },
+    "fingerprintNormalization": {
+      "slashes": "反斜杠 → 正斜杠",
+      "case": "转小写",
+      "match": "包含（不是相等）",
+      "emptyFingerprint": "判不匹配：宁可不动手",
+      "vectors": [
+        {
+          "command": "D:\\repo\\dist\\gateway\\main.js --serve",
+          "expect": true
+        },
+        {
+          "command": "node /repo/dist/gateway/other.js",
+          "expect": false
+        }
+      ]
+    },
+    "envKeys": {
+      "gatewayPort": "LH_GATEWAY_PORT",
+      "gatewayGlobal": "__LH_GATEWAY__",
+      "forbiddenSwitch": [
+        "LH_GATEWAY_DISABLED"
+      ],
+      "forbiddenNote": "注入位不许有「关掉网关」的开关：那条口子会让 gateway-inject 的判据变成可选"
+    },
+    "overlayEntries": [
+      {
+        "key": "index",
+        "file": "index.html"
+      },
+      {
+        "key": "probe",
+        "file": "probe.html"
+      },
+      {
+        "key": "ops",
+        "file": "ops.html"
+      },
+      {
+        "key": "preview",
+        "file": "preview.html"
+      },
+      {
+        "key": "editor",
+        "file": "editor.html"
+      }
+    ],
+    "entryRoles": [
+      {
+        "file": "index.html",
+        "role": "观众可见层画面"
+      },
+      {
+        "file": "probe.html",
+        "role": "B-1 alpha 探针"
+      },
+      {
+        "file": "ops.html",
+        "role": "本机运营面"
+      },
+      {
+        "file": "preview.html",
+        "role": "主题实时预览（编辑器 iframe / 独立打开）"
+      },
+      {
+        "file": "editor.html",
+        "role": "主题编辑器（所见即所得）"
+      }
+    ],
+    "entryCountFloor": 4
+  },
+  "transport": {
+    "paths": {
+      "ws": "/ws",
+      "status": "/status",
+      "statusStream": "/status/stream",
+      "logsExport": "/logs/export",
+      "index": [
+        "/",
+        "/index.html"
+      ]
+    },
+    "http": {
+      "allowedMethods": [
+        "GET",
+        "HEAD"
+      ],
+      "rejections": [
+        {
+          "status": 403,
+          "error": "loopback-only",
+          "when": "对端不是环回地址"
+        },
+        {
+          "status": 405,
+          "error": "method-not-allowed",
+          "when": "方法不是 GET / HEAD"
+        },
+        {
+          "status": 404,
+          "error": "not-found",
+          "when": "路径不在上表"
+        }
+      ],
+      "notFoundKnown": [
+        "/",
+        "/status",
+        "/status/stream",
+        "/logs/export",
+        "/ws (websocket)"
+      ],
+      "orderNote": "先拒非环回（403），再判方法（405）——顺序反了会把非环回的 POST 报成 405",
+      "sse": {
+        "event": "status",
+        "minIntervalMs": 1000,
+        "intervalRule": "max(1000, heartbeatMs)"
+      }
+    },
+    "statusShape": {
+      "top": [
+        "ok",
+        "ts",
+        "uptimeMs",
+        "contract",
+        "bind",
+        "source",
+        "transport",
+        "heartbeat",
+        "hub",
+        "config",
+        "bootstrap",
+        "filter",
+        "rundown",
+        "logs",
+        "redaction"
+      ],
+      "bind": [
+        "host",
+        "port",
+        "wsUrl",
+        "statusUrl",
+        "loopbackOnly",
+        "note"
+      ],
+      "heartbeat": [
+        "intervalMs",
+        "pongTimeoutMs",
+        "lastBeatTs",
+        "heartbeatsSent",
+        "terminatedStale"
+      ],
+      "filter": [
+        "exists",
+        "rules",
+        "skipped",
+        "parseErrors",
+        "loadedTs",
+        "detail"
+      ],
+      "rundown": [
+        "items",
+        "rev",
+        "savedTs",
+        "detail"
+      ],
+      "redaction": [
+        "checked",
+        "leaks",
+        "note"
+      ],
+      "bindPortSource": "bind.port 报**请求端口**，configOrigins 按实际端口算（两侧同形制）"
+    },
+    "budgets": {
+      "heartbeatMs": 20000,
+      "pongTimeoutMs": 10000,
+      "maxPayload": {
+        "KiB": 256,
+        "assert": "实现值 = KiB * 1024（单帧上限）"
+      },
+      "connectionsPerView": 1,
+      "undeclaredConnections": 2,
+      "logRingLines": 200,
+      "logRingFloor": 8,
+      "hubRingCapacity": 500,
+      "hubRingFloor": 20,
+      "hubRingZeroValue": {
+        "ts": 20,
+        "go": 500
+      },
+      "closeFallbackMs": 200,
+      "redactMaxDepth": 6
+    },
+    "closeCodes": {
+      "normal": 1000,
+      "goingAway": 1001,
+      "protocolError": 1002,
+      "policy": 1008,
+      "tooLarge": 1009
+    },
+    "closeReasons": {
+      "shutdown": "gateway-shutdown",
+      "budget": "connection-budget",
+      "heartbeat": "heartbeat-timeout",
+      "payload": "max-payload",
+      "protocol": "protocol-error",
+      "unannouncedView": "unannounced"
+    },
+    "startFailureCodes": [
+      "bind-rejected",
+      "port-in-use",
+      "listen-failed"
+    ],
+    "loopbackOnlyNote": "本端点只绑 127.0.0.1；非环回对端一律拒绝（docs/04 AC-A-23 / AC-A-28）",
+    "origin": {
+      "rules": [
+        "无 Origin 头 ⇒ 放行：那是非浏览器客户端（ws 脚本、CLI），本机进程本来就有本机权限",
+        "带 Origin ⇒ 必须逐字命中 configWriteOrigins(port, host) 名单，否则 config.apply 被拒",
+        "名单 = 静态成员（本机 Vite 源）+ 现算的网关同源；同源两处写法（`::1` 与 `[::1]`）必须产出同一个源"
+      ],
+      "enforcement": "frame-level",
+      "gatewayOriginTemplate": "http://{host}:{port}",
+      "ipv6HostRule": "先剥方括号，含冒号则重新包裹",
+      "staticOrigins": [
+        "http://127.0.0.1:5173"
+      ],
+      "evaluatedAgainst": {
+        "port": 5310,
+        "host": "127.0.0.1"
+      },
+      "sameOriginInvariant": [
+        {
+          "host": "::1",
+          "expectSameAs": "[::1]",
+          "expectTemplate": "http://[::1]:{port}"
+        },
+        {
+          "host": "127.0.0.1",
+          "expectSameAs": "127.0.0.1",
+          "expectTemplate": "http://127.0.0.1:{port}"
+        }
+      ],
+      "vectors": [
+        {
+          "origin": null,
+          "expect": true,
+          "why": "非浏览器客户端（ws 脚本 / CLI 不带 Origin 头）"
+        },
+        {
+          "origin": "http://127.0.0.1:5173",
+          "expect": true,
+          "why": "静态成员：本机 Vite 源"
+        },
+        {
+          "origin": "http://localhost:5173",
+          "expect": false,
+          "why": "localhost 要看 hosts 文件，不认（与 isLoopbackHost 同口径）"
+        },
+        {
+          "origin": "http://127.0.0.1:9",
+          "expect": false,
+          "why": "既不是 Vite 源也不是本进程网关源"
+        },
+        {
+          "origin": "http://127.0.0.1:5310",
+          "expect": true,
+          "why": "网关同源（按端口现算那一枚）"
+        }
+      ]
+    },
+    "logShape": {
+      "format": "ndjson",
+      "fixedKeys": [
+        "level",
+        "ts",
+        "layer",
+        "msg",
+        "fields"
+      ],
+      "keyOrderNote": "业务字段先铺，level / ts / layer / msg 后写（两侧的 Serialize 同形制）",
+      "levels": [
+        "debug",
+        "info",
+        "warn",
+        "error"
+      ],
+      "levelRank": {
+        "debug": 10,
+        "info": 20,
+        "warn": 30,
+        "error": 40
+      },
+      "defaultLevel": "info",
+      "layers": [
+        "config",
+        "bind",
+        "transport.ws",
+        "transport.http",
+        "source.stub",
+        "hub",
+        "pin",
+        "rundown",
+        "filter",
+        "theme",
+        "redact",
+        "gateway"
+      ],
+      "layerCount": 12,
+      "redactionBeforeRing": true
+    }
+  },
+  "persist": {
+    "files": {
+      "configFile": "overlay.config.local.json",
+      "secretsFile": "secrets.local.json",
+      "filterFile": "danmaku-filter.local.txt",
+      "rundownFile": "rundown.local.json",
+      "dirs": {
+        "config": "config",
+        "data": "data"
+      },
+      "namingRule": "本机可写的东西一律带 `.local.` 词段，`.gitignore` 已有的四条覆盖它们（DEC-51 的边界）"
+    },
+    "backup": {
+      "suffix": ".local.bak",
+      "template": "{stem}.local.bak",
+      "replacePattern": "\\.local\\.[A-Za-z0-9]{1,8}$",
+      "vectors": [
+        {
+          "file": "rundown.local.json",
+          "expect": "rundown.local.bak"
+        },
+        {
+          "file": "a.local.jsonc",
+          "expect": "a.local.bak"
+        },
+        {
+          "file": "notes.txt",
+          "expect": "notes.txt.local.bak"
+        },
+        {
+          "file": "rundown.local.bak",
+          "expect": "rundown.local.bak",
+          "note": "幂等：副本名自己再进一次原样返回"
+        },
+        {
+          "file": "x.local.toolongext",
+          "expect": "x.local.toolongext.local.bak",
+          "note": "扩展名超过 8 位不进替换分支"
+        }
+      ],
+      "copyNotMove": "替换前**复制**成副本：让「副本已写成、改名前崩溃」这一窗口里目标仍可读"
+    },
+    "temp": {
+      "template": ".{pid}-{seq}.writing.local.{ext}",
+      "extRule": "取最后一个点分扩展名（1–8 位），无扩展名退到 bak",
+      "note": "点开头 ⇒ 同目录里的隐藏文件，`*.local.*` 不进 git"
+    },
+    "limits": {
+      "rundownMaxItems": 200,
+      "rundownTextMaxChars": 200,
+      "rundownMaxBytes": {
+        "KiB": 64,
+        "assert": "实现值 = KiB * 1024（整份当日计划）"
+      },
+      "filterLineMaxChars": 120,
+      "filterFileMaxBytes": {
+        "KiB": 256,
+        "assert": "实现值 = KiB * 1024（名单文件整体）"
+      },
+      "singleSourceNote": "上界只允许一处定义（TS 的 PERSIST_LIMITS / Go 的 PersistLimits）"
+    },
+    "reasonCodes": {
+      "atomicWrite": [
+        "dir-unavailable",
+        "backup-failed",
+        "write-failed",
+        "replace-failed"
+      ],
+      "rundown": [
+        "rev-shape",
+        "items-shape",
+        "item-shape",
+        "time-format",
+        "too-many-items",
+        "doc-too-large",
+        "rev-conflict",
+        "dir-unavailable",
+        "backup-failed",
+        "write-failed",
+        "replace-failed"
+      ],
+      "filterAppend": [
+        "line-shape",
+        "line-empty",
+        "line-chars",
+        "line-too-long",
+        "path-outside",
+        "read-failed",
+        "file-too-large",
+        "dir-unavailable",
+        "backup-failed",
+        "write-failed",
+        "replace-failed"
+      ],
+      "confinement": [
+        "outside-config-dir",
+        "no-anchor"
+      ],
+      "filterParse": [
+        "control-char",
+        "too-long"
+      ],
+      "note": "reasonCode 是线上字段（状态端点与回执帧都带），逐值对齐；`detail` 属文案轴"
+    },
+    "behaviors": [
+      "缺文件不是错误：空文档 + exists=false（REQ-27 的「失败是状态，不是异常」）",
+      "形状不符的整份文档退化为空文档，绝不抛",
+      "追加行前先读原文（保留换行形制），写完原子替换",
+      "限域两层缺一层都不闭合：形状（pattern）+ 解析落点（lexical / realpath）"
+    ]
+  },
+  "redact": {
+    "mark": "[redacted]",
+    "maskForms": [
+      "missing",
+      "placeholder",
+      "set(len=N)",
+      "[redacted]",
+      "[masked]"
+    ],
+    "maskVectors": [
+      {
+        "args": [],
+        "expect": "missing",
+        "note": "未给参数（undefined 轴）"
+      },
+      {
+        "args": [
+          null
+        ],
+        "expect": "placeholder"
+      },
+      {
+        "args": [
+          ""
+        ],
+        "expect": "placeholder"
+      },
+      {
+        "args": [
+          [
+            "  "
+          ]
+        ],
+        "expect": "placeholder",
+        "note": "纯空白按未填处理"
+      },
+      {
+        "args": [
+          [
+            "abc"
+          ]
+        ],
+        "expect": "set(len=3)"
+      },
+      {
+        "args": [
+          [
+            "x"
+          ]
+        ],
+        "expect": "set(len=1)",
+        "note": "长度按原值算，不是按掩码后算"
+      },
+      {
+        "args": [
+          true
+        ],
+        "expect": "placeholder",
+        "note": "非字符串不猜长度（isPlaceholderValue 兜住一切非串）"
+      },
+      {
+        "args": [
+          "placeholder"
+        ],
+        "expect": "placeholder",
+        "note": "已掩码的值幂等"
+      },
+      {
+        "args": [
+          [
+            "ab12cd34",
+            "ef56gh78",
+            "ij90kl12",
+            "mn34op56"
+          ]
+        ],
+        "expect": "set(len=32)",
+        "note": "真凭据形制：分段存进件里，消费侧 join 后长度才是原值长度"
+      }
+    ],
+    "keyNames": {
+      "exact": [
+        "code",
+        "codevalue",
+        "roomid",
+        "room_id",
+        "room_no",
+        "secret",
+        "token",
+        "cookie",
+        "sessdata",
+        "buvid",
+        "buvid3",
+        "buvid4",
+        "bili_jct",
+        "dsid",
+        "password",
+        "passwd",
+        "pwd",
+        "authorization",
+        "auth",
+        "signature",
+        "wbi"
+      ],
+      "benignExact": [
+        "codeRef",
+        "reasonCode",
+        "refId",
+        "state",
+        "view"
+      ],
+      "partialSamples": [
+        "identity_code",
+        "identityCode",
+        "房间号",
+        "身份码",
+        "access_key",
+        "accessKey",
+        "access_secret",
+        "app_key",
+        "client_secret",
+        "api_key",
+        "private_key",
+        "session_token",
+        "session_id",
+        "refresh_token",
+        "csrf",
+        "xsrf",
+        "set_cookie",
+        "cookie_value",
+        "nickname_cipher",
+        "sign_key",
+        "my_token",
+        "my_secret",
+        "password2",
+        "credential"
+      ],
+      "benignPartialSamples": [
+        "nickname",
+        "viewerNick",
+        "faceUrl",
+        "tokenCount",
+        "codepoint",
+        "bearer"
+      ],
+      "caseRule": "比较前转小写并剥首尾下划线 / 连字符；空名判 false"
+    },
+    "benignNumbers": {
+      "exact": [
+        "seed",
+        "port",
+        "statusport",
+        "wsport",
+        "httpport",
+        "v",
+        "view",
+        "version",
+        "envelopeversion",
+        "seq",
+        "busseq",
+        "ordinal",
+        "index",
+        "count",
+        "n",
+        "len",
+        "length",
+        "rules",
+        "rulecount",
+        "portused"
+      ],
+      "suffixes": [
+        "ms",
+        "sec",
+        "secs",
+        "seconds",
+        "minutes",
+        "bytes",
+        "kb",
+        "mb",
+        "count",
+        "counts",
+        "num",
+        "nums",
+        "total",
+        "totals",
+        "port",
+        "ports",
+        "seq",
+        "seqs",
+        "ts",
+        "tss",
+        "size",
+        "sizes",
+        "indices",
+        "indexes",
+        "version",
+        "versions",
+        "refs",
+        "ref",
+        "steps",
+        "events",
+        "frames",
+        "ticks",
+        "pings"
+      ],
+      "outputForms": {
+        "byShape": "{mark}:{digits}位数字",
+        "byKeyName": "set(len={chars})",
+        "kept": "原样返回，整条记录不变"
+      },
+      "vectors": [
+        {
+          "key": "uptimeMs",
+          "valueParts": [
+            "1234",
+            "56"
+          ],
+          "expectForm": "byShape"
+        },
+        {
+          "key": "uptimeMs",
+          "valueParts": [
+            "123",
+            "45"
+          ],
+          "expectForm": "kept"
+        },
+        {
+          "key": "uptimeMs",
+          "valueParts": [
+            "1234",
+            "5678",
+            "9012",
+            "3"
+          ],
+          "expectForm": "kept"
+        },
+        {
+          "key": "port",
+          "valueParts": [
+            "5310"
+          ],
+          "expectForm": "kept"
+        },
+        {
+          "key": "sessionId",
+          "valueParts": [
+            "1234",
+            "56"
+          ],
+          "expectForm": "byKeyName"
+        },
+        {
+          "key": "room_id",
+          "valueParts": [
+            "1234",
+            "56"
+          ],
+          "expectForm": "byKeyName"
+        }
+      ],
+      "findLeaksNote": "findLeaks 不查键名表：数字串一律按形制报，脱敏发生在写入前而不是审计时"
+    },
+    "thresholds": {
+      "entropyMinChars": 28,
+      "entropyNeedsBothClasses": true,
+      "roomDigitMin": 6,
+      "roomDigitMax": 10,
+      "timestampSafeDigits": 13,
+      "depthMax": 6
+    },
+    "leakKinds": [
+      "secret-key",
+      "high-entropy",
+      "room-id-shape",
+      "cookie-header"
+    ],
+    "order": [
+      "scrub",
+      "truncate"
+    ],
+    "vectors": [
+      {
+        "name": "裸房间号形制",
+        "inputParts": [
+          "直播间 ",
+          [
+            "1234",
+            "5678",
+            "90"
+          ],
+          " 已就绪"
+        ],
+        "expect": {
+          "leakKinds": [
+            "room-id-shape"
+          ],
+          "afterScrubIsClean": true,
+          "changes": true
+        }
+      },
+      {
+        "name": "高熵长串",
+        "inputParts": [
+          [
+            "ab12cd34",
+            "ef56gh78",
+            "ij90kl12",
+            "mn34op56"
+          ]
+        ],
+        "expect": {
+          "leakKinds": [
+            "high-entropy"
+          ],
+          "afterScrubIsClean": true,
+          "changes": true
+        }
+      },
+      {
+        "name": "Cookie 头",
+        "inputParts": [
+          "Cookie: sessdata=",
+          [
+            "ab12cd34",
+            "ef56gh78",
+            "ij90kl12",
+            "mn34op56"
+          ]
+        ],
+        "expect": {
+          "leakKinds": [
+            "cookie-header",
+            "high-entropy",
+            "secret-key"
+          ],
+          "afterScrubIsClean": true,
+          "changes": true
+        }
+      },
+      {
+        "name": "键=值 内联凭据",
+        "inputParts": [
+          "access_key=",
+          [
+            "ab12cd34",
+            "ef56gh78",
+            "ij90kl12",
+            "mn34op56"
+          ]
+        ],
+        "expect": {
+          "leakKinds": [
+            "high-entropy",
+            "secret-key"
+          ],
+          "afterScrubIsClean": true,
+          "changes": true
+        }
+      },
+      {
+        "name": "Authorization 头",
+        "inputParts": [
+          "Authorization: Bearer ",
+          [
+            "ab12cd34",
+            "ef56gh78",
+            "ij90kl12",
+            "mn34op56"
+          ]
+        ],
+        "expect": {
+          "leakKinds": [
+            "cookie-header",
+            "high-entropy",
+            "secret-key"
+          ],
+          "afterScrubIsClean": true,
+          "changes": true
+        }
+      },
+      {
+        "name": "良性运维文本",
+        "inputParts": [
+          "端口 5310 · 心跳 20000ms · 计数 12"
+        ],
+        "expect": {
+          "leakKinds": [],
+          "afterScrubIsClean": true,
+          "changes": false
+        }
+      },
+      {
+        "name": "13 位毫秒时间戳不算房间号",
+        "inputParts": [
+          "ts ",
+          [
+            "1700000000000"
+          ]
+        ],
+        "expect": {
+          "leakKinds": [],
+          "afterScrubIsClean": true,
+          "changes": false
+        }
+      }
+    ],
+    "redactRecord": {
+      "shape": "递归脱敏：敏感键名的值换成掩码，深度超过 depthMax 整棵子树换成 mark",
+      "vectors": [
+        {
+          "input": {
+            "keep": 1,
+            "code": "x",
+            "nested": {
+              "sessdata": "y"
+            }
+          },
+          "expectMaskedKeys": [
+            "code",
+            "sessdata"
+          ],
+          "expectKeptKeys": [
+            "keep",
+            "nested"
+          ]
+        }
+      ]
+    }
+  },
+  "cli": {
+    "flags": [
+      {
+        "name": "--serve",
+        "kind": "bool",
+        "note": "不给就只打印状态，绝不绑端（DEC-43 的假成功面）"
+      },
+      {
+        "name": "--host",
+        "kind": "value",
+        "note": "只接受环回；非环回由 evaluateBind 拒"
+      },
+      {
+        "name": "--port",
+        "kind": "value",
+        "note": "非有限数 / 小数 / 带尾巴的一律按未给处理"
+      },
+      {
+        "name": "--loose-port",
+        "kind": "bool",
+        "note": "关掉 strictPort"
+      },
+      {
+        "name": "--source",
+        "kind": "value",
+        "note": "只认 SOURCE_KINDS 三枚，别的值按未给"
+      },
+      {
+        "name": "--seed",
+        "kind": "value",
+        "note": "桩源种子"
+      },
+      {
+        "name": "--pace",
+        "kind": "value",
+        "note": "时间线倍速"
+      },
+      {
+        "name": "--heartbeat",
+        "kind": "value",
+        "note": "0 = 关心跳，与「未给」可区分（?? 语义）"
+      },
+      {
+        "name": "--json",
+        "kind": "bool",
+        "note": "状态模式改出脱敏 JSON"
+      }
+    ],
+    "flagCount": 9,
+    "valueFlags": [
+      "--host",
+      "--port",
+      "--source",
+      "--seed",
+      "--pace",
+      "--heartbeat"
+    ],
+    "boolFlags": [
+      "--serve",
+      "--loose-port",
+      "--json"
+    ],
+    "unknownFlagPolicy": "静默忽略：未知旗标不报错、不吞后续取值（换标准 flag 包就变行为差异）",
+    "unsetSemantics": [
+      "旗标在末尾且没值 ⇒ 按未给",
+      "值非有限数（NaN / Infinity / 小数 / 带尾巴）⇒ 按未给",
+      "未给的带值旗标必须留 nil / undefined，否则回落配置值的 ?? 被吃掉"
+    ],
+    "sourceValues": [
+      "stub",
+      "open",
+      "enhancer"
+    ],
+    "states": [
+      "ready",
+      "unconfigured",
+      "invalid"
+    ],
+    "statusTextLines": [
+      "gateway · 配置状态：{state}",
+      "  {message}",
+      "  [{code}] {issuePath} — {issueMessage}",
+      "  契约：envelope v{envelopeVersion} · 指标白名单 {metricCount} 项 · 槽位 {slotNames}",
+      "  未启动服务；加 --serve 起 WebSocket 与状态端点（docs/03 T-1.2）"
+    ],
+    "statusJsonKeys": [
+      "state",
+      "message",
+      "missing",
+      "issues",
+      "source",
+      "thresholds",
+      "room"
+    ],
+    "issueKeys": [
+      "path",
+      "code",
+      "message"
+    ],
+    "roomProjectionKeys": [
+      "idRef",
+      "codeRef",
+      "summary"
+    ],
+    "banner": {
+      "lines": [
+        "gateway · 已启动（只绑环回，Ctrl-C 结束）",
+        "  ws:     {bound.wsUrl}",
+        "  status: {bound.statusUrl}",
+        "  logs:   {statusUrlBase}/logs/export",
+        "  source: {kind} · 配置状态 {configState}",
+        "  {bootstrapMessage}"
+      ],
+      "keys": [
+        "ws",
+        "status",
+        "logs",
+        "source"
+      ]
+    },
+    "failurePayload": {
+      "serveKeys": [
+        "ok",
+        "code",
+        "reason",
+        "host",
+        "port"
+      ],
+      "okIsFalse": true,
+      "note": "失败只出这一份 JSON，不得再打启动横幅（否则 runner 误判成功）"
+    },
+    "exitCodes": {
+      "status": 0,
+      "serveFailure": 1
+    },
+    "entryLock": {
+      "go": {
+        "file": "cmd/lh-gateway/main.go",
+        "osExit": 1,
+        "panic": 0,
+        "funcMain": 1
+      },
+      "ts": {
+        "file": "apps/gateway/src/main.ts",
+        "processExit": 0,
+        "note": "TS 侧按返回码退，入口源码不出现 process.exit("
+      }
+    },
+    "noEmitContractFlagNote": "入口不许新增 --emit-contract 一类旗标：那是第二份对外契约面，契约件走 npm run gen 的只读面"
+  },
+  "stub": {
+    "digestRecipe": "{atMs}#{kind}#{role} 以 | 连接（kind ∈ event / status）",
+    "vectors": [
+      {
+        "seed": 0,
+        "giftCoin": 1000,
+        "spanMs": 31952,
+        "degraded": {
+          "fromMs": 23693,
+          "toMs": 29693
+        },
+        "digest": "0#event#live-start|808#event#chat-raw|1869#event#chat-raw|3403#event#chat-raw|4469#event#chat-raw|5466#event#chat-cmd|5992#event#chat-cmd|6980#event#chat-cmd|8642#event#guard|9570#event#follow|10315#event#gift-under|11228#event#gift-at|12190#event#gift-over|12664#event#gift-batch|13511#event#enter|13992#event#enter|14944#event#super-chat|16352#event#extended|17839#event#extended|19340#event#extended|20617#event#like|21182#event#like|22010#event#like|23693#status#degraded|29693#status#recovered|30093#event#like|30996#event#pin|31952#event#live-end"
+      },
+      {
+        "seed": 7,
+        "giftCoin": 5000,
+        "spanMs": 36139,
+        "degraded": {
+          "fromMs": 24372,
+          "toMs": 32372
+        },
+        "digest": "0#event#live-start|1223#event#chat-raw|1853#event#chat-raw|2884#event#chat-raw|4028#event#chat-raw|4674#event#chat-cmd|6015#event#chat-cmd|6767#event#chat-cmd|8882#event#guard|10105#event#follow|10781#event#gift-under|11407#event#gift-at|12160#event#gift-over|12845#event#gift-batch|13787#event#enter|14376#event#enter|15768#event#super-chat|17333#event#extended|18887#event#extended|20242#event#extended|21606#event#like|22229#event#like|22707#event#like|24372#status#degraded|32372#status#recovered|32772#event#like|34527#event#pin|36139#event#live-end"
+      },
+      {
+        "seed": 42,
+        "giftCoin": 5000,
+        "spanMs": 32240,
+        "degraded": {
+          "fromMs": 24605,
+          "toMs": 29605
+        },
+        "digest": "0#event#live-start|1551#event#chat-raw|2854#event#chat-raw|3910#event#chat-raw|5385#event#chat-raw|6141#event#chat-cmd|7543#event#chat-cmd|8658#event#chat-cmd|10663#event#guard|11716#event#follow|12297#event#gift-under|13488#event#gift-at|14436#event#gift-over|15190#event#gift-batch|15580#event#enter|16466#event#enter|18141#event#super-chat|19377#event#extended|20404#event#extended|20913#event#extended|21671#event#like|22761#event#like|23190#event#like|24605#status#degraded|29605#status#recovered|30005#event#like|31237#event#pin|32240#event#live-end"
+      }
+    ],
+    "roleCounts": {
+      "live-start": 1,
+      "chat-raw": 4,
+      "chat-cmd": 3,
+      "guard": 1,
+      "gift-under": 1,
+      "gift-at": 1,
+      "gift-over": 1,
+      "gift-batch": 1,
+      "follow": 1,
+      "enter": 2,
+      "super-chat": 1,
+      "like": 4,
+      "extended": 3,
+      "degraded": 1,
+      "recovered": 1,
+      "pin": 1,
+      "live-end": 1
+    },
+    "roleOrder": [
+      "live-start",
+      "chat-raw",
+      "chat-cmd",
+      "guard",
+      "gift-under",
+      "gift-at",
+      "gift-over",
+      "gift-batch",
+      "follow",
+      "enter",
+      "super-chat",
+      "like",
+      "extended",
+      "degraded",
+      "recovered",
+      "pin",
+      "live-end"
+    ],
+    "stepCount": 28,
+    "invariants": [
+      "同一 (seed, giftCoin) 两次构造逐字一致；换 seed 内容不同（REQ-25）",
+      "gift-under / gift-at / gift-over 三枚围绕 giftCoin 边界：阈值改了指的就是这三条",
+      "degraded 窗口在 recovered 之前；pin 的 refId 一定落在候选编号空间内"
+    ],
+    "actorOpenId": {
+      "template": "stub-openid-{letter}{base36}{digit}",
+      "letters": [
+        "v",
+        "k",
+        "m",
+        "t",
+        "m",
+        "q"
+      ],
+      "digits": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "7",
+        "8"
+      ],
+      "indexRule": "base36 段 = (actorIndex + 1).toString(36)",
+      "uidRule": "index % 3 !== 0 才带 uid（REQ-35 / DEC-25 的负样本来源）",
+      "nicknameRule": "index % 4 !== 3 才带 nickname（至少一个 actor 只有 openId）"
+    },
+    "candidateRefId": {
+      "template": "ask-{short}-{ordinal}",
+      "shortOf": {
+        "chat.cmd": "cmd",
+        "chat.raw": "raw"
+      },
+      "parsePattern": "^ask-(cmd|raw)-([0-9]{1,4})$",
+      "ordinalSpace": "chat.cmd 与 chat.raw 合并计数，不是每类各数一遍",
+      "vectors": [
+        {
+          "type": "chat.cmd",
+          "ordinal": 0,
+          "expect": "ask-cmd-0"
+        },
+        {
+          "type": "chat.raw",
+          "ordinal": 12,
+          "expect": "ask-raw-12"
+        }
+      ],
+      "rejectVectors": [
+        "ask-open-1",
+        "ask-cmd-12345",
+        "ask-cmd-",
+        "raw-1"
+      ]
+    },
+    "reasonCodes": [
+      "stub-not-started",
+      "stub-link-up",
+      "stub-link-drop",
+      "stub-link-restored",
+      "stub-session-ended",
+      "stub-source-stopped"
+    ],
+    "linkStates": [
+      "connected",
+      "degraded",
+      "disconnected",
+      "unconfigured"
+    ],
+    "implementations": {
+      "stub": "StubSource",
+      "open": "OpenPlatformSource",
+      "enhancer": "UnofficialEnhancer"
+    },
+    "unavailablePlaceholder": "官方通道今天仍是「桩源 + 不可用占位」的终态（边界 5：不随批）"
+  }
+}

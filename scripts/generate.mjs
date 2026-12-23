@@ -1,8 +1,10 @@
 /**
  * 派生文件生成器（T-0.2 / T-0.4）
  *
- * 令牌 → overlay 的 CSS 自定义属性；配置字段表 → 不含真实值的示例配置与示例密钥文件。
- * 单一来源都在 `packages/shared/src`，这里的三个产物一律**不许手改**（文件头有 GENERATED 标记）。
+ * 令牌 → overlay 的 CSS 自定义属性；配置字段表 → 不含真实值的示例配置与示例密钥文件；
+ * 契约面 → 跨语言契约件（TS 与 Go 两份实现的共同 oracle，docs/design/go-gateway-migration.md §6）。
+ * 单一来源都在 `packages/shared/src`（契约件的入口清单除外：它从 vite 的 input 表现读），
+ * 这里的四个产物一律**不许手改**（文件头有 GENERATED 标记）。
  *
  *   node scripts/generate.mjs          写入
  *   node scripts/generate.mjs --check  只比对，漂移则退出码 1（lint/test 用它）
@@ -16,6 +18,7 @@ import {
   exampleSecretsDocument,
   renderTokensCss,
 } from "@soforge/live-layout-shared/server";
+import { CONTRACT_REL, renderContractPack } from "./lib/contract-pack.mjs";
 import { REPO_ROOT } from "./lib/repo.mjs";
 
 /** 产物清单：相对路径 → 生成函数 */
@@ -34,6 +37,12 @@ export const ARTIFACTS = [
     rel: "config/secrets.example.json",
     label: "示例密钥文件（只有占位符，真值不进仓库，REQ-1）",
     render: () => `${JSON.stringify(exampleSecretsDocument(), null, 2)}\n`,
+  },
+  {
+    // 契约件走 npm run gen 而不是网关入口旗标：`lh-gateway --emit-contract` 本身就是第二份对外契约面
+    rel: CONTRACT_REL,
+    label: "跨语言契约件（§6.2 十一族，两侧对账的 oracle）",
+    render: () => renderContractPack(),
   },
 ];
 

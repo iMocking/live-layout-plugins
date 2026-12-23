@@ -11,6 +11,9 @@ docs/
 apps/overlay/src/tokens/tokens.css
 config/overlay.config.example.json
 config/secrets.example.json
+# 契约件同口径：JSON.stringify 的两空格折行就是产物的形制，prettier 会把短数组折成多行，
+# 于是 gen:check 与 lint:format 会互相要求对方改写产物。文件的主人仍然是 scripts/lib/contract-pack.mjs。
+contract/gateway-v1.json
 
 # 锁文件由 npm 自己写：它把每个数组元素单独成行，而本工程的 printWidth 会把短数组折行
 # （实测 prettier 要改写 1610 行里的 1577 行）。任何一次 npm install 都会把它写回去，
