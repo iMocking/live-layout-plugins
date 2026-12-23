@@ -173,12 +173,7 @@ test(".gitignore 覆盖真实配置、密钥与本机覆盖文件", () => {
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && !l.startsWith("#"));
-  for (const need of [
-    "*.local.json",
-    "*.local.yaml",
-    "config/config.local.yaml",
-    "*.local.bak",
-  ]) {
+  for (const need of ["*.local.json", "*.local.yaml", "config/config.local.yaml", "*.local.bak"]) {
     assert.ok(patterns.includes(need), `.gitignore 缺少 ${need}`);
   }
 });
