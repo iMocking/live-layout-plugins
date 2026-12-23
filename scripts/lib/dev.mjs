@@ -229,7 +229,8 @@ export function devStatePath(tmpRoot) {
 
 /** 状态文件里的进程指纹：收尾前用它确认「这枚 PID 还是我起的那条」，防 PID 复用误杀 */
 export function pidFingerprint(kind) {
-  return kind === "gateway" ? "dist/gateway/main.js" : "vite";
+  // 网关那枚是 Go 产物名（§9.6 项 1）：与 internal/launch.PidFingerprint 同源，扩展名交给归一化轴
+  return kind === "gateway" ? "dist/gateway/lh-gateway" : "vite";
 }
 
 /**
@@ -241,6 +242,12 @@ export function commandMatchesFingerprint(command, fingerprint) {
   if (typeof command !== "string" || command === "") return false;
   // 空指纹匹配一切：宁可判「不像我起的」也不动手，否则 stop 退化成按 PID 乱杀
   if (typeof fingerprint !== "string" || fingerprint === "") return false;
-  const norm = (s) => s.split("\\").join("/").toLowerCase();
+  // 段尾 .exe 也要归一：Windows 产物叫 lh-gateway.exe，账本指纹不带后缀（与 Go 侧同规则）
+  const norm = (s) =>
+    s
+      .split("\\")
+      .join("/")
+      .toLowerCase()
+      .replace(/\.exe([\s/]|$)/g, "$1");
   return norm(command).includes(norm(fingerprint));
 }

@@ -21,8 +21,8 @@ export const GO_OUTPUT_DIR = "dist/gateway";
 /** 本仓的四个入口（§9.2）；包路径 = `cmd/<name>` */
 export const GO_COMMANDS = ["lh-gateway", "lh-dev", "lh-stop", "lh-doctor"];
 
-/** 今天真正存在的入口（switch-2/3 才补齐另外三枚，缺的不许进 build 目标） */
-export const GO_BUILD_TARGETS = ["lh-gateway"];
+/** 四枚构建目标（switch-2 起四枚入口齐备；缺的 cmd 目录会在 build 阶段直接报错） */
+export const GO_BUILD_TARGETS = [...GO_COMMANDS];
 
 /** Windows 的可执行文件必须带 `.exe`，其它平台不带扩展名 */
 export function goBinaryName(command = "lh-gateway", platform = process.platform) {

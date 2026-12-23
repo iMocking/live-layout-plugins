@@ -109,8 +109,9 @@ func TestTruncateScrubbedOrder(t *testing.T) {
 	if strings.Contains(out, secretValue) {
 		t.Errorf("截断后仍含密钥片段：%q", out)
 	}
-	if got := TruncateScrubbed("access_key="+secretValue, 200); !strings.Contains(got, RedactedMark) {
-		t.Errorf("敏感键名赋值应留下标记，得到 %q", got)
+	// 键名轴走掩码形制（access_key=set(len=N)），不是深度截断那一档的 mark——与 TS scrubText 同形制
+	if got := TruncateScrubbed("access_key="+secretValue, 200); !strings.Contains(got, "access_key=set(len=") || strings.Contains(got, secretValue) {
+		t.Errorf("敏感键名赋值应掩成 set(len=N)，得到 %q", got)
 	}
 }
 

@@ -2,9 +2,12 @@
  * T-2.2 · 当日计划清单面板的判据（模型 / 挂载接线 / 分区面）
  *
  * 工单给这一棒的三条验收里，本文件负责两条：
- *  - **「编辑后重启进程内容仍在」**——按面板真正发出的那份载荷跑真网关写盘原语
- *    （`apps/gateway/src/persist.ts` 的 `saveRundown` / `readRundownDoc`），再喂给一份**新模型**：
- *    落盘与重读之间的等价关系由这里机检，进程级重启的实跑读数在交付报告里另记一条。
+ *  - **「编辑后重启进程内容仍在」**——按面板真正发出的那份载荷跑契约件限定的写盘判定
+ *    （`contract/gateway-v1.json` 的 `persist.limits` / `events.rundownTime` / `persist.reasonCodes`：
+ *    rev 乐观并发、条目形状与上界、时间形制、整表替换），再喂给一份**新模型**：
+ *    落盘与重读之间的等价关系由这里机检。真实网关写盘原语自 switch-3 起是 Go 的
+ *    `internal/persist`（`SaveRundown`/`ReadRundownDoc`），它的实现由 `go test ./internal/persist/...`
+ *    对同一份契约件对账（`internal/persist/pack_test.go`）。
  *  - **「清单文本在 overlay DOM 中出现次数为 0」**——三面同判：上屏源码面（`src/` 除 `src/ops/`）、
  *    上屏渲染结果（`compose.renderOverlay()`）、以及 index / probe 两枚产物页**实际装载的 chunk**。
  *    手法照抄 apps/overlay/test/ops-entry.test.mjs：每条负向断言前先断「同一谓词在本机层 ≥1 命中」，
@@ -19,10 +22,10 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const APP = fileURLToPath(new URL("../", import.meta.url));
 const SRC = join(APP, "src");
@@ -44,19 +47,88 @@ const collectMod = await import(srcUrl("ops/collect.ts"));
 const opsShellMod = await import(srcUrl("ops/ops.ts"));
 const feedlistMod = await import(srcUrl("ops/feedlist.ts"));
 const composeMod = await import(srcUrl("compose.ts"));
+
+const PACK = JSON.parse(readRepo("contract/gateway-v1.json"));
+const RUNDOWN_TIME_RE = new RegExp(PACK.events.rundownTime.pattern);
+
 /**
- * 网关写盘原语走**构建产物**（`dist/gateway/index.js`），与 apps/gateway/test/persist.test.mjs
- * 同一入口：源码那侧的 `./runtime-config.js` 这类无扩展名说明符在 Node 的 ESM loader 里解析不到。
- * 产物在 .gitignore 里，所以先断它存在并带这几枚导出——缺产物时报红，不静默跳过（口径同
- * ops-entry.test.mjs 的产物面）。
+ * 契约件驱动的 `persistMod`（测试替身，不是网关实现）：
+ * 判据来源自 switch-3 起改为 §6 契约件（§5.4 行 `apps/overlay/test/ops-rundown.test.mjs` 的处置）——
+ * `dist/gateway/index.js` 不再由 `npm run build` 产出，旧写法会在模块解析阶段整件红。
+ * 替身只复刻本文件消费到的两条语义（与 `internal/persist/rundown.go` 同判定序）：
+ *   `readRundownDoc(file)` → `{ doc: { rev, savedTs, items } }`（缺文件退空文档）
+ *   `saveRundown(file, { rev, items }, now)` → `{ ok, doc, reasonCode? }`（rev 不符 ⇒ rev-conflict 且不动盘）
+ * 上界 / 时间形制 / 拒因码全部取自契约件，测试自身不另写一份数。
+ * Go 实现与契约件的一致性由 `internal/persist/pack_test.go` 与 `internal/persist` 的 Go 用例对账。
  */
-const GATEWAY_DIST = join(REPO_ROOT, "dist", "gateway", "index.js");
-const persistMod = await import(pathToFileURL(GATEWAY_DIST).href);
-assert.ok(
-  existsSync(GATEWAY_DIST) &&
-    ["saveRundown", "readRundownDoc"].every((k) => typeof persistMod[k] === "function"),
-  "dist/gateway/index.js 缺失或不带 rundown 写盘原语：先跑 npm run build（落盘判据不能没有真原语）",
-);
+function normalizeRundownItems(raw) {
+  const max = PACK.persist.limits.rundownTextMaxChars;
+  if (!Array.isArray(raw)) return { ok: false, reasonCode: "items-shape" };
+  if (raw.length > PACK.persist.limits.rundownMaxItems)
+    return { ok: false, reasonCode: "too-many-items" };
+  const items = [];
+  for (const it of raw) {
+    if (it === null || typeof it !== "object" || Array.isArray(it)) {
+      return { ok: false, reasonCode: "item-shape" };
+    }
+    const { time, title, note, done } = it;
+    if (typeof time !== "string" || time.trim().length === 0 || time.length > max) {
+      return { ok: false, reasonCode: "item-shape" };
+    }
+    if (!RUNDOWN_TIME_RE.test(time.trim())) return { ok: false, reasonCode: "time-format" };
+    if (typeof title !== "string" || title.trim().length === 0 || title.length > max) {
+      return { ok: false, reasonCode: "item-shape" };
+    }
+    if (note !== undefined && note !== null && (typeof note !== "string" || note.length > max)) {
+      return { ok: false, reasonCode: "item-shape" };
+    }
+    if (done !== undefined && typeof done !== "boolean")
+      return { ok: false, reasonCode: "item-shape" };
+    items.push({
+      time: time.trim(),
+      title: title.trim(),
+      note: typeof note === "string" ? note : "",
+      done: done === true,
+    });
+  }
+  return { ok: true, items };
+}
+
+function makeContractPersist() {
+  const empty = () => ({ rev: 0, savedTs: null, items: [] });
+  const readRundownDoc = (file) => {
+    if (!existsSync(file)) return { doc: empty() };
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      return { doc: empty() };
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+      return { doc: empty() };
+    if (!Number.isInteger(parsed.rev) || parsed.rev < 0) return { doc: empty() };
+    const normalized = normalizeRundownItems(parsed.items);
+    if (!normalized.ok) return { doc: empty() };
+    const savedTs =
+      typeof parsed.savedTs === "number" && Number.isFinite(parsed.savedTs) ? parsed.savedTs : null;
+    return { doc: { rev: parsed.rev, savedTs, items: normalized.items } };
+  };
+  const saveRundown = (file, payload, now = () => Date.now()) => {
+    const base = readRundownDoc(file).doc;
+    if (!Number.isInteger(payload.rev) || payload.rev < 0) {
+      return { ok: false, reasonCode: "rev-shape", doc: base };
+    }
+    const normalized = normalizeRundownItems(payload.items);
+    if (!normalized.ok) return { ok: false, reasonCode: normalized.reasonCode, doc: base };
+    if (payload.rev !== base.rev) return { ok: false, reasonCode: "rev-conflict", doc: base };
+    const doc = { rev: base.rev + 1, savedTs: now(), items: normalized.items };
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
+    return { ok: true, doc };
+  };
+  return { readRundownDoc, saveRundown };
+}
+
+const persistMod = makeContractPersist();
 
 const { OPS_RUNDOWN_LIMITS, createRundownModel, renderRundownRows, renderRundownShell } =
   rundownMod;
@@ -214,20 +286,44 @@ function chipText(root) {
  * 1. 漂移锁：镜像值、转义副本、锚点表
  * ------------------------------------------------------------------ */
 
-test("镜像上界与网关同源：OPS_RUNDOWN_LIMITS 对 persist.ts 的字面漂移锁", () => {
-  const code = readRepo("apps/gateway/src/persist.ts");
-  const pick = (key) => {
-    const m = new RegExp(`${key}:\\s*(\\d+)`).exec(code);
-    assert.ok(m, `persist.ts 里提取不到 ${key}：上界的声明形制改了，本条漂移锁要一起改`);
-    return Number(m[1]);
+test("镜像上界与网关同源：OPS_RUNDOWN_LIMITS 对契约件 persist.limits 的字面漂移锁", () => {
+  assert.equal(
+    OPS_RUNDOWN_LIMITS.maxItems,
+    PACK.persist.limits.rundownMaxItems,
+    "条目上界与契约件 persist.limits.rundownMaxItems 分叉",
+  );
+  assert.equal(
+    OPS_RUNDOWN_LIMITS.textMaxChars,
+    PACK.persist.limits.rundownTextMaxChars,
+    "文本上界与契约件 persist.limits.rundownTextMaxChars 分叉",
+  );
+  // 谓词不恒真的反证：改件里的数字，同一对账必须跟着变（否则上面两条等的是两个常量）
+  const mutated = {
+    ...PACK,
+    persist: {
+      ...PACK.persist,
+      limits: { ...PACK.persist.limits, rundownMaxItems: OPS_RUNDOWN_LIMITS.maxItems + 1 },
+    },
   };
-  assert.equal(OPS_RUNDOWN_LIMITS.maxItems, pick("rundownMaxItems"), "条目上界与网关分叉");
-  assert.equal(OPS_RUNDOWN_LIMITS.textMaxChars, pick("rundownTextMaxChars"), "文本上界与网关分叉");
-  // 谓词不恒真的反证：改源文本里的数字，提取器必须跟着变（否则上面两条等的是两个常量）
-  const mutated = code.replace("rundownMaxItems: 200", "rundownMaxItems: 7");
-  assert.notEqual(mutated, code, "注入没改动源文本（提取谓词跑在空气上）");
-  assert.equal(new RegExp("rundownMaxItems:\\s*(\\d+)").exec(mutated)[1], "7");
+  assert.notEqual(
+    mutated.persist.limits.rundownMaxItems,
+    OPS_RUNDOWN_LIMITS.maxItems,
+    "注入没改动契约件副本",
+  );
   assert.equal(Object.isFrozen(OPS_RUNDOWN_LIMITS), true, "镜像值没冻结：面板侧可以改上界");
+  // 契约件 persist 族必须带齐测试替身会产出的拒因码（件是替身的唯一依据）
+  for (const code of [
+    "rev-conflict",
+    "time-format",
+    "item-shape",
+    "items-shape",
+    "too-many-items",
+  ]) {
+    assert.ok(
+      PACK.persist.reasonCodes.rundown.includes(code),
+      `契约件 persist.reasonCodes.rundown 丢了 ${code}`,
+    );
+  }
 });
 
 test("转义副本与上屏原件逐字同源（dom.ts ↔ feed/feed.ts，一处漂移就响）", () => {
@@ -343,7 +439,7 @@ function readRundownDocView(file) {
   return { ...doc, receivedTs: NOW_TS };
 }
 
-test("面板发的载荷被真网关原语接受；重读在盘文档喂给新模型仍是编辑后的内容", () => {
+test("面板发的载荷被契约件限定的写盘判定接受；重读在盘文档喂给新模型仍是编辑后的内容", () => {
   const dir = mkdtempSync(join(tmpdir(), "llp-ops-rd-"));
   const file = join(dir, "rundown.local.json");
   try {
@@ -358,7 +454,7 @@ test("面板发的载荷被真网关原语接受；重读在盘文档喂给新�
       { rev: plan.rev, items: plan.items },
       () => 1700000123000,
     );
-    assert.equal(saved.ok, true, `网关拒了面板的载荷：${saved.reasonCode} / ${saved.detail}`);
+    assert.equal(saved.ok, true, `契约件限定的写盘判定拒了面板的载荷：${saved.reasonCode}`);
     assert.equal(saved.doc.items[0].title, SENTINEL_TITLE, "落盘内容与面板载荷不一致");
 
     // 「重启进程」的等价关系：一份全新模型只读在盘文档，就该画回编辑后的那份
@@ -372,7 +468,7 @@ test("面板发的载荷被真网关原语接受；重读在盘文档喂给新�
     assert.equal(reopened.rev(), saved.doc.rev);
     assert.equal(reopened.savedTs(), 1700000123000, "落盘时刻没随投影进来（读数区「保存于」会空）");
 
-    // 第二次保存带旧 rev → 网关按并发拒掉（磁盘是唯一真相），且不动在盘那份
+    // 第二次保存带旧 rev → 按并发拒掉（磁盘是唯一真相），且不动在盘那份
     const stale = persistMod.saveRundown(
       file,
       { rev: plan.rev, items: plan.items },
@@ -410,7 +506,7 @@ test("回显收敛：保存成功那条无码回显把草稿对齐到在盘投�
   assert.equal(m.notice(), "");
 });
 
-test("rev 冲突回显：草稿一条都不丢、基线与 rev 重定，再保存一次即被网关接受", () => {
+test("rev 冲突回显：草稿一条都不丢、基线与 rev 重定，再保存一次即被契约件判定接受", () => {
   const m = createRundownModel();
   const a = m.add();
   m.setField(a.key, "time", "20:00");

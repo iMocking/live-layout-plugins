@@ -461,10 +461,14 @@ function portsFamily() {
 
 /** 从 `scripts/dev.mjs` 取 `ROLE_BY_FILE` 的键序（那是第三份入口名单的诱惑，落成对账） */
 function extractRoleKeys(text) {
-  const decl = /^const ROLE_BY_FILE = \{([\s\S]*?)\n\};/m.exec(text);
-  if (!decl) throw new Error("scripts/dev.mjs 里找不到 `const ROLE_BY_FILE = {`，提取谓词已过期");
+  const decl = /^var roleByFile = map\[string\]string\{([\s\S]*?)\n\}/m.exec(text);
+  if (!decl) {
+    throw new Error(
+      "cmd/lh-dev/main.go 里找不到 `var roleByFile = map[string]string{`，提取谓词已过期",
+    );
+  }
   const keys = [...decl[1].matchAll(/^\s*"([^"]+)":/gm)].map((m) => m[1]);
-  if (keys.length < 1) throw new Error("ROLE_BY_FILE 提取到 0 个键，横幅角色表会静默变空");
+  if (keys.length < 1) throw new Error("roleByFile 提取到 0 个键，横幅角色表会静默变空");
   return keys;
 }
 
@@ -503,16 +507,17 @@ function rejectionVector(argv, keyword) {
 function launchersFamily() {
   const viteText = readFileSync(join(REPO_ROOT, "apps/overlay/vite.config.ts"), "utf8");
   const entries = parseOverlayEntries(viteText);
-  const devRunner = readFileSync(join(REPO_ROOT, "scripts/dev.mjs"), "utf8");
+  // 角色表随 launch 面进 Go（cmd/lh-dev/main.go），生成器从那份现读而不是从已退出运行期的 .mjs
+  const goDev = readFileSync(join(REPO_ROOT, "cmd/lh-dev/main.go"), "utf8");
   const injectText = readFileSync(join(REPO_ROOT, "apps/overlay/gateway-inject.ts"), "utf8");
-  const roleKeys = extractRoleKeys(devRunner);
+  const roleKeys = extractRoleKeys(goDev);
   const unknown = entries.map((e) => e.file).filter((f) => !roleKeys.includes(f));
   if (unknown.length > 0) {
     throw new Error(`入口清单与角色表分叉（${unknown.join(", ")}）—— 两条都得从 vite input 表现算`);
   }
   return {
     names: [...GO_COMMANDS],
-    /** 今天真正建得出来的入口（switch-2 才补齐另外三枚；本表是 build 目标，不是名单） */
+    /** 真正建得出来的入口（switch-2 起四枚齐备；本表是 build 目标，不是名单） */
     buildTargets: [...GO_BUILD_TARGETS],
     outputDir: GO_OUTPUT_DIR,
     /** 平台后缀从 goBinaryName() 反推，免得这里再写一份 .exe 规则与它分叉 */
@@ -594,20 +599,24 @@ function launchersFamily() {
       kinds: ["gateway", "overlay"],
       // 账本里没有命令行正文：`command` 由 stop 侧按 pid 现查，再与 fingerprint 比对
       commandSource: "按 pid 现查进程命令行，不在账本里",
-      derivedFrom: "scripts/lib/dev.mjs 的 devStatePath + scripts/dev.mjs 的 recordState",
+      derivedFrom:
+        "internal/launch（DevStatePath / LedgerRelativePath）+ cmd/lh-dev（recordLedger）",
     },
     pidFingerprint: {
-      gateway: pidFingerprint("gateway"),
+      // 网关那枚是 Go 产出物名（不带平台扩展名）：扩展名轴由 fingerprintNormalization 吃掉
+      gateway: goArtifactRel("lh-gateway", GO_OUTPUT_DIR, "posix"),
       overlay: pidFingerprint("overlay"),
-      afterSwitch: "网关那一枚必须换成 Go 产物名（§9.6 项 1），扩展名轴要一起归一",
+      note: "网关指纹 = Go 产物相对路径（无扩展名）；命令行里的 .exe 与反斜杠由归一化轴匹配",
     },
     fingerprintNormalization: {
       slashes: "反斜杠 → 正斜杠",
       case: "转小写",
+      extension: "段尾 .exe 归一化掉（Windows 产物带后缀、账本指纹不带）",
       match: "包含（不是相等）",
       emptyFingerprint: "判不匹配：宁可不动手",
       vectors: [
-        { command: "D:\\repo\\dist\\gateway\\main.js --serve", expect: true },
+        { command: "D:\\repo\\dist\\gateway\\lh-gateway.exe --serve", expect: true },
+        { command: "/repo/dist/gateway/lh-gateway --serve", expect: true },
         { command: "node /repo/dist/gateway/other.js", expect: false },
       ],
     },
@@ -618,7 +627,7 @@ function launchersFamily() {
       forbiddenNote: "注入位不许有「关掉网关」的开关：那条口子会让 gateway-inject 的判据变成可选",
     },
     overlayEntries: entries.map((e) => ({ ...e })),
-    entryRoles: roleKeys.map((f) => ({ file: f, role: roleOf(devRunner, f) })),
+    entryRoles: roleKeys.map((f) => ({ file: f, role: roleOf(goDev, f) })),
     entryCountFloor: 4,
   };
 }
@@ -1150,10 +1159,10 @@ function redactFamily() {
   };
 }
 
-function roleOf(devRunnerText, file) {
+function roleOf(goDevText, file) {
   const re = new RegExp(`^\\s*"${file}":\\s*"([^"]+)"`, "m");
-  const hit = re.exec(devRunnerText);
-  if (!hit) throw new Error(`ROLE_BY_FILE 里没有 ${file} 的角色名`);
+  const hit = re.exec(goDevText);
+  if (!hit) throw new Error(`roleByFile 里没有 ${file} 的角色名`);
   return hit[1];
 }
 
@@ -1418,11 +1427,11 @@ export function buildContractPack() {
         deriveSources: [
           "packages/shared（@soforge/live-layout-shared/server）",
           "apps/overlay/vite.config.ts 的 input 表（入口清单的唯一来源）",
-          "scripts/lib/dev.mjs 与 scripts/dev.mjs（旗标、账本、指纹形制）",
+          "scripts/lib/dev.mjs（dev 旗标与 splitArgs 形制）+ cmd/lh-dev/main.go（角色表）+ internal/launch（账本、指纹）",
           "apps/overlay/gateway-inject.ts（注入位的 env 键名）",
         ],
         pinNote:
-          "落表族今天只存在于 apps/gateway/src，switch-3 要删那棵树；让生成器读 dist/gateway 等于把 oracle 建在要被删的一侧",
+          "落表族按切换前的现盘读数冻结；switch-3 起由 Go 侧 go test 对账（contract_pack_test.go 与各包 pack 对齐测试），TS 那棵树保留一个评审周期",
       },
       fixtureHygiene:
         '键名以 Parts 结尾的是分段数组，消费侧 join("") 后使用；6–10 位整数走 10 幂字符串、字节量走 KiB。本件在 source 扫描面里，形制违规由 npm run lint 判红，不用豁免位',

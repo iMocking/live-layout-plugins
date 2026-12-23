@@ -7,10 +7,12 @@
  *  ② **端口出现第二份真相**：注入串里抄死一个数字，或 `--gateway-port` 没转发过来，于是横幅、
  *     注入位、`/status` 三处给出不同地址——用户照横幅填却连不上页面连的那台。
  *
- * 判据分三面：纯函数（配置期形制）／源文本接线（钩子与转发确实在位）／产物面（各入口真带上）。
- * 产物那条**先断新鲜度**再看内容：`dist/` 在 .gitignore 里，比配置源旧的产物会制造假绿，
- * 那种绿不算证据（口径同 apps/overlay/test/ops-entry.test.mjs 的「先断文件数下限」）。
- * 注入串是否撞产物纯净性的禁列，已在写码前用 `test/bundle-purity.test.mjs` 的真谓词实测（读数在回报）。
+ * 判据分三面：纯函数（配置期形制）／接线对账（钩子、契约件 `launchers.envKeys` 与 Go 启动器）／
+ * 产物面（各入口真带上）。接线面自 switch-3 起不再读 `scripts/dev.mjs`——那枚 `.mjs` 只保留一个
+ * 评审周期、已不在运行路径上，读它会得到「静默绿」（§9.6 项 2 点名的假绿）。转发通道改由
+ * 「契约件 env 键名 ↔ `internal/contract.GatewayPortEnv` ↔ `lh-dev` 传给 vite 的 env」对账，
+ * 运行期证据由 `cmd/lh-dev` 的 `TestDevHappyPathWritesLedgerAndCopyArea` 承担（断 vite env 含
+ * `LH_GATEWAY_PORT=<gatewayPort>`）；网关路径三值对账改为「Go 常量 ↔ 契约件 ↔ 注入位 ↔ 运行时」。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -27,8 +29,8 @@ const inject = await import(new URL("../gateway-inject.ts", import.meta.url).hre
 const endpoint = await import(new URL("../src/link/endpoint.ts", import.meta.url).href);
 
 const CONFIG_PATH = join(APP, "vite.config.ts");
-const DEV_RUNNER = join(REPO_ROOT, "scripts", "dev.mjs");
 const read = (abs) => readFileSync(abs, "utf8");
+const PACK = JSON.parse(read(join(REPO_ROOT, "contract", "gateway-v1.json")));
 
 /** 入口清单仍从 vite 的 input 表读（与 lint-scan.test.mjs 同口径，不在此手写第二份 HTML 名单） */
 function entryHtmlNames() {
@@ -96,44 +98,42 @@ test("注入位与运行期解析闭环：同一个串经 resolveGatewayUrl 原�
   // 反例：tag 里若混进换行或未转义引号，HTML 面就断了（注入行必须是单行经典脚本）
   assert.equal(/[\r\n]/.test(tag), false, "注入行含换行，产物 HTML 的行尾判据会被牵连");
   assert.equal(tag.split('"').length - 1, 2, "注入行的引号数量变了，值没被 JSON 转义");
-  // D2 · `/ws` 词尾三处对齐（源文本对表）——这句才是 gateway-inject.ts 文件头声称的「按源文本机检」的本体。
-  // 网关按 apps/gateway/src/server.ts 的 WS_PATH 拒升级（`if (path !== WS_PATH)`），注入位与运行期
-  // 各拼一份字面；换值时六道门全绿而各入口集体指错路径，所以这里把三处钉成同一个串。
-  const decl = (text, name, where) => {
-    const hit = new RegExp(`export const ${name} = "([^"]+)";`).exec(text);
-    assert.ok(hit, `${where} 里读不出 export const ${name} = "…";（声明形制变了，对表要一起改）`);
+  // D2 · `/ws` 词尾四处对齐（源文本对表）——这句才是 gateway-inject.ts 文件头声称的「按源文本机检」的本体。
+  // 运行期真相自 switch-3 起在 Go（internal/transport.WSPath）；TS 网关那棵树的 server.ts 只保留一个
+  // 评审周期，把这些串钉在死码上会得到「代码删了闸门才响」的假绿，所以改钉 Go 常量 + 契约件 paths.ws。
+  const decl = (text, name, where, pattern = `export const ${name} = "([^"]+)";`) => {
+    const hit = new RegExp(pattern).exec(text);
+    assert.ok(hit, `${where} 里读不出 ${name} 的声明（形制变了，对表要一起改）`);
     return hit[1];
   };
-  const serverPath = decl(
-    readFileSync(join(REPO_ROOT, "apps", "gateway", "src", "server.ts"), "utf8"),
-    "WS_PATH",
-    "apps/gateway/src/server.ts",
+  const goPath = decl(
+    read(join(REPO_ROOT, "internal", "transport", "ws.go")),
+    "WSPath",
+    "internal/transport/ws.go",
+    `\\bWSPath\\s*=\\s*"([^"]+)"`,
   );
   const clientPath = decl(
     read(join(APP, "src/link/endpoint.ts")),
     "WS_PATH",
     "src/link/endpoint.ts",
   );
-  assert.equal(clientPath, serverPath, "overlay 拼接的路径与网关拒升级用的路径分叉了");
+  assert.equal(clientPath, goPath, "overlay 拼接的路径与 Go 网关拒升级用的路径分叉了");
+  assert.equal(PACK.transport.paths.ws, goPath, "契约件 transport.paths.ws 与 Go 常量分叉");
   assert.equal(
     inject.GATEWAY_WS_PATH,
-    serverPath,
+    goPath,
     "注入位的路径与网关不一致：各入口会集体连到没人监听的词尾",
   );
   // 对照臂：上面两条是「相等」，值本身若是空串照样恒等——用形制断言堵掉这个空转
-  assert.match(
-    serverPath,
-    /^\/[A-Za-z0-9_-]+$/,
-    `网关路径不是单个词段：${JSON.stringify(serverPath)}`,
-  );
+  assert.match(goPath, /^\/[A-Za-z0-9_-]+$/, `网关路径不是单个词段：${JSON.stringify(goPath)}`);
   assert.equal(
-    inject.gatewayInjection({}).endpoint.endsWith(serverPath),
+    inject.gatewayInjection({}).endpoint.endsWith(goPath),
     true,
     "注入值没用 GATEWAY_WS_PATH",
   );
 });
 
-test("vite 配置与 dev 脚本确实接线（钩子在 plugins 里、端口从 CLI 转发）", () => {
+test("vite 配置与 dev 转发确实接线（钩子在 plugins 里、端口键名经契约件与 lh-dev 同源）", () => {
   const config = read(CONFIG_PATH);
   const needles = [
     "plugins: [injectGatewayEndpoint()]",
@@ -152,12 +152,6 @@ test("vite 配置与 dev 脚本确实接线（钩子在 plugins 里、端口从 
     false,
     "钩子里出现了入口文件名：注入开始按页面名单挑，新增入口会静默逃过",
   );
-  const runner = read(DEV_RUNNER);
-  assert.equal(
-    runner.includes(`env: { ...process.env, ${inject.GATEWAY_PORT_ENV}: String(gatewayPort) }`),
-    true,
-    `scripts/dev.mjs 没把端口转发给 vite（--gateway-port 与注入位会分叉）`,
-  );
   // 反例（真夹具，替掉原先那句对字面常量空转的断言）：把钩子从配置文本里摘掉，上面那串
   // needles 必须**恰好**在这一条上读不出来——否则那个循环是恒真的，摘掉钩子也不会响。
   const mutated = config.replace(
@@ -170,16 +164,54 @@ test("vite 配置与 dev 脚本确实接线（钩子在 plugins 里、端口从 
     ["transformIndexHtml: (html: string) =>"],
     "摘掉钩子后谓词仍读得到：上面那条接线循环是空断言",
   );
+
+  // 接线面（§9.6 项 2 换靶）：不读 scripts/dev.mjs，改断「注入位 env 键名 ↔ 契约件 ↔ Go 启动器」。
+  // 运行期的「--gateway-port 真被传进 vite env」由 cmd/lh-dev 的 TestDevHappyPathWritesLedgerAndCopyArea 断。
   assert.equal(
-    runner.includes("LH_GATEWAY_DISABLED"),
-    false,
-    "注入位被加了豁免开关——那条口子会让本文件的判据变成可选",
+    PACK.launchers.envKeys.gatewayPort,
+    inject.GATEWAY_PORT_ENV,
+    "契约件 launchers.envKeys.gatewayPort 与注入位的 GATEWAY_PORT_ENV 分叉",
   );
+  assert.equal(
+    PACK.launchers.envKeys.gatewayGlobal,
+    inject.GATEWAY_GLOBAL,
+    "契约件 launchers.envKeys.gatewayGlobal 与注入位的 GATEWAY_GLOBAL 分叉",
+  );
+  assert.equal(
+    PACK.launchers.envKeys.forbiddenSwitch.includes("LH_GATEWAY_DISABLED"),
+    true,
+    "契约件丢了 forbiddenSwitch 记录",
+  );
+  const goContract = read(join(REPO_ROOT, "internal", "contract", "launcher.go"));
+  assert.equal(
+    goContract.includes(`GatewayPortEnv = "${inject.GATEWAY_PORT_ENV}"`),
+    true,
+    "Go 侧 GatewayPortEnv 与注入位 env 键名分叉",
+  );
+  const goDev = read(join(REPO_ROOT, "cmd", "lh-dev", "main.go"));
+  assert.equal(
+    goDev.includes("contract.GatewayPortEnv"),
+    true,
+    "lh-dev 没把网关端口 env 传给 vite（--gateway-port 与注入位会分叉）",
+  );
+  assert.equal(
+    goDev.includes(`contract.GatewayPortEnv+"="`),
+    true,
+    "lh-dev 没把契约件键名拼成 env 条目（转发形制变了，要一起改）",
+  );
+  // 禁止豁免开关：Go 启动器与 npm 薄壳都不得出现那条「关掉网关」的口子
+  for (const rel of ["cmd/lh-dev/main.go", "cmd/lh-gateway/main.go", "scripts/run-go.mjs"]) {
+    assert.equal(
+      read(join(REPO_ROOT, rel)).includes("LH_GATEWAY_DISABLED"),
+      false,
+      `${rel} 出现了 LH_GATEWAY_DISABLED——那条口子会让本文件的判据变成可选`,
+    );
+  }
 });
 
 /**
  * D4 · 端口覆盖通道的**现状**（写进判据，不留成注释里的过度声称）。
- * dev 侧由 scripts/dev.mjs 把 `--gateway-port` 转成 `LH_GATEWAY_PORT`（上面那条已锁），
+ * dev 侧由 `cmd/lh-dev` 把 `--gateway-port` 转成 `LH_GATEWAY_PORT`（上面那条已锁），
  * build 侧不带：所以 env 缺省时静态托管一定指默认端口，两侧的值可以分叉且无人报错。
  */
 test("env 缺省时注入指默认端口；构建脚本自己从不转发端口（覆盖只在 dev 侧）", () => {
@@ -190,11 +222,11 @@ test("env 缺省时注入指默认端口；构建脚本自己从不转发端口�
     `${gatewayWsUrl(DEFAULT_PORTS.gateway)}${inject.GATEWAY_WS_PATH}`,
     "缺省注入串换了形制（应与网关横幅 ws: 那一格同串）",
   );
-  const devRunner = read(DEV_RUNNER);
+  // dev 侧转发键名：契约件与 Go 常量三处同串（契约件 launchers.envKeys 现读自注入位源码）
   assert.equal(
-    devRunner.includes(inject.GATEWAY_PORT_ENV),
-    true,
-    `scripts/dev.mjs 不再写 ${inject.GATEWAY_PORT_ENV}：dev 侧的 --gateway-port 与注入位会分叉`,
+    PACK.launchers.envKeys.gatewayPort,
+    inject.GATEWAY_PORT_ENV,
+    `契约件不再承载 ${inject.GATEWAY_PORT_ENV}：dev 侧的 --gateway-port 与注入位会分叉`,
   );
   // 构建侧（root 的三条 build* + overlay 自己的 build）都不得自己转发端口：一旦有人加了，
   // 「静态托管拿默认端口」这句现状就不成立，上面的缺省判据要跟着重定。

@@ -28,10 +28,10 @@
       "deriveSources": [
         "packages/shared（@soforge/live-layout-shared/server）",
         "apps/overlay/vite.config.ts 的 input 表（入口清单的唯一来源）",
-        "scripts/lib/dev.mjs 与 scripts/dev.mjs（旗标、账本、指纹形制）",
+        "scripts/lib/dev.mjs（dev 旗标与 splitArgs 形制）+ cmd/lh-dev/main.go（角色表）+ internal/launch（账本、指纹）",
         "apps/overlay/gateway-inject.ts（注入位的 env 键名）"
       ],
-      "pinNote": "落表族今天只存在于 apps/gateway/src，switch-3 要删那棵树；让生成器读 dist/gateway 等于把 oracle 建在要被删的一侧"
+      "pinNote": "落表族按切换前的现盘读数冻结；switch-3 起由 Go 侧 go test 对账（contract_pack_test.go 与各包 pack 对齐测试），TS 那棵树保留一个评审周期"
     },
     "fixtureHygiene": "键名以 Parts 结尾的是分段数组，消费侧 join(\"\") 后使用；6–10 位整数走 10 幂字符串、字节量走 KiB。本件在 source 扫描面里，形制违规由 npm run lint 判红，不用豁免位",
     "familyOrder": [
@@ -2610,7 +2610,10 @@
       "lh-doctor"
     ],
     "buildTargets": [
-      "lh-gateway"
+      "lh-gateway",
+      "lh-dev",
+      "lh-stop",
+      "lh-doctor"
     ],
     "outputDir": "dist/gateway",
     "platformSuffix": {
@@ -2876,21 +2879,26 @@
         "overlay"
       ],
       "commandSource": "按 pid 现查进程命令行，不在账本里",
-      "derivedFrom": "scripts/lib/dev.mjs 的 devStatePath + scripts/dev.mjs 的 recordState"
+      "derivedFrom": "internal/launch（DevStatePath / LedgerRelativePath）+ cmd/lh-dev（recordLedger）"
     },
     "pidFingerprint": {
-      "gateway": "dist/gateway/main.js",
+      "gateway": "dist/gateway/lh-gateway",
       "overlay": "vite",
-      "afterSwitch": "网关那一枚必须换成 Go 产物名（§9.6 项 1），扩展名轴要一起归一"
+      "note": "网关指纹 = Go 产物相对路径（无扩展名）；命令行里的 .exe 与反斜杠由归一化轴匹配"
     },
     "fingerprintNormalization": {
       "slashes": "反斜杠 → 正斜杠",
       "case": "转小写",
+      "extension": "段尾 .exe 归一化掉（Windows 产物带后缀、账本指纹不带）",
       "match": "包含（不是相等）",
       "emptyFingerprint": "判不匹配：宁可不动手",
       "vectors": [
         {
-          "command": "D:\\repo\\dist\\gateway\\main.js --serve",
+          "command": "D:\\repo\\dist\\gateway\\lh-gateway.exe --serve",
+          "expect": true
+        },
+        {
+          "command": "/repo/dist/gateway/lh-gateway --serve",
           "expect": true
         },
         {

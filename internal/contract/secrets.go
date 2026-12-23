@@ -64,9 +64,7 @@ func MaskSecret(value *Value) string {
 	if value == nil || value.Kind == KindMissing {
 		return "missing"
 	}
-	if !value.IsString() {
-		return "missing"
-	}
+	// 非字符串（null / bool / number / 数组）按占位形态处理——与 shared.maskSecret 的 vectors 同口径。
 	if IsPlaceholderValue(value) {
 		return "placeholder"
 	}

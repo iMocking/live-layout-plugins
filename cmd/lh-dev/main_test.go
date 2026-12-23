@@ -1,0 +1,733 @@
+// cmd/lh-dev 的判据：拒收、占用播报、账本冲突/陈旧、旗标转发、照抄区逐字取横幅，
+// 以及一条真起两条进程的实跑臂（§9.6 项 1：旧 Node 侧两条实跑臂整体搬进 Go）。
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/iMocking/live-layout-plugins/internal/contract"
+	"github.com/iMocking/live-layout-plugins/internal/launch"
+	"github.com/iMocking/live-layout-plugins/internal/proc"
+)
+
+const miniViteConfig = `export default {
+  build: {
+    rollupOptions: {
+      input: {
+        index: "index.html",
+        ops: "ops.html",
+      },
+    },
+  },
+}
+`
+
+// fakeEnv 是假 deps 场景：网关横幅里的 ws/status 指到一枚真 httptest 服务，
+// 所以 wsHandshake 与 fetchConfigOrigins 走真网络；其余全为假件。
+type fakeEnv struct {
+	t           *testing.T
+	d           deps
+	reqs        *[]childReq
+	killed      *[]int
+	root        string
+	statePath   string
+	wsURL       string
+	statusURL   string
+	ledgerRaw   *[]byte
+	devPort     int
+	gatewayPort int
+}
+
+func newFakeEnv(t *testing.T, devPort, gatewayPort int) *fakeEnv {
+	t.Helper()
+	const defaultOrigins = `["http://127.0.0.1:5173","http://localhost:5173"]`
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/status":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"transport":{"configOrigins":`+defaultOrigins+`}}`)
+		case "/ws":
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			conn, buf, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			_, _ = buf.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+			_ = buf.Flush()
+			_ = conn.Close()
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	host := strings.TrimPrefix(ts.URL, "http://")
+	banner := "gateway · 已启动（只绑环回，Ctrl-C 结束）\n" +
+		"  ws:     ws://" + host + "/ws\n" +
+		"  status: " + ts.URL + "/status\n" +
+		"  logs:   http://" + host + "/logs/export\n" +
+		"  source: stub · 配置状态 ready\n" +
+		"  桩事件源在跑\n"
+
+	dir := t.TempDir()
+	env := &fakeEnv{
+		t:           t,
+		root:        filepath.Join(dir, "repo"),
+		statePath:   filepath.Join(dir, "state.json"),
+		wsURL:       "ws://" + host + "/ws",
+		statusURL:   ts.URL + "/status",
+		devPort:     devPort,
+		gatewayPort: gatewayPort,
+	}
+	reqs := []childReq{}
+	killed := []int{}
+	ledgerRaw := []byte{}
+	env.reqs, env.killed, env.ledgerRaw = &reqs, &killed, &ledgerRaw
+	env.d = deps{
+		root:      env.root,
+		overlay:   filepath.Join(env.root, "apps", "overlay"),
+		statePath: env.statePath,
+		exists:    func(string) bool { return true },
+		readText:  func(string) (string, error) { return miniViteConfig, nil },
+		probe: func(list []proc.Target) []proc.Check {
+			res := make([]proc.Check, len(list))
+			for i, t2 := range list {
+				res[i] = proc.Check{Port: t2.Port, Host: t2.Host, Free: true}
+			}
+			return res
+		},
+		alive:     func(int) bool { return false },
+		listening: func(int) []int { return nil },
+		command:   func(int) string { return "" },
+		kill: func(pid int, _ bool) proc.KillResult {
+			killed = append(killed, pid)
+			return proc.KillResult{OK: true, Detail: "fake kill"}
+		},
+		spawn: func(r childReq) *child {
+			reqs = append(reqs, r)
+			c := &child{kind: r.kind}
+			if r.kind == launch.KindGateway {
+				c.pid = 111
+				c.write([]byte(banner))
+			} else {
+				c.pid = 222
+				c.setExit("退出码 0") // 让 waitResident 立刻返回（本臂只判到照抄区）
+			}
+			return c
+		},
+		build: func(io.Writer) error { return nil },
+		get: func(string) (int, int, error) {
+			// 照抄区渲染时账本已落盘（recordLedger 在 u.get 之前调用），在这里快照一份
+			if raw, err := os.ReadFile(env.statePath); err == nil {
+				ledgerRaw = raw
+			}
+			return 200, 1234, nil
+		},
+		now: func() time.Time { return time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC) },
+	}
+	return env
+}
+
+func TestDevHelpAndRejections(t *testing.T) {
+	env := newFakeEnv(t, 5174, 5175)
+	var out bytes.Buffer
+	if rc := run(env.d, []string{"--help"}, &out); rc != 0 {
+		t.Errorf("--help 应退 0，实得 %d", rc)
+	}
+	text := out.String()
+	for _, needle := range []string{"用法：npm run dev -- [flags]", "别名 --port", "npm run stop", "--no-gateway", "--source"} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("--help 文案缺 %q：%s", needle, text)
+		}
+	}
+	for _, argv := range [][]string{
+		{"5174"},
+		{"--host", "0.0.0.0"},
+		{"--dev-port", "abc"},
+	} {
+		out.Reset()
+		rc := run(env.d, argv, &out)
+		if rc != 2 {
+			t.Errorf("argv %v 应退 2，实得 %d：%s", argv, rc, out.String())
+		}
+		if !strings.Contains(out.String(), "用法：npm run dev -- [flags]") {
+			t.Errorf("argv %v 拒收后应回显用法：%s", argv, out.String())
+		}
+		if !strings.Contains(out.String(), "✗") {
+			t.Errorf("argv %v 拒收应以 ✗ 报出：%s", argv, out.String())
+		}
+	}
+	if len(*env.reqs) != 0 {
+		t.Errorf("旗标被拒时不应 spawn：%d", len(*env.reqs))
+	}
+	if _, err := os.Stat(env.statePath); !os.IsNotExist(err) {
+		t.Error("旗标被拒时不应写账本")
+	}
+}
+
+func TestDevOccupiedPortReportedWithoutSpawning(t *testing.T) {
+	env := newFakeEnv(t, 5174, 5175)
+	env.d.probe = func(list []proc.Target) []proc.Check {
+		res := make([]proc.Check, len(list))
+		for i, t2 := range list {
+			busy := t2.Port == 5175
+			res[i] = proc.Check{Port: t2.Port, Host: t2.Host, Free: !busy}
+			if busy {
+				res[i].Code = "EADDRINUSE"
+			}
+		}
+		return res
+	}
+	env.d.listening = func(port int) []int {
+		if port == 5175 {
+			return []int{4321}
+		}
+		return nil
+	}
+	env.d.command = func(int) string { return "node scripts/dev.mjs --serve" }
+	var out bytes.Buffer
+	rc := run(env.d, []string{"--dev-port", "5174", "--gateway-port", "5175"}, &out)
+	if rc != 1 {
+		t.Errorf("端口被占应退 1，实得 %d", rc)
+	}
+	text := out.String()
+	for _, needle := range []string{
+		"端口 5175 已被占用（网关 WS，绑 127.0.0.1）", "dev 不顺延端口", "占用者 PID 4321",
+		"Stop-Process -Id 4321", "npm run stop",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("占用播报缺 %q：%s", needle, text)
+		}
+	}
+	if len(*env.reqs) != 0 {
+		t.Errorf("端口被占时不应 spawn 任何子进程：%d", len(*env.reqs))
+	}
+	if _, err := os.Stat(env.statePath); !os.IsNotExist(err) {
+		t.Error("端口被占时不应写账本")
+	}
+}
+
+func TestDevLiveLedgerBlocksStart(t *testing.T) {
+	env := newFakeEnv(t, 5174, 5175)
+	if err := proc.WriteState(env.statePath, proc.State{
+		Version: 1, Host: "127.0.0.1", StartedAt: "2026-12-23T00:00:00.000Z", Root: "C:/repo",
+		Procs: []proc.Record{{Kind: launch.KindGateway, PID: 777, Port: 5175, Fingerprint: launch.PidFingerprint(launch.KindGateway)}},
+	}); err != nil {
+		t.Fatalf("写账本失败：%v", err)
+	}
+	env.d.alive = func(pid int) bool { return pid == 777 }
+	var out bytes.Buffer
+	rc := run(env.d, []string{"--dev-port", "5174", "--gateway-port", "5175"}, &out)
+	if rc != 1 {
+		t.Errorf("已有活账本应退 1，实得 %d：%s", rc, out.String())
+	}
+	text := out.String()
+	for _, needle := range []string{"已有一组 dev 在跑", "gateway pid=777 :5175", "npm run stop"} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("账本冲突播报缺 %q：%s", needle, text)
+		}
+	}
+	if len(*env.reqs) != 0 {
+		t.Errorf("账本冲突时不应 spawn：%d", len(*env.reqs))
+	}
+	if _, err := os.Stat(env.statePath); err != nil {
+		t.Error("账本冲突时不应删现有账本")
+	}
+}
+
+func TestDevHappyPathWritesLedgerAndCopyArea(t *testing.T) {
+	env := newFakeEnv(t, 5199, 5175)
+	// 陈旧账本（PID 已不在）：应被清掉并按新进程重写，不挡启动
+	if err := proc.WriteState(env.statePath, proc.State{
+		Version: 1, Host: "127.0.0.1", StartedAt: "old", Root: "C:/old",
+		Procs: []proc.Record{{Kind: launch.KindGateway, PID: 999, Port: 5175, Fingerprint: launch.PidFingerprint(launch.KindGateway)}},
+	}); err != nil {
+		t.Fatalf("写陈旧账本失败：%v", err)
+	}
+	var out bytes.Buffer
+	rc := run(env.d, []string{"--dev-port", "5199", "--gateway-port", "5175", "--source", "stub"}, &out)
+	if rc != 0 {
+		t.Fatalf("happy path 应退 0，实得 %d：%s", rc, out.String())
+	}
+	text := out.String()
+
+	if len(*env.reqs) != 2 {
+		t.Fatalf("应 spawn 2 条子进程，实得 %d", len(*env.reqs))
+	}
+	gw, ov := (*env.reqs)[0], (*env.reqs)[1]
+	if gw.kind != launch.KindGateway {
+		t.Errorf("第一条应是 gateway：%s", gw.kind)
+	}
+	wantGwExe := filepath.Join(env.root, "dist", "gateway", "lh-gateway"+exeSuffix())
+	if gw.exe != wantGwExe {
+		t.Errorf("网关 exe = %q，应为 %q", gw.exe, wantGwExe)
+	}
+	wantGwArgs := []string{"--serve", "--port", "5175", "--source", "stub"}
+	if strings.Join(gw.args, " ") != strings.Join(wantGwArgs, " ") {
+		t.Errorf("网关 argv = %v，应为 %v", gw.args, wantGwArgs)
+	}
+	if gw.cwd != env.root {
+		t.Errorf("网关 cwd = %q，应为 %q", gw.cwd, env.root)
+	}
+	if ov.kind != launch.KindOverlay || ov.exe != "node" {
+		t.Errorf("第二条应是 overlay/node：%+v", ov)
+	}
+	viteBin := filepath.Join(env.root, "node_modules", "vite", "bin", "vite.js")
+	wantViteArgs := []string{viteBin, "--host", "127.0.0.1", "--port", "5199", "--strictPort"}
+	if strings.Join(ov.args, " ") != strings.Join(wantViteArgs, " ") {
+		t.Errorf("vite argv = %v，应为 %v", ov.args, wantViteArgs)
+	}
+	if ov.cwd != env.d.overlay {
+		t.Errorf("vite cwd = %q，应为 %q", ov.cwd, env.d.overlay)
+	}
+	foundEnv := false
+	for _, e := range ov.env {
+		if e == contract.GatewayPortEnv+"=5175" {
+			foundEnv = true
+		}
+	}
+	if !foundEnv {
+		t.Errorf("vite env 缺 %s=5175", contract.GatewayPortEnv)
+	}
+
+	// 账本快照（照抄区渲染时抓的）
+	if len(*env.ledgerRaw) == 0 {
+		t.Fatal("照抄区渲染时账本还没落盘")
+	}
+	var st proc.State
+	if err := json.Unmarshal(*env.ledgerRaw, &st); err != nil {
+		t.Fatalf("账本 JSON 不可解：%v", err)
+	}
+	if st.Version != 1 || st.Host != "127.0.0.1" || st.StartedAt != "2026-12-23T00:00:00.000Z" || len(st.Procs) != 2 {
+		t.Errorf("账本头不符：%+v", st)
+	}
+	wantProcs := []proc.Record{
+		{Kind: launch.KindGateway, PID: 111, Port: 5175, Fingerprint: launch.PidFingerprint(launch.KindGateway)},
+		{Kind: launch.KindOverlay, PID: 222, Port: 5199, Fingerprint: launch.PidFingerprint(launch.KindOverlay)},
+	}
+	if len(st.Procs) == 2 {
+		for i := range wantProcs {
+			if st.Procs[i] != wantProcs[i] {
+				t.Errorf("账本条目[%d] = %+v，应为 %+v", i, st.Procs[i], wantProcs[i])
+			}
+		}
+	}
+
+	for _, needle := range []string{
+		"本机一键启动（npm run dev · " + filepath.ToSlash(env.root) + "）",
+		"· 网关已就绪：" + env.wsURL,
+		"──── 照抄区（直播姬「素材 → 添加素材 → 浏览器」逐字抄，别手拼路径） ────",
+		"✓ http://127.0.0.1:5199/index.html   观众可见层画面（200 · 1234 B）",
+		"✓ http://127.0.0.1:5199/ops.html   本机运营面（200 · 1234 B）",
+		"✓ " + env.wsURL + "   网关事件流 ws（逐字取自下方网关横幅；握手成功",
+		"✓ " + env.statusURL + "   状态端点（configOrigins http://127.0.0.1:5173 / http://localhost:5173）",
+		"网关自带横幅原文（ws: / status: / logs: / source: 就是照抄区的出处）：",
+		"  ws:     " + env.wsURL,
+		"  status: " + env.statusURL,
+		"⚠ 当前 dev 源 http://127.0.0.1:5199 不在网关的 config.apply 白名单里（现读 http://127.0.0.1:5173 / http://localhost:5173）",
+		"dev 账本",
+		"· 两条进程的输出会接在这里",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("输出缺 %q：\n%s", needle, text)
+		}
+	}
+	if len(*env.killed) != 1 || (*env.killed)[0] != 111 {
+		t.Errorf("收尾应只结束未退出的网关（111），实得 %v", *env.killed)
+	}
+	if _, err := os.Stat(env.statePath); !os.IsNotExist(err) {
+		t.Error("dev 收尾后账本应被删")
+	}
+}
+
+func TestDevNoGatewaySkipsGatewayChild(t *testing.T) {
+	env := newFakeEnv(t, 5198, 5310)
+	var out bytes.Buffer
+	rc := run(env.d, []string{"--no-gateway", "--dev-port", "5198"}, &out)
+	if rc != 0 {
+		t.Fatalf("--no-gateway 应退 0，实得 %d：%s", rc, out.String())
+	}
+	if len(*env.reqs) != 1 || (*env.reqs)[0].kind != launch.KindOverlay {
+		t.Fatalf("--no-gateway 只应 spawn overlay：%+v", *env.reqs)
+	}
+	text := out.String()
+	for _, needle := range []string{"网关未起（--no-gateway）", "✓ http://127.0.0.1:5198/index.html"} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("输出缺 %q：%s", needle, text)
+		}
+	}
+	if strings.Contains(text, "网关已就绪") {
+		t.Errorf("--no-gateway 不应有「网关已就绪」：%s", text)
+	}
+	if len(*env.ledgerRaw) == 0 {
+		t.Fatal("--no-gateway 也应写账本")
+	}
+	var st proc.State
+	if err := json.Unmarshal(*env.ledgerRaw, &st); err != nil {
+		t.Fatalf("账本 JSON 不可解：%v", err)
+	}
+	if len(st.Procs) != 1 || st.Procs[0].Kind != launch.KindOverlay || st.Procs[0].Port != 5198 {
+		t.Errorf("--no-gateway 账本应只记 overlay：%+v", st.Procs)
+	}
+}
+
+func TestEnsureGatewayArtifactArms(t *testing.T) {
+	env := newFakeEnv(t, 5174, 5175)
+	gatewayBin := filepath.Join(env.root, "dist", "gateway", "lh-gateway"+exeSuffix())
+	var out bytes.Buffer
+
+	env.d.build = func(io.Writer) error { return errors.New("boom") }
+	if err := ensureGatewayArtifact(env.d, &out, gatewayBin); err == nil {
+		t.Error("build 失败应回错")
+	}
+	for _, needle := range []string{"网关产物缺失", "npm run build 没成", "boom"} {
+		if !strings.Contains(out.String(), needle) {
+			t.Errorf("build 失败播报缺 %q：%s", needle, out.String())
+		}
+	}
+
+	out.Reset()
+	env.d.build = func(io.Writer) error { return nil }
+	env.d.exists = func(string) bool { return false }
+	if err := ensureGatewayArtifact(env.d, &out, gatewayBin); err == nil {
+		t.Error("build rc=0 但产物仍不在应回错")
+	}
+	for _, needle := range []string{"build rc=0", "仍不在", "GO_BUILD_TARGETS"} {
+		if !strings.Contains(out.String(), needle) {
+			t.Errorf("产物仍缺失播报缺 %q：%s", needle, out.String())
+		}
+	}
+
+	out.Reset()
+	env.d.exists = func(string) bool { return true }
+	if err := ensureGatewayArtifact(env.d, &out, gatewayBin); err != nil {
+		t.Errorf("产物在时应回 nil：%v", err)
+	}
+	if !strings.Contains(out.String(), "先跑一次 npm run build") {
+		t.Errorf("缺「先跑一次 npm run build」：%s", out.String())
+	}
+}
+
+func TestFetchConfigOriginsAndWsHandshake(t *testing.T) {
+	env := newFakeEnv(t, 5174, 5175)
+	origins, err := fetchConfigOrigins(env.statusURL)
+	if err != nil {
+		t.Fatalf("fetchConfigOrigins 失败：%v", err)
+	}
+	if strings.Join(origins, " ") != "http://127.0.0.1:5173 http://localhost:5173" {
+		t.Errorf("configOrigins = %v", origins)
+	}
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "not json")
+	}))
+	t.Cleanup(bad.Close)
+	if _, err := fetchConfigOrigins(bad.URL); err == nil {
+		t.Error("非 JSON 的 /status 应回错")
+	}
+
+	ok, note := wsHandshake(env.wsURL)
+	if !ok || !strings.Contains(note, "握手成功") {
+		t.Errorf("wsHandshake(横幅 ws) = (%v, %q)，应 101 成功", ok, note)
+	}
+	if ok, note := wsHandshake(bad.URL + "/ws"); ok {
+		t.Errorf("普通 HTTP 200 不应算握手成功：%q", note)
+	}
+	if ok, _ := wsHandshake("://bad"); ok {
+		t.Error("非法 URL 应判失败")
+	}
+}
+
+// ---------------------------------------------------------------- 实跑臂（§9.6 项 1）
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+func freeTestPort(t *testing.T, avoid ...int) int {
+	t.Helper()
+	for i := 0; i < 30; i++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("试探空闲端口失败：%v", err)
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		_ = ln.Close()
+		skip := false
+		for _, a := range avoid {
+			if port == a {
+				skip = true
+			}
+		}
+		if !skip {
+			return port
+		}
+	}
+	t.Fatal("拿不到空闲端口")
+	return 0
+}
+
+func uniqueStrings(list []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, s := range list {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	abs, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatalf("解析仓库根失败：%v", err)
+	}
+	return abs
+}
+
+// TestDevRealRunWithStop 是一条真起两条进程的实跑：lh-dev 起网关 + vite dev server，
+// 照抄区每串都可达，ws 与网关横幅字面相同，lh-stop 释放端口并退 0。
+func TestDevRealRunWithStop(t *testing.T) {
+	root := repoRoot(t)
+	if _, err := os.Stat(filepath.Join(root, "node_modules", "vite", "bin", "vite.js")); err != nil {
+		t.Fatalf("node_modules/vite 不在（先 npm install）：%v", err)
+	}
+	tmp := t.TempDir()
+	devBin := filepath.Join(tmp, "lh-dev"+exeSuffix())
+	stopBin := filepath.Join(tmp, "lh-stop"+exeSuffix())
+	buildOne := func(out, pkg string) {
+		t.Helper()
+		cmd := exec.Command("go", "build", "-o", out, pkg)
+		cmd.Dir = root
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go build %s 失败：%v\n%s", pkg, err, b)
+		}
+	}
+	buildOne(devBin, "./cmd/lh-dev")
+	buildOne(stopBin, "./cmd/lh-stop")
+	gwBin := filepath.Join(root, filepath.FromSlash(launch.GatewayArtifact())) + exeSuffix()
+	if _, err := os.Stat(gwBin); err != nil {
+		buildOne(gwBin, "./cmd/lh-gateway")
+	}
+
+	devPort := freeTestPort(t, contract.DefaultDevServerPort, contract.DefaultGatewayPort)
+	gatewayPort := freeTestPort(t, contract.DefaultDevServerPort, contract.DefaultGatewayPort, devPort)
+	statePath := launch.DevStatePath("")
+	_ = proc.ClearState(statePath)
+
+	cmd := exec.Command(devBin, "--dev-port", strconv.Itoa(devPort), "--gateway-port", strconv.Itoa(gatewayPort), "--source", "stub")
+	cmd.Dir = root
+	buf := &lockedBuffer{}
+	cmd.Stdout = buf
+	cmd.Stderr = buf
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("起 lh-dev 失败：%v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	exited := false
+	defer func() {
+		if !exited {
+			_ = proc.KillTree(cmd.Process.Pid, true)
+			<-done
+		}
+		if st := proc.ReadState(statePath); st != nil {
+			for _, r := range st.Procs {
+				if pid, ok := proc.PositiveInt(r.PID); ok {
+					_ = proc.KillTree(pid, true)
+				}
+			}
+		}
+		_ = proc.ClearState(statePath)
+	}()
+
+	deadline := time.Now().Add(120 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		text := buf.String()
+		if strings.Contains(text, "· 两条进程的输出会接在这里") {
+			ready = true
+			break
+		}
+		select {
+		case err := <-done:
+			exited = true
+			t.Fatalf("lh-dev 提前退出：%v\n%s", err, tailLines(text, 30))
+		default:
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatalf("120s 内没打完照抄区：\n%s", tailLines(buf.String(), 30))
+	}
+	out := buf.String()
+
+	// 账本：两条进程、端口、指纹、活着、命令行复核
+	st := proc.ReadState(statePath)
+	if st == nil {
+		t.Fatalf("dev 起来了却没写账本：\n%s", out)
+	}
+	if len(st.Procs) != 2 {
+		t.Fatalf("账本应记 2 条：%+v", st.Procs)
+	}
+	seen := map[string]bool{}
+	for _, r := range st.Procs {
+		seen[r.Kind] = true
+		pid, ok := proc.PositiveInt(r.PID)
+		if !ok || !proc.PidAlive(pid) {
+			t.Errorf("%s pid 读不到或不活着：%v", r.Kind, r.PID)
+			continue
+		}
+		port, _ := proc.PositiveInt(r.Port)
+		wantPort := devPort
+		if r.Kind == launch.KindGateway {
+			wantPort = gatewayPort
+		}
+		if port != wantPort {
+			t.Errorf("%s 端口 %d ≠ %d", r.Kind, port, wantPort)
+		}
+		if r.Fingerprint != launch.PidFingerprint(r.Kind) {
+			t.Errorf("%s 指纹 %q ≠ %q", r.Kind, r.Fingerprint, launch.PidFingerprint(r.Kind))
+		}
+		if cl := proc.ProcessCommand(pid); cl != "" && !launch.CommandMatchesFingerprint(cl, launch.PidFingerprint(r.Kind)) {
+			t.Errorf("%s 命令行与指纹不匹配：%s", r.Kind, cl)
+		}
+	}
+	if !seen[launch.KindGateway] || !seen[launch.KindOverlay] {
+		t.Errorf("账本缺 kind：%v", seen)
+	}
+
+	// 照抄区：每串可达，ws 与横幅字面相同
+	lines := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+	copyLines := []string{}
+	for _, l := range lines {
+		if strings.ContainsAny(l, "✓✗") && strings.Contains(l, "://") {
+			copyLines = append(copyLines, l)
+		}
+	}
+	if len(copyLines) < 5 {
+		t.Errorf("照抄区只有 %d 行可抄地址：\n%s", len(copyLines), strings.Join(copyLines, "\n"))
+	}
+	portAlt := strconv.Itoa(devPort) + "|" + strconv.Itoa(gatewayPort)
+	stopClass := `[^\s（）)"'，,]*`
+	httpRe := regexp.MustCompile(`https?://127\.0\.0\.1:(?:` + portAlt + `)/` + stopClass)
+	httpUrls := uniqueStrings(httpRe.FindAllString(out, -1))
+	if len(httpUrls) < 4 {
+		t.Errorf("只提取到 %d 枚本端口对上的 http 地址：%v", len(httpUrls), httpUrls)
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	for _, u := range httpUrls {
+		res, err := client.Get(u)
+		if err != nil {
+			t.Errorf("横幅地址 %s 打不开：%v", u, err)
+			continue
+		}
+		_ = res.Body.Close()
+		if res.StatusCode < 200 || res.StatusCode >= 400 {
+			t.Errorf("横幅地址 %s 实际返回 %d", u, res.StatusCode)
+		}
+	}
+	wsRe := regexp.MustCompile(`ws://127\.0\.0\.1:` + strconv.Itoa(gatewayPort) + `/` + stopClass)
+	wsUrls := uniqueStrings(wsRe.FindAllString(out, -1))
+	banner := launch.ParseGatewayBanner(out)
+	if banner == nil || banner.WS == nil {
+		t.Fatalf("输出里没有网关自带横幅的 ws: 行：\n%s", out)
+	}
+	bannerWS := *banner.WS
+	var copyWs []string
+	for _, l := range copyLines {
+		copyWs = append(copyWs, wsRe.FindAllString(l, -1)...)
+	}
+	copyWs = uniqueStrings(copyWs)
+	if len(copyWs) == 0 {
+		t.Errorf("照抄区里没有 ws 地址：%s", strings.Join(copyLines, "\n"))
+	} else if len(copyWs) != 1 || copyWs[0] != bannerWS {
+		t.Errorf("照抄区 ws %v 与横幅 ws %q 不逐字相同", copyWs, bannerWS)
+	}
+	if len(wsUrls) != 1 || wsUrls[0] != bannerWS {
+		t.Errorf("输出里出现别形 ws 地址：%v（横幅 %q）", wsUrls, bannerWS)
+	}
+	if strings.Count(bannerWS, "/ws") != 1 {
+		t.Errorf("ws 串里出现了 %d 枚 /ws 尾段：%s", strings.Count(bannerWS, "/ws"), bannerWS)
+	}
+	if !strings.Contains(out, "  ws:     "+bannerWS) {
+		t.Errorf("网关横幅原文 `  ws:     %s` 不在输出里", bannerWS)
+	}
+	if banner.Status == nil || !strings.Contains(out, "  status: "+*banner.Status) {
+		t.Error("网关横幅原文 status 行不在输出里")
+	}
+	if !regexp.MustCompile(`白名单|来源`).MatchString(out) {
+		t.Error("换端口时没点名 config.apply 来源白名单的代价")
+	}
+	if !strings.Contains(out, "不在网关的 config.apply 白名单里") {
+		t.Errorf("非默认 dev 端口应点名白名单代价：\n%s", out)
+	}
+
+	// 收尾交给 lh-stop
+	stopCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	stopCmd := exec.CommandContext(stopCtx, stopBin)
+	stopCmd.Dir = root
+	stopOut, stopErr := stopCmd.CombinedOutput()
+	if stopErr != nil {
+		t.Fatalf("stop 应 rc=0，实得 %v\n%s", stopErr, stopOut)
+	}
+	if !regexp.MustCompile(`已释放`).MatchString(string(stopOut)) {
+		t.Errorf("stop 输出缺「已释放」：%s", stopOut)
+	}
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Error("stop 跑完账本还在")
+	}
+	checks := proc.ProbePorts([]proc.Target{
+		{Port: devPort, Host: contract.LoopbackHost},
+		{Port: gatewayPort, Host: contract.LoopbackHost},
+	})
+	for _, c := range checks {
+		if !c.Free {
+			t.Errorf("端口 %d 收尾后仍在监听（stop 说释放了，实测没有）", c.Port)
+		}
+	}
+	select {
+	case err := <-done:
+		exited = true
+		if err != nil {
+			t.Errorf("stop 后 lh-dev 应以 rc=0 退出：%v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Error("stop 后 15s 内 lh-dev 未退出")
+	}
+}

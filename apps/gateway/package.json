@@ -6,8 +6,7 @@
   "description": "本机网关：持密钥、归一化、广播 envelope（docs/02 §2）。M0 只做配置装载与「未配置」状态。",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "node ../../dist/gateway/main.js --serve"
+    "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@soforge/live-layout-shared": "*",

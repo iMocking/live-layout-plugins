@@ -1,5 +1,5 @@
 /**
- * 构建产物落点的**形制**机检（评审 F-outDir，2026-12-16）
+ * 构建产物落点的**形制**机检（评审 F-outDir，2026-12-16；switch-3 改判据来源）
  *
  * 要防的事故：一次 `npm run build:overlay` 把整个仓库根 `dist/` 连锅端。vite 的
  * `emptyOutDir: true` 清的是 `outDir` 指向的那**一整棵**子树，所以 outDir 少写一段应用名
@@ -7,6 +7,12 @@
  * 且现场看起来只是「另一个应用没构建」。2026-12-15 的落点集中改动（apps 侧产物迁到仓库根）
  * 把两处 outDir 写成 `../../dist/<app>`，全靠人眼看对，改前现盘**没有任何**断言守着形制
  * （只有落点字符串与产物内容两族用例，它们都不读配置源文件）。
+ *
+ * switch-3 起 gateway 产物由 Go 构建产出（`scripts/build-go.mjs` 的 `go build -o`），
+ * 旧 TS 网关的 `apps/gateway/tsconfig.json` 不再参与 `npm run build`——所以第二条用例
+ * 改断 Go 侧落点形制：`-o` 目标只能来自唯一持有者 `scripts/lib/go.mjs` 的 `goArtifactPath()`，
+ * 且对四枚启动器 × 两平台解析后都等于 `<仓库根>/dist/gateway/<name>`；`build-go.mjs` 代码里
+ * `"-o"` 恰好一处、仓库根字面 `dist/gateway` 零处（0 命中/多命中都报红，见下）。
  *
  * 判据只读**配置源文件文本**，绝不读 `dist/` 产物：`dist/` 在 .gitignore 里，换一台没跑过
  * 构建的机器上产物面是空的，按产物断言会得到「找不到落点 = 全绿」的假绿。这与
@@ -21,7 +27,7 @@
  * 「恰有一条」下限断言**主动报红**，不会静默放行。
  *
  * 结构刻意是「一个应用一条用例」：形制与清空杠杆成对都落在同一条里，这样只改 overlay 或只改
- * gateway 的注入各只翻红**一条**用例，红数能直接归因到被注入的那个应用。第 3 条只读内存里
+ * gateway 的注入各只翻红**一条**用例，红数能直接归因到被注入的那个应用。最后一条只读内存里
  * 现造的夹具、不碰仓库文件，所以两臂都不牵连它。
  */
 import { test } from "node:test";
@@ -29,6 +35,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  GO_COMMANDS,
+  GO_OUTPUT_DIR,
+  goArtifactPath,
+  goArtifactRel,
+  goBinaryName,
+} from "../scripts/lib/go.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST_ROOT = join(REPO_ROOT, "dist");
@@ -39,13 +52,15 @@ const OUTDIR_DECL = /^[ \t]*"?outDir"?[ \t]*:[ \t]*"([^"]+)"/gm;
 const EMPTY_OUTDIR_DECL = /^[ \t]*"?emptyOutDir"?[ \t]*:[ \t]*(true|false)/gm;
 
 /**
- * 落点集中改动涉及的两个应用。`packages/shared` 按裁决原地出 `packages/shared/dist`，
- * 不在本条口径内。`config` 是**声明 outDir 的那个文件**（overlay 走 vite，gateway 走 tsc）。
+ * 落点集中改动涉及的 overlay。`packages/shared` 按裁决原地出 `packages/shared/dist`，
+ * 不在本条口径内；gateway 的落点改由第二条用例按 Go `-o` 声明对账。
  */
-const APPS = [
-  { name: "overlay", config: "apps/overlay/vite.config.ts" },
-  { name: "gateway", config: "apps/gateway/tsconfig.json" },
-];
+const APPS = [{ name: "overlay", config: "apps/overlay/vite.config.ts" }];
+
+/** 剥掉 JS 注释（块注释 + 行注释）：docstring 里提到的 `-o` / `dist/gateway` 不是代码声明 */
+function stripJsComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+}
 
 /** 取 outDir 声明值；命中数不是 1 直接报红（0 = 键被改名/删掉/换形制，闸门不得静默恒真） */
 function outDirValue(text, where) {
@@ -119,12 +134,63 @@ test("overlay 的 outDir = 仓库根 dist/overlay，且 emptyOutDir 杠杆不得
   );
 });
 
-test("gateway 的 outDir = 仓库根 dist/gateway（tsc 侧无 emptyOutDir，形制同口径）", () => {
-  const shape = assertShape(APPS[1]);
+test("gateway 的 -o 落点 = 仓库根 dist/gateway/<name>（go build 唯一 -o 声明，形制同口径）", () => {
+  const buildConfig = "scripts/build-go.mjs";
+  const code = stripJsComments(readFileSync(join(REPO_ROOT, buildConfig), "utf8"));
+  // 「恰有一处 -o」：0 处 = 声明被挪走或换了形制；多处 = 落点有了第二份真相
+  const oFlags = [...code.matchAll(/"-o"/g)];
   assert.equal(
-    shape.emptyOutDir,
-    null,
-    "apps/gateway/tsconfig.json 里出现了 emptyOutDir —— 该键属 vite，tsc 侧不认，口径要重算",
+    oFlags.length,
+    1,
+    `${buildConfig} 代码里应恰有一处 "-o" 声明，实得 ${oFlags.length} 处——` +
+      "0 处说明形制变了，多处说明落点存在第二份声明",
+  );
+  assert.match(
+    code,
+    /args:\s*\(command\)\s*=>\s*\["build",\s*"-o",\s*goArtifactPath\(command\),\s*`\.\/cmd\/\$\{command\}`\]/,
+    `${buildConfig} 的 -o 目标不再是 goArtifactPath(command)（唯一持有者 scripts/lib/go.mjs）`,
+  );
+  assert.equal(
+    code.includes("dist/gateway"),
+    false,
+    `${buildConfig} 代码里写死了 dist/gateway 字面：落点又出现第二份真相（该从 scripts/lib/go.mjs 取）`,
+  );
+  assert.equal(
+    GO_OUTPUT_DIR,
+    "dist/gateway",
+    `GO_OUTPUT_DIR 应为 dist/gateway，实得 ${GO_OUTPUT_DIR}`,
+  );
+  assert.ok(GO_COMMANDS.length >= 4, `GO_COMMANDS 应含四枚启动器，实得 ${GO_COMMANDS.join(",")}`);
+  for (const command of GO_COMMANDS) {
+    for (const platform of ["win32", "linux"]) {
+      const name = goBinaryName(command, platform);
+      const abs = goArtifactPath(command, GO_OUTPUT_DIR, platform, REPO_ROOT);
+      assert.equal(
+        abs,
+        join(REPO_ROOT, "dist", "gateway", name),
+        `-o 绝对路径形制（${command}/${platform}）`,
+      );
+      const withinDist = relative(DIST_ROOT, abs);
+      assert.equal(withinDist.startsWith(".."), false, `-o 落点越出 dist：${abs}`);
+      assert.notEqual(withinDist, "", `-o 落点就是 dist 根（会碰掉别的应用产物）：${abs}`);
+      assert.equal(
+        withinDist,
+        `gateway${sep}${name}`,
+        `-o 落点必须是 <仓库根>/dist/gateway/<name>（实得相对段 "${withinDist}"）`,
+      );
+      assert.equal(
+        goArtifactRel(command, GO_OUTPUT_DIR, platform),
+        `dist/gateway/${name}`,
+        `产物相对路径形制（${command}/${platform}）`,
+      );
+    }
+  }
+  // 反证：少一段应用名（落点掉到 dist 根或别的应用段）时，上面的段名对照必须不成立
+  const badWithin = relative(DIST_ROOT, join(REPO_ROOT, "dist", GO_COMMANDS[0]));
+  assert.notEqual(
+    badWithin,
+    `gateway${sep}${goBinaryName(GO_COMMANDS[0], "win32")}`,
+    "段名对照臂失效",
   );
 });
 

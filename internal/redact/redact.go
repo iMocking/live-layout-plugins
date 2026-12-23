@@ -101,7 +101,8 @@ func isBenignNumberKey(key string, present bool) bool {
 // jsSpaceClass 是 JS `\s` 的字符集（RE2 的 \s 少了 \v 与不换行空格等，故显式列出）。
 // Go 的 RE2 不认 \uXXXX（那是 JS 的写法），一律换成 \x{…}；否则本包 init 即 panic，
 // 网关在第一条日志之前就被自己拖死。字符集与 TS 的 jsSpaceClass 逐码点相同。
-const jsSpaceClass = `[\t\n\v\f\r \x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]`
+const jsSpaceInner = `\t\n\v\f\r \x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}`
+const jsSpaceClass = `[` + jsSpaceInner + `]`
 
 func isPlaceholder(value string) bool {
 	trimmed := contract.JsTrim(value)
@@ -171,7 +172,7 @@ func isMaskedOrEmpty(value string) bool {
 // 自由文本清洗
 // ---------------------------------------------------------------------------
 
-var cookieHeaderRe = regexp.MustCompile(`(?i)(?:^|` + jsSpaceClass + `|[,;])(cookie|set-cookie|authorization|x-bilibili-[^:` + jsSpaceClass + `]*)` + jsSpaceClass + `*[=:]` + jsSpaceClass + `*[^\r\n]*`)
+var cookieHeaderRe = regexp.MustCompile(`(?i)(?:^|` + jsSpaceClass + `|[,;])(cookie|set-cookie|authorization|x-bilibili-[^:` + jsSpaceInner + `]*)` + jsSpaceClass + `*[=:]` + jsSpaceClass + `*[^\r\n]*`)
 
 // 行内赋值覆盖 `键=值` / `键: 值`（cookie 片段、query string、JSON 残片）。
 // 键名与分隔符之间允许一个引号：不认它就无法审计自己刚写出的 NDJSON 行。
@@ -179,7 +180,7 @@ var cookieHeaderRe = regexp.MustCompile(`(?i)(?:^|` + jsSpaceClass + `|[,;])(coo
 var inlineAssignmentRe = regexp.MustCompile(
 	`(^|[^0-9A-Za-z_.\-])([A-Za-z_\x{4e00}-\x{9fa5}][0-9A-Za-z_\x{4e00}-\x{9fa5}]{1,31})(["']?)` +
 		jsSpaceClass + `*([=:])` + jsSpaceClass +
-		`*("([^"\n]{1,200})"|'([^'\n]{1,200})'|[^` + jsSpaceClass + `,;"'&}\]\[{]{1,200})`)
+		`*("([^"\n]{1,200})"|'([^'\n]{1,200})'|([^` + jsSpaceInner + `,;"'&}\]\[{]{1,200}))`)
 
 var highEntropyClass = "ABCDEFGHIJKLMNOPQRSTUVWXYZ" + "abcdefghijklmnopqrstuvwxyz" +
 	"01234" + "56789+/=_-"
