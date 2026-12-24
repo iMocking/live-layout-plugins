@@ -1,6 +1,8 @@
 # 依赖与产物
 node_modules/
 dist/
+# 打包暂存与反向臂仿件（scripts/release-pack.cjs 的 arms 落 build/rpack-arms/）
+build/
 *.tsbuildinfo
 .vite/
 coverage/

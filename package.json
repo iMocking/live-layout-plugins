@@ -36,6 +36,7 @@
     "stop": "node scripts/run-go.mjs stop",
     "start:gateway": "node scripts/run-go.mjs gateway --serve",
     "clean": "node scripts/clean.mjs",
+    "dist:desktop": "node scripts/release-pack.cjs desktop",
     "build:console": "npm run build --workspace @soforge/live-layout-console",
     "typecheck:console": "npm run typecheck --workspace @soforge/live-layout-console"
   },

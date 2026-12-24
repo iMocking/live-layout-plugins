@@ -51,6 +51,7 @@ const LOCAL_FACES = [
  */
 const TRACKED_FACES = [
   "config/config.yaml",
+  "config/packaging.yml",
   "contract/gateway-v1.json",
   "cmd/lh-gateway/main.go",
   "internal/redact/redact.go",
