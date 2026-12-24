@@ -77,6 +77,8 @@ export const OPS_ANCHORS = Object.freeze({
   dirtyChip: '[data-lh-ops="dirty"]',
   dirtyValue: '[data-lh-ops-value="dirty"]',
   mountFor: (id: string) => `[data-lh-ops-mount="${id}"]`,
+  /** DEC-93 的一块一页：换页只改这些 `<section>` 的 `hidden`，不重写壳 */
+  pageFor: (id: string) => `[data-lh-ops-page="${id}"]`,
 });
 
 /** 顶栏脏计数的写入意图（纯数据：假根与真 DOM 走同一条断言） */

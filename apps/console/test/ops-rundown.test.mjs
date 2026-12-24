@@ -53,6 +53,7 @@ const collectMod = await import(srcUrl("legacy/ops/collect.ts"));
 const opsShellMod = await import(srcUrl("legacy/ops/ops.ts"));
 const feedlistMod = await import(srcUrl("legacy/ops/feedlist.ts"));
 const storageMod = await import(srcUrl("legacy/ops/storage.ts"));
+const sourcesMod = await import(srcUrl("legacy/ops/sources.ts"));
 const composeMod = await import(stageUrl("compose.ts"));
 
 const PACK = JSON.parse(readRepo("contract/gateway-v1.json"));
@@ -141,6 +142,7 @@ const { OPS_RUNDOWN_LIMITS, createRundownModel, renderRundownRows, renderRundown
   rundownMod;
 const { OPS_ANCHORS, dirtyChipPatch, syncDirtyChip } = domMod;
 const { PANEL_ANCHORS, RUNDOWN_SAVE_TYPE, mountOpsPanels } = panelsMod;
+const { SOURCE_FIELD_LIST, renderSourceShell } = sourcesMod;
 
 /* ------------------------------------------------------------------ *
  * 假根：解析真实 markup，支持 [attr="value"] / [attr] 查询
@@ -354,7 +356,7 @@ test("转义副本与上屏原件逐字同源（dom.ts ↔ feed/feed.ts，一处
   assert.notEqual(dropped, ops, "函数体提取谓词失效（少一条规则也不响）");
 });
 
-test("锚点表与壳字面对得上：顶栏两枚 chip、三块挂载点、面板内每一位都有落点", () => {
+test("锚点表与壳字面对得上：顶栏两枚 chip、四块挂载点、面板内每一位都有落点", () => {
   const shell = opsShellMod.opsShell();
   assert.equal(shell.includes('data-lh-ops="dirty"'), true, "壳里没有脏计数挂载位");
   assert.equal(shell.includes('data-lh-ops-value="dirty"'), true, "脏计数的内层读数位换名了");
@@ -363,20 +365,36 @@ test("锚点表与壳字面对得上：顶栏两枚 chip、三块挂载点、面
     true,
     "被拒来源 chip 不再是壳里的 hidden 位（本棒不接它）",
   );
-  for (const id of ["rundown", "feed", "storage"]) {
+  for (const id of ["rundown", "feed", "storage", "source"]) {
     assert.equal(shell.includes(`data-lh-ops-mount="${id}"`), true, `壳缺 ${id} 挂载点`);
   }
   const shells =
-    renderRundownShell() + feedlistMod.renderFeedShell() + storageMod.renderStorageShell() + shell;
-  for (const [name, sel] of Object.entries(PANEL_ANCHORS)) {
+    renderRundownShell() +
+    feedlistMod.renderFeedShell() +
+    storageMod.renderStorageShell() +
+    renderSourceShell() +
+    shell;
+  // srcField 是函数形制（一枚选择器喂四个控件）：先展开成四枚再一起查落点，否则这一族漏检
+  const anchors = Object.entries(PANEL_ANCHORS).flatMap(([name, sel]) =>
+    typeof sel === "function"
+      ? SOURCE_FIELD_LIST.map((key) => [`${name}:${key}`, sel(key)])
+      : [[name, sel]],
+  );
+  assert.equal(
+    anchors.length,
+    Object.keys(PANEL_ANCHORS).length - 1 + SOURCE_FIELD_LIST.length,
+    "锚点展开数与 PANEL_ANCHORS / SOURCE_FIELD_LIST 不同源（漏一枚就是漏检）",
+  );
+  for (const [name, sel] of anchors) {
     const m = /^\[([\w:-]+)="([^"]*)"\]$/.exec(sel);
-    assert.ok(m, `PANEL_ANCHORS.${name} 不是 [attr="value"] 形制：${sel}`);
+    assert.ok(m, `PANEL_ANCHORS.${name} 不是 [attr="value"] 形制：${String(sel)}`);
     assert.equal(
       shells.includes(`${m[1]}="${m[2]}"`),
       true,
       `面板壳里没有 ${name} 的落点（接线会接在空气里）`,
     );
   }
+
   // 反证：删一枚锚点后本条谓词会响（0 缺位的结论才有意义）
   const stripped = renderRundownShell().replace('data-lh-ops="rundown-body"', "data-lh-ops");
   assert.equal(

@@ -18,16 +18,25 @@
  * 外部数据一律现校：链路只担保帧型，不担保载荷字段。缺文本 / 缺昵称的行照样列出（本机层要看见
  * 坏数据），但正文与昵称走空占位与转义，一条 `</span>` 改不掉面板结构。
  */
-import type { Normalized } from "@soforge/live-layout-shared";
+import { EMPTY_VALUE_PLACEHOLDER, type Normalized } from "@soforge/live-layout-shared";
 import type { OpsCollector, OpsEventRecord, OpsWindowState } from "./collect.ts";
 import { clockSecondsText, escapeOpsText, opsText, readBlock } from "./dom.ts";
+// 通道与帧标注是两件事，但读数是同一份：面板不 fetch，所以走 sources.ts 的现校投影
+import { SOURCE_KIND_LABELS, linkReadOf, sourceConfigOf } from "./sources.ts";
 
 /** 面板认得的帧型（普通弹幕两型；其余帧在这里就被滤掉，不进滚动区） */
 export const CHAT_FRAME_TYPES = ["chat.raw", "chat.cmd"] as const;
 
 export type ChatFrameType = (typeof CHAT_FRAME_TYPES)[number];
 
-/** 来源筛选档：样机的三档（全部 / 官方通道 / 非官方增强），`cmd` 只在「全部」下出现 */
+/**
+ * 帧标注筛选档（DEC-94 改的是口径，不是档位）：`origin` 是源给**每一条**弹幕打的标注
+ * （`internal/source/timeline.go:190-193`：默认 enhancer 关闭，所以普通弹幕标 `open`，
+ * 最后一条留给 `unofficial` 演示标注本身）。它说的是「这一条从哪条通道进来」，**不是**本机层
+ * 能选的通道——现跑的通道是 `source.active`，读数和切换都在「直播数据源」页（DEC-91 P3）。
+ * 旧文案把那两档写成「官方通道 / 非官方增强」，等于用一枚筛选器宣称了两条根本没建立的连接。
+ * `cmd` 型载荷没有该字段（契约联合类型里没有），所以它只在「全部标注」下出现。
+ */
 export const FEED_SOURCE_FILTERS = ["all", "open", "unofficial"] as const;
 export type FeedSourceFilter = (typeof FEED_SOURCE_FILTERS)[number];
 
@@ -45,7 +54,7 @@ export interface OpsFeedRow {
 }
 
 export interface FeedListModel {
-  /** 当前该画在滚动区里的行（已按暂停态与来源筛选裁过） */
+  /** 当前该画在滚动区里的行（已按暂停态与帧标注筛选裁过） */
   rows(): OpsFeedRow[];
   /** 缓冲里的普通弹幕条数（未筛选，暂停时读数同样冻结在快照那一批） */
   buffered(): number;
@@ -64,6 +73,10 @@ export interface FeedListModel {
   copyText(key: string): string | null;
   /** 夹钳点名（生效值 ≠ 配置值就要说出来：越界被夹、非整数被取整，静默吞掉等于把配错藏进界面） */
   clampNotice(): string;
+  /** 当前通道（快照 `config.source.active`）：与「帧标注」两件事，外显必须分行 */
+  channelText(): string;
+  /** 链路侧的通道读数（`link.status.kind` 优先，其次握手快照的 `link` 段） */
+  channelLinkText(): string;
 }
 
 function isChatType(value: string): value is ChatFrameType {
@@ -162,6 +175,20 @@ export function createFeedListModel(collector: OpsCollector): FeedListModel {
       const hit = pool.find((row) => row.key === key);
       return hit ? hit.text : null;
     },
+    channelText() {
+      const cfg = sourceConfigOf(collector);
+      if (!cfg.ready) return EMPTY_VALUE_PLACEHOLDER + "（尚未收到带 config 段的快照）";
+      if (cfg.active === "") return EMPTY_VALUE_PLACEHOLDER + "（快照里 source.active 不是字符串）";
+      const label = SOURCE_KIND_LABELS[cfg.active];
+      return label === undefined ? cfg.active : `${cfg.active}（${label}）`;
+    },
+    channelLinkText() {
+      const link = linkReadOf(collector);
+      if (link.from === "none") return EMPTY_VALUE_PLACEHOLDER + "（还没有链路读数）";
+      const kind = link.kind === "" ? EMPTY_VALUE_PLACEHOLDER : link.kind;
+      const state = link.state === "" ? EMPTY_VALUE_PLACEHOLDER : link.state;
+      return `${kind} · ${state} · 来自 ${link.from === "link.status" ? "link.status 广播" : "握手快照"}`;
+    },
     clampNotice() {
       const win = collector.windowState();
       if (!win.clamped || win.configured === null) return "";
@@ -179,11 +206,11 @@ export function renderFeedShell(): string {
   return [
     '<div class="lh-ops-toolbar">',
     '  <button type="button" class="lh-ops-btn" data-lh-ops-act="pause">暂停</button>',
-    '  <label class="lh-ops-lbl" for="lh-ops-feed-src">来源</label>',
+    '  <label class="lh-ops-lbl" for="lh-ops-feed-src">帧标注</label>',
     '  <select class="lh-ops-inp lh-ops-inp--select" id="lh-ops-feed-src" data-lh-ops-field="source">',
-    '    <option value="all">全部</option>',
-    '    <option value="open">open（官方通道）</option>',
-    '    <option value="unofficial">unofficial（非官方增强）</option>',
+    '    <option value="all">全部标注</option>',
+    '    <option value="open">标注 open</option>',
+    '    <option value="unofficial">标注 unofficial</option>',
     "  </select>",
     '  <span class="lh-ops-spacer"></span>',
     '  <span class="lh-ops-lbl" data-lh-ops-value="feed-count">0 / 0</span>',
@@ -194,7 +221,7 @@ export function renderFeedShell(): string {
   ].join("\n");
 }
 
-/** 一行弹幕（时刻 / 来源 / 正文 / 复制）；顺序由调用方决定，本函数不改集合 */
+/** 一行弹幕（时刻 / 帧标注 / 正文 / 复制）；顺序由调用方决定，本函数不改集合 */
 export function renderFeedRow(row: OpsFeedRow): string {
   const srcClass = row.origin === "" ? "cmd" : row.origin;
   const srcText = row.origin === "" ? row.kind : row.origin;
@@ -215,7 +242,7 @@ export function renderFeedRows(rows: readonly OpsFeedRow[], source: FeedSourceFi
   if (rows.length === 0) {
     return source === "all"
       ? '<div class="lh-ops-blank">暂无普通弹幕（本机缓冲为空，上屏面与此无关）</div>'
-      : `<div class="lh-ops-blank">当前来源筛选（${escapeOpsText(source)}）下没有条目（缓冲里仍有条目）</div>`;
+      : `<div class="lh-ops-blank">当前帧标注筛选（${escapeOpsText(source)}）下没有条目（缓冲里仍有条目）</div>`;
   }
   return rows.map(renderFeedRow).join("");
 }
@@ -228,6 +255,7 @@ export function feedRowSignature(rows: readonly OpsFeedRow[]): string {
 /** 滚动区读数：容量来源、丢弃、暂停语义、复制回执 */
 export function renderFeedRead(model: FeedListModel, copyNote: string, phase: string): string {
   const win = model.window();
+  const filter = model.source();
   const sourceText =
     win.source === "config"
       ? `快照配置 feed.opsBuffer = ${String(win.configured)}`
@@ -240,6 +268,9 @@ export function renderFeedRead(model: FeedListModel, copyNote: string, phase: st
       `<b>${String(model.buffered())}</b> / ${String(model.limit())} 条（来源：${escapeOpsText(sourceText)}）`,
     ],
     ["丢弃最旧", `${String(model.dropped())} 条（由内存态计，面板不再算一份）`],
+    // DEC-94：通道与帧标注分两行说，否则「筛选 open」会被读成「切了通道」
+    ["当前通道", escapeOpsText(model.channelText())],
+    ["链路通道读数", escapeOpsText(model.channelLinkText())],
     [
       "暂停",
       model.paused()
@@ -250,6 +281,13 @@ export function renderFeedRead(model: FeedListModel, copyNote: string, phase: st
       ? []
       : ([["配置告警", escapeOpsText(model.clampNotice())]] as (readonly [string, string])[])),
     ["复制单条", copyNote === "" ? "行内「复制」→ 只复制正文" : escapeOpsText(copyNote)],
+    [
+      "标注口径",
+      escapeOpsText(
+        `筛的是每条弹幕自带的 origin（当前档：${filter === "all" ? "全部标注" : filter}），` +
+          "不改上面的通道、也不重新取数",
+      ),
+    ],
     ["链路", escapeOpsText(phase)],
   ]);
 }

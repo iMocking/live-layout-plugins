@@ -1,5 +1,5 @@
 /*
- * T-2.1 · 本机层（ops）chrome 样式 —— 只在 ops.html 入口装载。
+ * T-2.1 / DEC-93 · 本机层（ops）chrome 样式 —— 只在 console 的 ops 路由页装载（ops.html 已随 P3 删除）。
  *
  * - 颜色与尺寸一律引用生成的 `--lh-*` 令牌或它们的 calc 派生：本文件不出现任何色值字面量
  *   （REQ-4 单一来源；仓库 color-single-source 与 apps/live/test/lint-scan.test.mjs 都扫得到这里）。
@@ -103,16 +103,21 @@ body {
   flex: 1 1 auto;
 }
 
-.lh-ops-band,
-.lh-ops-logbar {
+.lh-ops-band {
   border: var(--lh-line-hairline) solid var(--lh-ops-edge);
   border-radius: var(--lh-radius-md);
   background: var(--lh-surface-alt-fill);
   padding: var(--lh-ops-gap-2);
+  /* 拆页后这条带在每页都在：压成「说明 | 镜像位」两列，别把页面正文顶到首屏之外 */
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: var(--lh-ops-gap) var(--lh-ops-gap-2);
+  align-items: baseline;
 }
 
 .lh-ops-band-title {
-  margin: 0 0 var(--lh-ops-gap);
+  grid-column: 1 / -1;
+  margin: 0;
   font-size: var(--lh-ops-fs-2);
   font-weight: 600;
 }
@@ -123,47 +128,66 @@ body {
   font-size: var(--lh-ops-fs-0);
 }
 
-.lh-ops-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--lh-ops-gap-2);
-  align-items: start;
-}
-
-.lh-ops-col {
+/*
+ * DEC-93 · 一块一页。十页同批写进 DOM，非当前页只带 `hidden`（本文件第 51 行的全局兜底负责藏），
+ * 所以这里没有「当前页」选择器——可见性由 legacy/ops/panels.ts 的 setPage 改属性，样式不参与判定。
+ */
+.lh-ops-pages {
   display: grid;
   gap: var(--lh-ops-gap-2);
   align-content: start;
 }
 
-.lh-ops-panel {
+.lh-ops-page {
   border: var(--lh-line-hairline) solid var(--lh-ops-edge);
   border-radius: var(--lh-radius-md);
   background: var(--lh-surface-fill);
   overflow: hidden;
 }
 
-.lh-ops-panel-head {
+.lh-ops-page-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--lh-ops-gap);
+  gap: var(--lh-ops-gap) var(--lh-ops-gap-2);
   padding: var(--lh-ops-gap) var(--lh-ops-gap-2);
   border-bottom: var(--lh-line-hairline) solid var(--lh-ops-edge);
 }
 
-.lh-ops-panel-title {
+/* 与左栏同一枚序号（pages.ts 单源）：页头带号是为了截图/口述时能指认同一页 */
+.lh-ops-page-num {
+  border-radius: var(--lh-radius-sm);
+  background: var(--lh-ops-hover-bg);
+  color: var(--lh-ink-dim-fill);
+  font-size: var(--lh-ops-fs-0);
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--lh-ops-gap);
+}
+
+.lh-ops-page-title {
   margin: 0;
-  font-size: var(--lh-ops-fs-1);
+  font-size: var(--lh-ops-fs-2);
   font-weight: 600;
 }
 
+.lh-ops-page-route {
+  color: var(--lh-ink-dim-fill);
+  font-size: var(--lh-ops-fs-0);
+  font-variant-numeric: tabular-nums;
+}
+
 .lh-ops-tag {
-  margin-left: auto;
   border: var(--lh-line-hairline) solid var(--lh-ops-edge);
   border-radius: var(--lh-radius-sm);
   padding: 0 var(--lh-ops-gap);
   font-size: var(--lh-ops-fs-0);
   color: var(--lh-ink-dim-fill);
+}
+
+/* 未落码的块照旧外显，但要让人一眼看出这一页现在只有挂载点 */
+.lh-ops-tag--todo {
+  border-color: var(--lh-ops-mark-warn);
+  color: var(--lh-ops-mark-warn);
 }
 
 .lh-ops-slot {
@@ -262,6 +286,21 @@ body {
   flex: 0 0 auto;
 }
 
+/* 数字框同理走内容宽（--time 那条的同款理由）：拉伸会把工具条挤成两行 */
+.lh-ops-inp--num {
+  width: calc(var(--lh-font-xs) * 7);
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 复选框与它的文案并排：数据源页的两枚 enhancer 开关 */
+.lh-ops-lbl--inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lh-ops-gap);
+  color: var(--lh-ink-fill);
+}
+
 .lh-ops-inp[type="checkbox"] {
   width: var(--lh-font-xs);
   min-height: auto;
@@ -276,16 +315,17 @@ body {
   outline-offset: 1px;
 }
 
-/* 表体自己滚：表头随滚动保持可见（长清单看不到列名是运营面的硬伤） */
+/* 表体自己滚：表头随滚动保持可见（长清单看不到列名是运营面的硬伤）。
+   DEC-93 拆页后一块独占整页宽度与高度，可视行数比三列同屏时多一档，滚动上限跟着放宽。 */
 .lh-ops-scroller {
   overflow: auto;
-  max-height: 44vh;
+  max-height: 56vh;
   border: var(--lh-line-hairline) solid var(--lh-ops-edge);
   border-radius: var(--lh-radius-sm);
 }
 
 .lh-ops-scroller--feed {
-  max-height: 52vh;
+  max-height: 62vh;
 }
 
 .lh-ops-table {
@@ -426,14 +466,9 @@ body {
   color: var(--lh-ink-fill);
 }
 
-/* 窄窗口（叠在直播姬窗口旁边用）塌成单列，窄栏下三列会把每格压到读不了 */
+/* 窄窗口（叠在直播姬窗口旁边用）：分区带那条说明不再与镜像位并排，行形制不动（列宽已按最窄档位取） */
 @media (max-width: 1100px) {
-  .lh-ops-grid {
+  .lh-ops-band {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  /* 单列下面板变宽、页面变长：滚动容器放宽一档，行形制不动（列宽已按最窄档位取） */
-  .lh-ops-scroller {
-    max-height: 60vh;
   }
 }

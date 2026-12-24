@@ -6,13 +6,16 @@
  *  - `/` 挂 ConsoleLayout + ConsoleError，子路由 index 经 loader 重定向到 `/editor`；
  *  - `/editor` 再重定向到 `/editor/<默认分区>`：分区进 URL 才能让统一左栏的九枚主题条目
  *    与页面一一对应（可收藏、后退键可用），而不是只活在孤岛闭包里；
- *  - `editor/:section` / `ops` 两页按路由 lazy 拆 chunk，lazy 模块导出 `Component`；
+ *  - `editor/:section` / `ops/:page` 两族按路由 lazy 拆 chunk，lazy 模块导出 `Component`；
+ *    运营组的十页共用 `ops/:page` 一条路由（DEC-93）——写十条会让 `lh-dev` 横幅多出十枚可抄地址，
+ *    而带 `:` 的段被两端的提取器一起丢掉了（scripts/lib/dev.mjs 与 internal/launch/launch.go）；
  *  - `*` 404 落在布局内；
  *  - 标题从各路由 handle 经 useMatches() 取，左栏条目从 CONSOLE_GROUPS 取，布局里不另写一份。
  */
 import { createHashRouter, redirect } from "react-router";
 import { ConsoleError, ConsoleLayout } from "./layouts/ConsoleLayout.tsx";
 import { DEFAULT_SECTION, SECTIONS } from "./legacy/editor/sections.ts";
+import { DEFAULT_OPS_PAGE, OPS_PAGES } from "./legacy/ops/pages.ts";
 import { NotFoundPage } from "./pages/NotFoundPage.tsx";
 
 const ROOT_HANDLE = { title: "控制台" } as const;
@@ -28,6 +31,8 @@ export interface RailItem {
   readonly tag?: string;
   readonly end?: boolean;
   readonly section?: string;
+  /** `tag` 的悬停说明：两组的小标含义不同，不在布局里写死 */
+  readonly tagTitle?: string;
 }
 
 /** 左栏的一组：`label` 画成分组小字（参考件里的「概览 / 运营」） */
@@ -38,9 +43,9 @@ export interface RailGroup {
 }
 
 /**
- * 统一分组左栏的数据源（替代退役的顶栏 CONSOLE_NAV）。
- * 主题组的九枚是**同一路由族下的分区切换**，运营组目前是 1 枚独立路由——P2 拆页后在这里增条目，
- * 不在布局里硬编码。
+ * 统一分组左栏的数据源（替代退役的顶栏导航元数据）。
+ * 主题组的九枚是**同一路由族下的分区切换**，运营组的十枚同理是 `ops/:page` 下的换页——
+ * 两组条目都来自各自的单源清单（sections.ts / pages.ts），布局与本表里都不另写名字。
  */
 export const CONSOLE_GROUPS: readonly RailGroup[] = Object.freeze([
   Object.freeze({
@@ -53,6 +58,7 @@ export const CONSOLE_GROUPS: readonly RailGroup[] = Object.freeze([
           label: s.label,
           num: s.num,
           tag: s.templateOnly ? "经典" : undefined,
+          tagTitle: s.templateOnly ? "仅经典分区模板生效" : undefined,
           section: s.id,
         }),
       ),
@@ -61,7 +67,17 @@ export const CONSOLE_GROUPS: readonly RailGroup[] = Object.freeze([
   Object.freeze({
     id: "ops",
     label: "运营",
-    items: Object.freeze([{ to: "/ops", label: OPS_HANDLE.title, end: true }]),
+    items: Object.freeze(
+      OPS_PAGES.map((p) =>
+        Object.freeze({
+          to: `/ops/${p.id}`,
+          label: p.label,
+          num: p.num,
+          tag: p.landed ? undefined : "未落码",
+          tagTitle: p.landed ? undefined : `${p.owner} 的界面层未落码，本页只有挂载点与说明`,
+        }),
+      ),
+    ),
   }),
 ]);
 
@@ -82,6 +98,10 @@ export const router = createHashRouter([
       },
       {
         path: "ops",
+        loader: () => redirect(`/ops/${DEFAULT_OPS_PAGE}`),
+      },
+      {
+        path: "ops/:page",
         lazy: () => import("./pages/OpsPage.tsx"),
         handle: OPS_HANDLE,
       },

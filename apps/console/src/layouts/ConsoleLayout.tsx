@@ -63,7 +63,7 @@ export function ConsoleLayout() {
                   {item.num ? <span className="rail-num">{item.num}</span> : null}
                   <span className="rail-label">{item.label}</span>
                   {item.tag ? (
-                    <span className="rail-tag" title="仅经典分区模板生效">
+                    <span className="rail-tag" title={item.tagTitle}>
                       {item.tag}
                     </span>
                   ) : null}

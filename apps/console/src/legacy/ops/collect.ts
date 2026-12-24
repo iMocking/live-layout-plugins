@@ -15,6 +15,8 @@
  *     无常驻计时器。生效读数只由 `windowState()` 外显，面板不再自己算一份。
  *  3. **`rundown.state` 是单播帧**（DEC-51）：只有发起过 hello / save 的那条 ops 连接收得到，
  *     这里就是它的唯一落点；`reasonCode` 只在被拒那一次出现（不新增状态键）。
+ *  4. **`link.status` 留最近一份读数**（DEC-94）：`config.apply` 既无回执帧也不广播，通道热改后
+ *     本机层能看到的只有这条源状态广播，所以它不能只计数不存值（见 `LinkStatusView` 的理由段）。
  *
  * 顶栏两枚 chip 一枚接了、一枚仍空：脏计数（`data-lh-ops="dirty"`）由 T-2.2 的面板在每次重画
  * 时经 `panels.ts` 的 `syncDirtyChip` 写，读数是 rundown 草稿与在盘基线的差异数 —— **它不经过
@@ -103,6 +105,26 @@ export interface StorageView {
   receivedTs: number;
 }
 
+/**
+ * 最近一次 `link.status` 的链路读数（网关 `hub.PublishStatus` 的形制：顶层 `degraded` /
+ * `reasonCode` + 内层 `status{kind,state,sinceTs,lastEventTs}`，DEC-94）。
+ *
+ * 为什么这份内存态要留它而不是只计数：`config.apply` **没有回执帧也没有广播**
+ * （`internal/hub/inbound.go:166-203` 只动计数），而改 `source.active` / `source.seed` 会让
+ * 网关重启数据源（`internal/transport/server.go:593`）→ 源发布状态 → 这条广播到达。于是它是
+ * 「通道切换真生效」在本机层唯一看得见的证据；不留，数据源页就只能显示乐观回显。
+ */
+export interface LinkStatusView {
+  degraded: boolean;
+  reasonCode: string | null;
+  /** 链路来源的通道名（`stub` / `open` / `enhancer`）；缺字段为空串，不冒充三档之一 */
+  kind: string;
+  state: string;
+  sinceTs: number | null;
+  /** 本机收到的时刻（不是网关的发送时刻：跨机钟不可比） */
+  receivedTs: number;
+}
+
 export interface OpsCounters {
   frames: number;
   snapshots: number;
@@ -142,6 +164,7 @@ export interface OpsCollector {
   extensions(): SnapshotExtensions | null;
   rundown(): RundownView | null;
   storage(): StorageView | null;
+  linkStatus(): LinkStatusView | null;
   counters(): OpsCounters;
   windowState(): OpsWindowState;
   subscribe(listener: () => void): () => void;
@@ -192,6 +215,24 @@ function configuredOpsBuffer(config: unknown): number | undefined {
 }
 
 /**
+ * 一条 `link.status` 载荷 → 链路读数。载荷一律现校：网关的 `PublishStatus` 会带 `status` 内层，
+ * 但旧夹具与第三方实现可能只给顶层两键，缺项按「这条帧没给」处理而不是猜一个通道。
+ */
+function linkStatusViewFrom(payload: Record<string, unknown>, at: number): LinkStatusView {
+  const status = asRecord(payload["status"]);
+  const reason = payload["reasonCode"] ?? status["reasonCode"];
+  const since = status["sinceTs"];
+  return {
+    degraded: payload["degraded"] === true || status["degraded"] === true,
+    reasonCode: typeof reason === "string" ? reason : null,
+    kind: typeof status["kind"] === "string" ? status["kind"] : "",
+    state: typeof status["state"] === "string" ? status["state"] : "",
+    sinceTs: typeof since === "number" && Number.isFinite(since) ? since : null,
+    receivedTs: at,
+  };
+}
+
+/**
  * 造本机层的收帧器。与上屏 `createStore()` 各一份实例：两条连接、两份状态（DEC-21）。
  * 载荷一律现校——链路给的是外部数据，坏帧在 `classifyEnvelope` 之前已被丢掉，
  * 但类型正确而内容奇怪的帧（`events` 不是数组）仍要在这里挡住，否则面板拿到就炸。
@@ -220,6 +261,7 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
   let extensions: SnapshotExtensions | null = null;
   let rundown: RundownView | null = null;
   let storage: StorageView | null = null;
+  let linkStatus: LinkStatusView | null = null;
   let phase: LinkState = "unconfigured";
   const counters: OpsCounters = {
     frames: 0,
@@ -381,6 +423,7 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
 
       if (envelope.type === "link.status") {
         counters.linkStatuses += 1;
+        linkStatus = linkStatusViewFrom(payload, now());
         touch();
         return;
       }
@@ -430,6 +473,9 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
         storage: { ...storage.storage },
         ...(storage.issues ? { issues: storage.issues.map((issue) => ({ ...issue })) } : {}),
       };
+    },
+    linkStatus() {
+      return linkStatus === null ? null : { ...linkStatus };
     },
     counters() {
       return { ...counters };

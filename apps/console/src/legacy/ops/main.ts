@@ -13,8 +13,9 @@
  * 本文件仍不 fetch `/status`：被拒来源计数（顶栏 `data-lh-ops="rejected"`）的唯一可消费源是
  * 那个只读端点，归 T-2.7（理由写在 panels.ts 文件头，本棒不自行发明口径）。
  *
- * P3 孤岛包装：顶层副作用收进 `mountOps(root)` 导出函数；返回清理函数（解绑面板监听 + 停连接），
- * 可重入 mount → unmount → mount 不重复挂监听。
+ * P3 孤岛包装：顶层副作用收进 `mountOps(root, page)` 导出函数；返回 `{ stop, setPage }`
+ * （解绑面板监听 + 停连接 / 换页只切 `hidden`），可重入 mount → unmount → mount 不重复挂监听。
+ * DEC-93 起十块分区各成一页（`#/ops/<page>`），页面清单单源在 `pages.ts`。
  */
 import "@soforge/live-layout-stage/tokens/tokens.css";
 import "./ops.css";
@@ -24,6 +25,7 @@ import { createOpsCollector } from "./collect.ts";
 import type { OpsRoot } from "./dom.ts";
 import { mountOps as mountOpsShell } from "./ops.ts";
 import { mountOpsPanels } from "./panels.ts";
+import { DEFAULT_OPS_PAGE, isOpsPageId, type OpsPageId } from "./pages.ts";
 
 /**
  * 剪贴板通道：本机层唯一直接依赖的浏览器能力，注入给面板，`panels.ts` 因此仍可在 Node 里断言。
@@ -42,11 +44,21 @@ function copyToClipboard(text: string): Promise<string> {
 }
 
 /**
- * 挂载运营台：写壳 → 建内存态 → 建连接 → 挂两块面板 → 开连接；返回清理函数。
+ * 挂载运营台：写壳（揭开 `page` 那一页）→ 建内存态 → 建连接 → 挂面板 → 开连接。
  * root 可以是元素（OpsPage 的 `#ops-root`）或 `document`（独立入口语义）。
+ *
+ * 返回句柄而不是清理函数（DEC-93）：路由页 `#/ops/<page>` 共用这一条连接与这一份面板，
+ * 换页只走 `setPage` 切 `hidden`。重挂会把链路断掉再重建，并让当日计划重新按回显值定基线——
+ * 用户正在编辑的草稿会当场被冲掉，所以这里刻意不这么做。
  */
-export function mountOps(root: Document | HTMLElement = document): () => void {
-  mountOpsShell(root);
+export interface OpsHandle {
+  stop(): void;
+  setPage(page: OpsPageId): void;
+}
+
+export function mountOps(root: Document | HTMLElement = document, page?: unknown): OpsHandle {
+  const active: OpsPageId = isOpsPageId(page) ? page : DEFAULT_OPS_PAGE;
+  mountOpsShell(root, active);
 
   /** 本机层的运行数据面：一条连接 + 一份内存态 + 两块面板。 */
   const opsCollector = createOpsCollector();
@@ -69,8 +81,11 @@ export function mountOps(root: Document | HTMLElement = document): () => void {
   });
 
   opsLink.start();
-  return () => {
-    opsPanels.dispose();
-    opsLink.stop();
+  return {
+    stop: () => {
+      opsPanels.dispose();
+      opsLink.stop();
+    },
+    setPage: (next) => opsPanels.setPage(next),
   };
 }

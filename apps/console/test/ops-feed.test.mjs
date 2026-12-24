@@ -452,7 +452,7 @@ test("来源筛选：chat.cmd 只在「全部」下出现，筛空时说的是�
   );
   hOnly.mount.fire("change", targetNode({ "data-lh-ops-field": "source", value: "open" }));
   assert.equal(hOnly.feed.source(), "open", "下拉的 change 没翻成模型动作");
-  assert.match(hOnly.box.innerHTML, /当前来源筛选（open）下没有条目/);
+  assert.match(hOnly.box.innerHTML, /当前帧标注筛选（open）下没有条目/);
   assert.equal(hOnly.box.innerHTML.includes("暂无普通弹幕"), false, "筛空被说成了缓冲为空");
   assert.match(hOnly.box.innerHTML, /缓冲里仍有条目/);
   hOnly.mount.fire("change", targetNode({ "data-lh-ops-field": "source", value: "all" }));
@@ -598,7 +598,7 @@ const FEED_TEXTS = [
   "普通弹幕",
   "丢弃最旧",
   "已暂停：滚动区冻结",
-  "当前来源筛选",
+  "当前帧标注筛选",
   "lh-ops-dm",
   "data-lh-ops-dm",
   "lh-ops-scroller--feed",

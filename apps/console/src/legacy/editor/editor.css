@@ -43,7 +43,7 @@ button {
 }
 
 /* ==========================================================================
-   1) 外壳：顶栏 / 通知条 / 三栏主区
+   1) 外壳：顶栏 / 通知条 / 两行主区（上预览、下参数带）
    ========================================================================== */
 .ed-app {
   display: flex;
@@ -335,11 +335,21 @@ button {
   opacity: 1;
 }
 
+/*
+ * DEC-93 · 上预览、下参数带（两行单列）。
+ *
+ * 旧形制是 `172px 408px minmax(0,1fr)` 三轨，靠 DOM 顺序自动落位：console 外壳接管导航后
+ * `main.ts` 把 `.ed-nav` 设成 `hidden`（`.ed-nav[hidden]` 让它真从网格里消失），于是剩下两个
+ * 子项整体左移一轨——属性面板被压进 172px、预览挤进 408px，第三轨空着，就是那一大片黑。
+ * 这里改成显式两行两列都点名落位：轨道数与可见子项数不再耦合，隐藏谁都不会让别的块搬家。
+ */
 .ed-main {
+  --ed-props-band: clamp(196px, 34vh, 430px);
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: 172px 408px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) var(--ed-props-band);
 }
 
 /* ==========================================================================
@@ -455,14 +465,17 @@ button {
 }
 
 /* ==========================================================================
-   3) 中栏：属性面板
+   3) 底部参数带（DEC-93：原本是 `.ed-main` 三轨里的中栏）
    ========================================================================== */
 .ed-props {
+  grid-row: 2;
+  grid-column: 1;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
   background: var(--ed-panel);
-  border-right: 1px solid var(--ed-line);
+  border-top: 1px solid var(--ed-line);
 }
 .prop-head {
   flex: 0 0 auto;
@@ -506,12 +519,32 @@ button {
   color: var(--ed-faint);
   cursor: default;
 }
+/*
+ * 参数带的正文：一行一个字段横向铺成多列（DEC-93 把它从竖长中栏搬成横扁底带后，
+ * 单列会让每行只有标签占宽、右侧大片留白）。轨道是 `auto-fill` + 460px 下限：
+ * 1707 视口下正文宽 1499 → 实测三列（496.33px × 3），`.ed-app` 的 1180px 下限上 → 两列。
+ * `min(100%, 460px)` 那个 100% 是给正文被压到 460 以下时兜底不横溢的——现盘走不到那一档
+ * （`.ed-app` 那条 `min-width: 1180px` 让窄窗口先由 outlet 横向滚，不是这里塌列），留着不伤。
+ * 列间的竖轨加在会被排进列里的三档块上（.row / .row--block / .media-card），
+ * 整幅块（分组小标题 / 说明段 / 卡片网格 / 列表编辑）自己占满一行，不需要竖轨。
+ */
 .prop-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   padding-bottom: 18px;
   scrollbar-gutter: stable;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+  align-content: start;
+}
+
+.prop-body > :is(.group-label, .foot-note, .empty-card, .pool-strip, .tpl-grid, .preset-grid, .sub-group) {
+  grid-column: 1 / -1;
+}
+
+.prop-body > :is(.row, .row--block, .media-card) {
+  border-inline-end: 1px solid var(--ed-line-soft);
 }
 
 /* 行：名称 + 配置路径 | 控件 | 还原（偏离预设时亮起） */
@@ -1335,9 +1368,11 @@ button {
 }
 
 /* ==========================================================================
-   4) 右栏：预览舞台外壳
+   4) 主区上排：预览舞台外壳
    ========================================================================== */
 .ed-stage-wrap {
+  grid-row: 1;
+  grid-column: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;

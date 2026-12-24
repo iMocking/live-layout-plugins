@@ -1,5 +1,5 @@
 /**
- * T-2.2 / T-2.3 / DEC-88 · 本机层面板的挂载与事件接线 —— 唯一读写 DOM 的一层
+ * T-2.2 / T-2.3 / DEC-88 / DEC-91 P3 · 本机层面板的挂载与事件接线 —— 唯一读写 DOM 的一层
  *
  * 分工（决定了为什么这一层可以这么薄）：
  *  - `rundown.ts` / `feedlist.ts` 是**纯模型 + markup 字符串**：能在 Node 里直接断言，不需要假 DOM；
@@ -53,6 +53,7 @@ import {
   type RundownField,
   type RundownModel,
 } from "./rundown.ts";
+import { OPS_PAGES, type OpsPageId } from "./pages.ts";
 import {
   STORAGE_SAVE_TYPE,
   renderStorageRead,
@@ -60,6 +61,19 @@ import {
   storageToggleLabel,
   storageTogglePayload,
 } from "./storage.ts";
+import {
+  CONFIG_APPLY_TYPE,
+  createSourceModel,
+  isSourceField,
+  renderSourceShell,
+  renderSourceEffectRead,
+  renderSourceLinkRead,
+  renderSourceScopeRead,
+  sourceControlPatches,
+  SOURCE_FIELDS,
+  type SourceField,
+  type SourceModel,
+} from "./sources.ts";
 
 /** 保存帧型：整表替换的唯一写通道（DEC-51），载荷键 `rev` / `items` 由网关 `hub.ts` 定义 */
 export const RUNDOWN_SAVE_TYPE = "rundown.save";
@@ -83,6 +97,12 @@ export const PANEL_ANCHORS = Object.freeze({
   feedPause: '[data-lh-ops-act="pause"]',
   storageRead: '[data-lh-ops="storage-read"]',
   storageToggle: '[data-lh-ops-act="storage-toggle"]',
+  srcEffect: '[data-lh-ops="src-effect"]',
+  srcLink: '[data-lh-ops="src-link"]',
+  srcScope: '[data-lh-ops="src-scope"]',
+  srcDirty: '[data-lh-ops-value="src-dirty"]',
+  /** 四个热改控件：值写回与 change 分派共用这一枚选择器 */
+  srcField: (key: string) => `[data-lh-ops-src="${key}"]`,
 });
 
 /** 滚动区「本来就在底部」的判定余量（亚像素与滚动条宽度不让它刚好等于 0） */
@@ -108,10 +128,13 @@ export interface OpsPanels {
   missing(): string[];
   /** 从内存态重画一次（订阅里已自动调；入口在连接建立后想立刻对齐可用它） */
   refresh(): void;
+  /** DEC-93 换页：各页都在 DOM 里，只切 `hidden`（重写壳会断掉本层持有的挂载点引用） */
+  setPage(page: OpsPageId): void;
   /** 退订内存态（本棒的页面不卸载面板，留给测试与后续切片） */
   dispose(): void;
   rundownModel(): RundownModel;
   feedModel(): FeedListModel;
+  sourceModel(): SourceModel;
 }
 
 /** 面板容器上换掉的壳样式：占位说明格与真实面板体的区别只在 class */
@@ -136,11 +159,13 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   const collector = opts.collector;
   const rd = createRundownModel();
   const feed = createFeedListModel(collector);
+  const src = createSourceModel(collector, { now });
   const missing: string[] = [];
 
   const rdMount = opts.root.querySelector(OPS_ANCHORS.mountFor("rundown"));
   const feedMount = opts.root.querySelector(OPS_ANCHORS.mountFor("feed"));
   const storageMount = opts.root.querySelector(OPS_ANCHORS.mountFor("storage"));
+  const sourceMount = opts.root.querySelector(OPS_ANCHORS.mountFor("source"));
 
   if (rdMount === null) missing.push("mount:rundown");
   else rdMount.innerHTML = renderRundownShell();
@@ -148,9 +173,12 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   else feedMount.innerHTML = renderFeedShell();
   if (storageMount === null) missing.push("mount:storage");
   else storageMount.innerHTML = renderStorageShell();
+  if (sourceMount === null) missing.push("mount:source");
+  else sourceMount.innerHTML = renderSourceShell();
   if (rdMount) adoptMount(rdMount);
   if (feedMount) adoptMount(feedMount);
   if (storageMount) adoptMount(storageMount);
+  if (sourceMount) adoptMount(sourceMount);
 
   const pick = (scope: OpsElement | null, sel: string, name: string): OpsElement | null => {
     if (scope === null) return null;
@@ -168,6 +196,10 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   const feedPause = pick(feedMount, PANEL_ANCHORS.feedPause, "feed-pause");
   const storageRead = pick(storageMount, PANEL_ANCHORS.storageRead, "storage-read");
   const storageToggle = pick(storageMount, PANEL_ANCHORS.storageToggle, "storage-toggle");
+  const srcEffect = pick(sourceMount, PANEL_ANCHORS.srcEffect, "src-effect");
+  const srcLink = pick(sourceMount, PANEL_ANCHORS.srcLink, "src-link");
+  const srcScope = pick(sourceMount, PANEL_ANCHORS.srcScope, "src-scope");
+  const srcDirty = pick(sourceMount, PANEL_ANCHORS.srcDirty, "src-dirty");
 
   /** 顶栏 chip 的接线状态：missing 时在本面板读数里点名 */
   let chipMissing = false;
@@ -177,6 +209,11 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   let lastRundownStates = -1;
   let lastStorageStates = -1;
   let storageNotice = "";
+  /** 数据源页的本地操作回执（发帧成功/被拒/未发送的原因都在这里，不进内存态） */
+  let srcNotice = "";
+  let lastSrcSnapshots = -1;
+  /** 正在键入的控件（focusin 记、change 清）：在途改动与键入中的值都不许被旧快照回写覆盖 */
+  let srcEditing: SourceField | null = null;
   /** 上一次重画时看到的链路相位：相位单独变化也要刷新读数，否则读数会停在旧相位 */
   let lastPhase = "";
 
@@ -249,6 +286,62 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     const view = collector.storage();
     if (storageToggle !== null) storageToggle.textContent = storageToggleLabel(view);
     if (storageRead !== null) storageRead.innerHTML = renderStorageRead(view, storageNotice);
+  }
+
+  /**
+   * 数据源页重画：先让模型吸收旁证（link.status / 新快照），再回写控件值与三块读数。
+   * `srcEditing` 那一格跳过——数字框里正在敲的值不属于任何快照，按旧值刷回去等于吞掉输入。
+   */
+  function paintSource(): void {
+    src.sync();
+    const cfg = src.config();
+    const held = new Set(src.heldFields());
+    if (srcEditing !== null) held.add(srcEditing);
+    for (const patch of sourceControlPatches(cfg, held)) {
+      const el =
+        sourceMount === null
+          ? null
+          : sourceMount.querySelector(PANEL_ANCHORS.srcField(patch.field));
+      if (el === null) continue;
+      const box = el as OpsField;
+      if (patch.kind === "checked") box.checked = patch.text === "true";
+      else box.value = patch.text;
+    }
+    if (srcDirty !== null) srcDirty.textContent = `待对齐 ${String(src.heldPaths().length)}`;
+    if (srcEffect !== null) srcEffect.innerHTML = renderSourceEffectRead(src, srcNotice);
+    if (srcLink !== null) srcLink.innerHTML = renderSourceLinkRead(src.link());
+    if (srcScope !== null) srcScope.innerHTML = renderSourceScopeRead();
+  }
+
+  function onSourceFocus(event: OpsUIEvent): void {
+    const el = event.target;
+    const key = el === null || el.dataset === undefined ? undefined : el.dataset.lhOpsSrc;
+    if (isSourceField(key)) srcEditing = key;
+  }
+
+  function onSourceCommit(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    const key = el.dataset.lhOpsSrc;
+    if (!isSourceField(key)) return;
+    srcEditing = null;
+    const box = el as OpsField;
+    const isSwitch = key === SOURCE_FIELDS.enhancerEnabled || key === SOURCE_FIELDS.enhancerAckRisk;
+    const raw: string | boolean = isSwitch
+      ? box.checked === true
+      : typeof box.value === "string"
+        ? box.value
+        : "";
+    const plan = src.plan(key, raw);
+    if (!plan.ok) {
+      srcNotice = plan.reason;
+      paintSource();
+      return;
+    }
+    if (opts.send(CONFIG_APPLY_TYPE, plan.payload)) src.markSent(key, plan.value);
+    else src.noteSendFailed(key);
+    srcNotice = "";
+    paintSource();
   }
 
   function onStorageEvent(event: OpsUIEvent): void {
@@ -382,6 +475,13 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       paintRundown(false);
     }
     lastPhase = phase;
+    const snapshots = collector.counters().snapshots;
+    if (snapshots !== lastSrcSnapshots) {
+      lastSrcSnapshots = snapshots;
+      // 权威投影到了，本地回执就该让位给读数本身，不留旧的回执文本挡在中间
+      srcNotice = "";
+    }
+    paintSource();
     const storageStates = collector.counters().storageStates;
     if (storageStates !== lastStorageStates) {
       lastStorageStates = storageStates;
@@ -389,6 +489,23 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       paintStorage();
     }
     paintFeed();
+  }
+
+  /**
+   * 换页（DEC-93）：十一页同批写进 DOM，非当前页只带 `hidden`。这里不重写壳也不重挂面板——
+   * 本层持有 `rdMount` / `feedBox` / `storageMount` 的节点引用，重写会让写入落在游离节点上，
+   * 顺带把未提交的当日计划草稿冲成回显值。
+   *
+   * 弹幕滚动区补一笔定位：`display:none` 期间 `scrollTop` 停在 0，`paintFeed` 的「本来就在底部
+   * 才跟随」判据看不见真实几何，于是回到本页会停在缓冲区最旧几条。换页是用户主动动作，
+   * 按「我要看最新」处理，与「新行到达时不该把往上翻的人拽回底部」是两件事。
+   */
+  function setPage(page: OpsPageId): void {
+    for (const def of OPS_PAGES) {
+      const section = opts.root.querySelector(OPS_ANCHORS.pageFor(def.id));
+      if (section !== null) section.hidden = def.id !== page;
+    }
+    if (page === "feed" && feedBox !== null) feedBox.scrollTop = feedBox.scrollHeight;
   }
 
   if (rdMount !== null) {
@@ -400,6 +517,10 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     feedMount.addEventListener("change", onFeedChange);
   }
   if (storageMount !== null) storageMount.addEventListener("click", onStorageEvent);
+  if (sourceMount !== null) {
+    sourceMount.addEventListener("change", onSourceCommit);
+    sourceMount.addEventListener("focusin", onSourceFocus);
+  }
 
   const unsubscribe = collector.subscribe(syncFromCollector);
   // 挂载即对齐一次：握手补发的 rundown.state 可能已经躺在内存态里
@@ -408,6 +529,7 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   return {
     missing: () => [...missing],
     refresh: syncFromCollector,
+    setPage,
     dispose: () => {
       unsubscribe();
       if (rdMount !== null) {
@@ -419,8 +541,13 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
         feedMount.removeEventListener("change", onFeedChange);
       }
       if (storageMount !== null) storageMount.removeEventListener("click", onStorageEvent);
+      if (sourceMount !== null) {
+        sourceMount.removeEventListener("change", onSourceCommit);
+        sourceMount.removeEventListener("focusin", onSourceFocus);
+      }
     },
     rundownModel: () => rd,
     feedModel: () => feed,
+    sourceModel: () => src,
   };
 }

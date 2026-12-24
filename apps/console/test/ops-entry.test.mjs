@@ -20,6 +20,10 @@
  *    「OpsPage.tsx 容器 + opsShell() 运行期输出」（不再读 ops.html 产物）；
  *  - 同页切换开关扫描面：live 入口 source 从 apps/live 迁到 console 路由壳 + legacy 源，
  *    扫描双侧源码与 dist/live 产物；dist/console 自有资产（排除 vendor-router）照扫。
+ *  - DEC-93（运营组一块一页）另加两条判据：① 壳一次写满十页、只揭当前页（`pageMarks` 只扫
+ *    开标签的属性区，因为另有两枚 chip 也靠 `hidden` 藏着）；② 每页的挂载点落在自己那一页的
+ *    块里（按 `PAGE_SPLIT` 切块），并锁三列九块那套容器字面不在活代码——十页同批在场是取舍，
+ *    不是疏忽：面板层持有挂载点引用，换页重写壳会静默冲掉未提交的当日计划草稿。
  *
  * 判据落在**入库面**（入口 HTML + 从入口可达的模块图 + vite 的 input 声明），产物面另开一条：
  * `dist/` 在 .gitignore 里，一台没跑过构建的机器上产物是空的 —— 所以产物那条用例**先断文件数下限**
@@ -57,8 +61,11 @@ const srcRel = (abs) => {
 const read = (abs) => readFileSync(abs, "utf8");
 const norm = (p) => p.split("\\").join("/");
 
-/** legacy/ops/ops.ts 无外部依赖，可直接在 Node 侧渲染（与 frame-static.test.mjs 同一手法） */
+/** legacy/ops/ops.ts 无外部依赖（DEC-93 起只多一张纯数据清单 pages.ts），可直接在 Node 侧渲染 */
 const opsModule = await import(new URL("../src/legacy/ops/ops.ts", import.meta.url).href);
+const { OPS_PAGES, DEFAULT_OPS_PAGE } = await import(
+  new URL("../src/legacy/ops/pages.ts", import.meta.url).href
+);
 const OPS_SHELL = opsModule.opsShell();
 
 // ---------------------------------------------------------------- 谓词（本机层专有标记）
@@ -222,6 +229,26 @@ function mountIds(text) {
   return [...text.matchAll(/data-lh-ops-mount="([^"]+)"/g)].map((m) => m[1]);
 }
 
+/**
+ * DEC-93 · 页标记提取：`data-lh-ops-page="id"` 所在开标签上有没有裸 `hidden`。
+ * 只扫开标签的属性区（`[^>]*`），因为壳里另有两枚 chip 也靠 `hidden` 藏着——整段文本判
+ * 「有没有 hidden」会把它们算进来，得出「当前页也是藏着的」这种假红。
+ */
+function pageMarks(text) {
+  return [...text.matchAll(/data-lh-ops-page="([^"]+)"([^>]*)>/g)].map((m) => ({
+    id: m[1],
+    shown: !/\bhidden\b/.test(m[2]),
+  }));
+}
+
+/** 十页都在 DOM 里，页与页的分界就是那枚 section 开标签；按它切块可核「哪块挂载点属于哪一页」 */
+const PAGE_SPLIT = '<section class="lh-ops-page"';
+
+/** 扫去注释（`/* *\/` 与行尾 `//`）：退役字面在说明文字里出现过，只锁活代码 */
+function stripComments(text) {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+}
+
 // ---------------------------------------------------------------- 用例
 
 /**
@@ -343,10 +370,11 @@ test("console 侧 ops 路由 lazy chunk 独立：三页各自 lazy，editor / pr
       `${target} 必须导出 lazy 路由契约的 Component`,
     );
   }
-  // 静态 import 面：routes.tsx 只静态引 react-router、布局、左栏条目元数据与 NotFoundPage，三页只能走 lazy
+  // 静态 import 面：routes.tsx 只静态引 react-router、布局、两份左栏清单与 NotFoundPage，三页只能走 lazy
   // （否则会被打进入口 chunk）；旧判据只列路由表两项，新判据含 react-router 本体。
-  // `./legacy/editor/sections.ts` 是 DEC-91 统一左栏的条目单源（routes 与孤岛读同一份，避免第二份清单漂）：
-  // 它只有 `import type` 两行，类型面擦除后打进入口 chunk 的是纯数据，不拖 main.ts 的编辑器实现。
+  // `./legacy/editor/sections.ts`（DEC-91 统一左栏）与 `./legacy/ops/pages.ts`（DEC-93 运营拆页）
+  // 都是纯数据模块：routes 与孤岛页读同一份，避免第二份清单漂；类型面擦除后打进入口 chunk 的
+  // 只有数据，不拖 main.ts 的编辑器/运营实现。
   const staticImports = [...routes.matchAll(/^import\s[^;]*?from\s+"([^"]+)";/gm)].map((m) => m[1]);
   assert.deepEqual(
     staticImports,
@@ -354,6 +382,7 @@ test("console 侧 ops 路由 lazy chunk 独立：三页各自 lazy，editor / pr
       "react-router",
       "./layouts/ConsoleLayout.tsx",
       "./legacy/editor/sections.ts",
+      "./legacy/ops/pages.ts",
       "./pages/NotFoundPage.tsx",
     ],
     `routes.tsx 静态依赖面变了（三页之一被静态 import 会破坏 lazy chunk 独立）：${JSON.stringify(staticImports)}`,
@@ -366,6 +395,25 @@ test("console 侧 ops 路由 lazy chunk 独立：三页各自 lazy，editor / pr
   );
   // 反证（谓词不恒假）：同一谓词对一条普通值导入必须为真
   assert.equal(/^import(?! type\b)/m.test('import { mountEditor } from "./main.ts";\n'), true);
+
+  // pages.ts 走的是同一条路（routes.tsx 静态引它派生左栏），所以同一把闸要照罩它
+  const pagesSrc = read(join(APP, "src", "legacy", "ops", "pages.ts"));
+  assert.equal(
+    /^import(?! type\b)/m.test(pagesSrc),
+    false,
+    "pages.ts 出现了值导入——routes.tsx 静态引它，会把 legacy/ops 的实现面拖进入口 chunk",
+  );
+  // 只扫活代码：pages.ts 的文件头散文里写了 `data-lh-ops-mount` 这个名字，那不是会进产物的 DOM 字面
+  assert.deepEqual(
+    opsMarkHits(stripComments(pagesSrc)),
+    [],
+    "pages.ts 的活代码带本机层专有标记字面（它随 routes 进产物）",
+  );
+  assert.equal(
+    pagesSrc.includes("#/ops ·"),
+    false,
+    "pages.ts 抄了 ops 壳的顶栏字面——下面「壳字面不在 index 直接装载面」那条会因此失去判据",
+  );
 
   const editorGraph = moduleGraphFrom([join(APP, "src", "pages", "EditorPage.tsx")]);
   const opsGraph = moduleGraphFrom([join(APP, "src", "pages", "OpsPage.tsx")]);
@@ -599,6 +647,7 @@ const OPS_MOUNTS = [
   "storage",
   "control",
   "log",
+  "source",
 ];
 const OPS_OWNERS = ["T-2.2", "T-2.3", "T-2.4", "T-2.5", "T-2.6", "T-2.7", "T-2.8"];
 
@@ -627,5 +676,133 @@ test("分区壳挂载点齐备：T-2.2 ～ T-2.8 各有一锚，脏计数与拒�
   assert.deepEqual(
     OPS_MOUNTS.filter((id) => !mountIds(stripped).includes(id)),
     ["recovery"],
+  );
+});
+
+/**
+ * DEC-93 · 一块一页（用户裁决「全部各成一页（含未落块）」）。
+ *
+ * 壳一次性把每一页写进 DOM、非当前页只打 `hidden`，而不是按需重建——这条形制是有代价的取舍：
+ * 面板层持有挂载点引用（rdMount / feedBox / storageMount），换页重写壳会把它们摘掉并重跑
+ * `rd.ingest()`，静默冲掉未提交的当日计划草稿。所以这里的判据不是「有没有 hidden」这种
+ * 整段文本级说法，而是「十页都在 + 恰好一页揭开 + 每页带着自己那一块挂载点」。
+ *
+ * 每条负向断言都带反证：`shown` 谓词对带/不带 hidden 的夹具分别为一真一假；未落码标记的
+ * 应然值由 pages.ts 的 `landed` 决定（已落码的四块 + 未落的七块，两向都覆盖）；分块收集器在「把 storage"
+ * 的挂载点复制进 rundown」的夹具上必须报第二枚。
+ */
+test("DEC-93 一块一页：壳写满各页、只揭当前页、每页带自己的挂载点与序号", () => {
+  const ids = OPS_PAGES.map((p) => p.id);
+  assert.equal(
+    ids.length,
+    11,
+    `运营清单应是十一枚（一块一页，含界面未落块的位），现读 ${ids.length} 枚——左栏条目数会跟着变`,
+  );
+  // 两张表对读：OPS_MOUNTS 是独立手抄的旧清单，页锚必须与 pages.ts 逐枚同名同序
+  assert.deepEqual(
+    OPS_MOUNTS.filter((m) => m !== "top-actions" && m !== "mirror"),
+    ids,
+    "挂载点清单与 pages.ts 的页集不同源（漏一页时旧判据仍会绿）",
+  );
+
+  const marks = pageMarks(OPS_SHELL);
+  assert.deepEqual(
+    marks.map((m) => m.id),
+    ids,
+    "壳里页标记的顺序/集合与 pages.ts 不一致（左栏条目与页面会对不上号）",
+  );
+  // 只揭默认页
+  assert.deepEqual(
+    marks.filter((m) => m.shown).map((m) => m.id),
+    [DEFAULT_OPS_PAGE],
+    "揭开的不止默认页，或默认页被藏了（换页前会看到空白正文）",
+  );
+  // 换一枚页码：仍是十页全在，只揭那一页——这断的是「改属性」而不是「重建壳」
+  const storage = pageMarks(opsModule.opsShell("storage"));
+  assert.deepEqual(
+    storage.map((m) => m.id),
+    ids,
+    "换页时页集合变了：壳在按需重建，面板引用会断",
+  );
+  assert.deepEqual(
+    storage.filter((m) => m.shown).map((m) => m.id),
+    ["storage"],
+    "换到 storage 后揭开的不止它自己",
+  );
+  // 抄错的地址回落默认页（routes.tsx 的 loader 之外，直接喂脏值给壳也不该白屏）
+  assert.deepEqual(
+    pageMarks(opsModule.opsShell("nope"))
+      .filter((m) => m.shown)
+      .map((m) => m.id),
+    [DEFAULT_OPS_PAGE],
+    "非法页码没回落默认页",
+  );
+  // 反证（shown 谓词不恒真也不恒假）
+  assert.deepEqual(
+    pageMarks('<section data-lh-ops-page="x" hidden>a').map((m) => m.shown),
+    [false],
+  );
+  assert.deepEqual(
+    pageMarks('<section data-lh-ops-page="y">a').map((m) => m.shown),
+    [true],
+  );
+
+  // 每页一个挂载点，且落在自己那一页的块里：面板挂错页是「点进去看不到东西」的那类错
+  const chunks = OPS_SHELL.split(PAGE_SPLIT).slice(1);
+  assert.equal(
+    chunks.length,
+    ids.length,
+    `按页切块只切出 ${chunks.length} 段（清单 ${ids.length} 枚），section 开标签形制变了`,
+  );
+  const misplaced = [];
+  for (const [i, def] of OPS_PAGES.entries()) {
+    const own = mountIds(chunks[i]);
+    if (own.length !== 1 || own[0] !== def.id) misplaced.push(`${def.id} → ${own.join(",")}`);
+  }
+  assert.deepEqual(misplaced, [], `挂载点没落在同名页块里：${JSON.stringify(misplaced)}`);
+  // 反证：把 storage 的挂载点抄进 rundown 块，收集器必须报两枚
+  const polluted = chunks[0].replace(
+    'data-lh-ops-mount="rundown"',
+    'data-lh-ops-mount="rundown" data-lh-ops-mount="storage"',
+  );
+  assert.equal(mountIds(polluted).length, 2, "挂载点收集器对重复锚漏判");
+
+  // 页头三件套 + 落码态外显
+  for (const [i, def] of OPS_PAGES.entries()) {
+    const head = chunks[i].slice(0, chunks[i].indexOf("</header>"));
+    assert.ok(head.includes(`>${def.num}<`), `${def.id} 页头没带序号 ${def.num}`);
+    assert.ok(head.includes(def.title), `${def.id} 页头标题与清单不一致`);
+    assert.ok(head.includes(def.owner), `${def.id} 页头没有归属 ${def.owner}`);
+    assert.ok(head.includes(`#/ops/${def.id}`), `${def.id} 页头缺可照抄的地址`);
+    assert.equal(
+      head.includes("界面未落码"),
+      !def.landed,
+      `${def.id} 的「界面未落码」外显与清单 landed=${def.landed} 相反`,
+    );
+  }
+
+  // 反向锁：三列九块同屏的三级容器与 OPS_COLUMNS 单源表都不在活代码里
+  const opsSrc = stripComments(
+    [
+      read(join(APP, "src", "legacy", "ops", "ops.ts")),
+      read(join(APP, "src", "legacy", "ops", "ops.css")),
+    ].join("\n"),
+  );
+  const retired = ["lh-ops-grid", "lh-ops-col", "lh-ops-panel", "lh-ops-logbar", "OPS_COLUMNS"];
+  const back = retired.filter((lit) => opsSrc.includes(lit));
+  assert.deepEqual(back, [], `三列九块同屏的容器又出现：${back.join(",")}`);
+  // 反证（两向）：收集器要抓到活代码里的退役字面，同时不因注释里的交代误报——
+  // ops.ts 的说明文字确实写了旧形制，「扫去注释」既是它的宽松度也是它的判据所在
+  const probe = "/* lh-ops-grid 已退役 */\n.lh-ops-col { display: grid; }";
+  assert.deepEqual(
+    retired.filter((lit) => stripComments(probe).includes(lit)),
+    ["lh-ops-col"],
+    "退役字面的收集器谓词失效（上面那条 0 命中就是空转）",
+  );
+  // 各页同批在场，样式侧得有藏页的兜底（面板 chip 也靠它）
+  assert.match(
+    read(join(APP, "src", "legacy", "ops", "ops.css")),
+    /\[hidden\]\s*\{\s*\n\s*display:\s*none\s*!important/,
+    "hidden 兜底规则没了：作者样式声明 display 后 hidden 属性照画，十页会一起摊开",
   );
 });

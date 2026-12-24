@@ -1,6 +1,8 @@
 <!--
-      主题编辑器入口（DEC-61～DEC-64 / DEC-75 工作台外壳）：左栏九组导航 + 中栏属性面板 +
-      右栏实时预览。预览舞台里的画面由 iframe 打开的 #/preview 路由渲染，草稿经 postMessage
+      主题编辑器入口（DEC-61～DEC-64 / DEC-75 工作台外壳；DEC-93 改两行）：
+      主区上排是实时预览舞台，下排是参数调整带；九组分区导航归 console 外壳的左栏
+      （`.ed-nav` 在 externalNav 挂载下带 `hidden`，只留作 `updateNav` 的查询根）。
+      预览舞台里的画面由 iframe 打开的 #/preview 路由渲染，草稿经 postMessage
       推给预览页（只在本页生效，不写盘、不广播）；「保存并广播」经网关 theme.save 落盘并推给
       所有视图（上屏页 / 运营台 / 预览页）。分区框 / 安全区 / 悬停高亮是本页画在 iframe 之上的
       叠加层（几何来自 geometry.ts 与预览页 ready 回告的 CLASSIC_LAYOUT），不触碰 iframe
@@ -109,17 +111,6 @@
   <main class="ed-main">
     <nav class="ed-nav" id="nav" aria-label="编辑分区"></nav>
 
-    <section class="ed-props">
-      <header class="prop-head">
-        <div class="prop-head-txt">
-          <h2 id="prop-title">色彩</h2>
-          <p id="prop-desc"></p>
-        </div>
-        <button type="button" class="link-btn" id="prop-reset">重置本组</button>
-      </header>
-      <div class="prop-body" id="prop-body"></div>
-    </section>
-
     <section class="ed-stage-wrap">
       <header class="stage-bar">
         <div class="stage-bar-l">
@@ -174,6 +165,18 @@
         >
         <span class="foot-msg" id="foot-msg">预览由 #/preview 实时渲染草稿 · 数据为占位示例</span>
       </footer>
+    </section>
+
+    <!-- DEC-93：参数面板整块搬到主区下排，与预览上下分幅（旧的三轨并排把两边都挤窄） -->
+    <section class="ed-props">
+      <header class="prop-head">
+        <div class="prop-head-txt">
+          <h2 id="prop-title">色彩</h2>
+          <p id="prop-desc"></p>
+        </div>
+        <button type="button" class="link-btn" id="prop-reset">重置本组</button>
+      </header>
+      <div class="prop-body" id="prop-body"></div>
     </section>
   </main>
 </div>
