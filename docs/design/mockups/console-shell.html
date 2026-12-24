@@ -1,0 +1,1228 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>console 新壳样机 · 分组左栏 + 数据源配置页</title>
+    <link rel="stylesheet" href="../../../packages/stage/src/tokens/tokens.css" />
+    <style>
+      /* 令牌别名沿用 editor.css 的 --ed-* 族，样机与落码共用同一层，不引入第二套色值来源 */
+      :root {
+        --ed-bg: var(--lh-color-surface);
+        --ed-panel: rgba(var(--lh-color-ink-rgb), 0.035);
+        --ed-raised: var(--lh-color-surface-alt);
+        --ed-line: rgba(var(--lh-color-ink-dim-rgb), 0.2);
+        --ed-line-soft: rgba(var(--lh-color-ink-dim-rgb), 0.11);
+        --ed-line-strong: rgba(var(--lh-color-ink-dim-rgb), 0.36);
+        --ed-dim: rgba(var(--lh-color-ink-dim-rgb), 0.92);
+        --ed-faint: rgba(var(--lh-color-ink-dim-rgb), 0.62);
+        --ed-mono: ui-monospace, "Cascadia Mono", "Consolas", "Courier New", monospace;
+        --rail-w: 208px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: var(--ed-bg);
+        color: var(--lh-color-ink);
+        font-family: var(--lh-font-body);
+        font-size: 13px;
+        line-height: 1.5;
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+      }
+      button {
+        font-family: inherit;
+      }
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: rgba(var(--lh-color-ink-dim-rgb), 0.3) transparent;
+      }
+      [hidden] {
+        display: none !important;
+      }
+
+      /* ---------- 外壳：唯一一条左栏，顶栏整行去掉 ---------- */
+      .shell {
+        display: flex;
+        height: 100vh;
+      }
+      .rail {
+        flex: 0 0 var(--rail-w);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 10px 8px 8px;
+        background: var(--ed-panel);
+        border-right: 1px solid var(--ed-line);
+        overflow-y: auto;
+      }
+      .rail-group {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        margin: 10px 2px 4px;
+        padding: 0 8px;
+        font:
+          600 10px/1 var(--ed-mono),
+          var(--ed-mono);
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        color: var(--ed-faint);
+        text-transform: none;
+      }
+      .rail-group:first-child {
+        margin-top: 2px;
+      }
+      .rail-group .cnt {
+        color: rgba(var(--lh-color-ink-dim-rgb), 0.42);
+        font-weight: 500;
+      }
+      .rail-group::after {
+        content: "";
+        flex: 1 1 auto;
+        height: 1px;
+        background: var(--ed-line-soft);
+      }
+      .ed-nav-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 34px;
+        padding: 0 8px 0 9px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--ed-dim);
+        font-size: 12.5px;
+        text-align: left;
+        cursor: pointer;
+        position: relative;
+        flex: 0 0 auto;
+      }
+      .ed-nav-item:hover {
+        background: rgba(var(--lh-color-primary-rgb), 0.07);
+        color: var(--lh-color-ink);
+      }
+      .ed-nav-item.is-on {
+        background: rgba(var(--lh-color-primary-rgb), 0.13);
+        color: var(--lh-color-ink);
+        box-shadow: inset 2px 0 0 var(--lh-color-primary);
+      }
+      .ed-nav-item.is-on .nav-num {
+        color: var(--lh-color-primary);
+      }
+      .ed-nav-item:focus-visible {
+        outline: 2px solid var(--lh-color-primary);
+        outline-offset: -2px;
+      }
+      .nav-num {
+        flex: 0 0 auto;
+        width: 18px;
+        font: 600 10px/1 var(--ed-mono);
+        letter-spacing: 0.02em;
+        color: var(--ed-faint);
+      }
+      .nav-label {
+        flex: 1 1 auto;
+        white-space: nowrap;
+      }
+      .nav-badge {
+        flex: 0 0 auto;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 999px;
+        background: rgba(var(--lh-color-degraded-rgb), 0.16);
+        color: var(--lh-color-degraded);
+        font: 600 10px/16px var(--ed-mono);
+        text-align: center;
+      }
+      .nav-tag {
+        flex: 0 0 auto;
+        font-size: 9.5px;
+        line-height: 1;
+        padding: 2px 5px;
+        border-radius: 4px;
+        border: 1px solid var(--ed-line);
+        color: var(--ed-faint);
+      }
+      .nav-dot {
+        flex: 0 0 auto;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--lh-color-degraded);
+      }
+      .rail-foot {
+        margin-top: auto;
+        padding: 10px 8px 2px;
+        border-top: 1px solid var(--ed-line-soft);
+        font-size: 10.5px;
+        color: var(--ed-faint);
+        line-height: 1.7;
+      }
+      .rail-foot b {
+        display: block;
+        color: var(--ed-dim);
+        font-weight: 600;
+        margin-bottom: 2px;
+      }
+      .rail-foot kbd {
+        font: 500 10px/1.4 var(--ed-mono);
+        padding: 1px 4px;
+        border: 1px solid var(--ed-line);
+        border-radius: 4px;
+        background: var(--ed-raised);
+        color: var(--ed-dim);
+      }
+
+      /* ---------- 内容区 ---------- */
+      .stage-area {
+        flex: 1 1 auto;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .page {
+        display: none;
+        flex: 1 1 auto;
+        min-height: 0;
+        flex-direction: column;
+      }
+      .page.is-on {
+        display: flex;
+      }
+
+      /* 页头（沿用 editor 自己的 .ed-top 形制：紧凑、内容宽按钮、同一行成对等高档） */
+      .page-top {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 44px;
+        padding: 0 14px;
+        background: var(--ed-panel);
+        border-bottom: 1px solid var(--ed-line);
+      }
+      .page-mark {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .page-mark svg {
+        display: block;
+      }
+      .page-name {
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+      }
+      .rev {
+        font: 500 10.5px/1 var(--ed-mono);
+        padding: 3px 7px;
+        border-radius: 999px;
+        border: 1px solid var(--ed-line);
+        color: var(--ed-faint);
+      }
+      .top-sep {
+        width: 1px;
+        height: 20px;
+        background: var(--ed-line);
+        flex: 0 0 auto;
+      }
+      .seg {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 8px;
+        background: var(--ed-raised);
+        border: 1px solid var(--ed-line-soft);
+      }
+      .seg button {
+        border: 0;
+        background: transparent;
+        color: var(--ed-dim);
+        font-size: 11.5px;
+        padding: 4px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .seg button.is-on {
+        background: rgba(var(--lh-color-primary-rgb), 0.16);
+        color: var(--lh-color-ink);
+      }
+      .top-spacer {
+        flex: 1 1 auto;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 24px;
+        padding: 0 9px;
+        border-radius: 999px;
+        border: 1px solid var(--ed-line);
+        background: var(--ed-raised);
+        font-size: 11px;
+        color: var(--ed-dim);
+        white-space: nowrap;
+      }
+      .chip .led {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--lh-color-primary);
+      }
+      .chip[data-tone="ok"] .led {
+        background: var(--lh-color-primary);
+      }
+      .chip[data-tone="warn"] .led {
+        background: var(--lh-color-degraded);
+      }
+      .chip[data-tone="off"] .led {
+        background: var(--ed-faint);
+      }
+      .icon-btn {
+        width: 26px;
+        height: 26px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 6px;
+        border: 1px solid var(--ed-line);
+        background: var(--ed-raised);
+        color: var(--ed-dim);
+        cursor: pointer;
+        font-size: 13px;
+      }
+      .btn {
+        height: 28px;
+        padding: 0 12px;
+        border-radius: 7px;
+        border: 1px solid var(--ed-line);
+        background: var(--ed-raised);
+        color: var(--ed-dim);
+        font-size: 11.5px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .btn--primary {
+        background: var(--lh-color-primary);
+        border-color: transparent;
+        color: var(--lh-color-surface);
+        font-weight: 600;
+      }
+      .btn--ghost {
+        background: transparent;
+      }
+      .btn[disabled] {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .btn kbd {
+        font: 500 9.5px/1 var(--ed-mono);
+        opacity: 0.7;
+        margin-left: 5px;
+      }
+
+      .page-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow: auto;
+        padding: 16px 18px 28px;
+      }
+      .split {
+        display: flex;
+        gap: 16px;
+        align-items: flex-start;
+      }
+      /* 两枚 flex 子项都要 min-width:0，否则按内容最小宽顶出横向溢出而不是收缩 */
+      .split > .props {
+        flex: 1 1 460px;
+        min-width: 0;
+        max-width: 620px;
+      }
+      .split > .canvas {
+        flex: 1 1 380px;
+        min-width: 0;
+        position: sticky;
+        top: 0;
+      }
+      /* 面板可拖窄：低于两栏可用宽度时改为纵向堆叠 */
+      @media (max-width: 1180px) {
+        .split {
+          flex-direction: column;
+        }
+        .split > .props,
+        .split > .canvas {
+          flex: 0 0 auto;
+          width: 100%;
+          max-width: none;
+          position: static;
+        }
+        .field {
+          flex-wrap: wrap;
+        }
+        .field .lab {
+          flex: 1 1 160px;
+        }
+      }
+      @media (max-width: 820px) {
+        :root {
+          --rail-w: 168px;
+        }
+        .nav-num {
+          display: none;
+        }
+      }
+
+      .prop-head {
+        margin: 0 0 3px;
+        font-size: 13.5px;
+        font-weight: 600;
+      }
+      .prop-desc {
+        margin: 0 0 14px;
+        font-size: 11.5px;
+        color: var(--ed-faint);
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 34px;
+        padding: 4px 8px;
+        border-radius: 7px;
+      }
+      .row:nth-child(odd) {
+        background: rgba(var(--lh-color-ink-rgb), 0.022);
+      }
+      .row .name {
+        flex: 1 1 auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--ed-dim);
+      }
+      .row .name .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--lh-color-primary);
+      }
+      .row .name code {
+        font: 500 10.5px/1 var(--ed-mono);
+        color: var(--ed-faint);
+      }
+      .sw {
+        width: 26px;
+        height: 18px;
+        border-radius: 999px;
+        background: rgba(var(--lh-color-ink-rgb), 0.16);
+        position: relative;
+        flex: 0 0 auto;
+      }
+      .sw::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--ed-dim);
+      }
+      .sw[data-on="1"] {
+        background: rgba(var(--lh-color-primary-rgb), 0.4);
+      }
+      .sw[data-on="1"]::after {
+        left: 10px;
+        background: var(--lh-color-primary);
+      }
+      .canvas {
+        border: 1px solid var(--ed-line);
+        border-radius: 10px;
+        background: var(--ed-panel);
+        padding: 10px;
+      }
+      .canvas .cap {
+        display: flex;
+        justify-content: space-between;
+        font: 500 10.5px/1 var(--ed-mono);
+        color: var(--ed-faint);
+        margin-bottom: 8px;
+      }
+      .shot {
+        aspect-ratio: 16 / 9;
+        border-radius: 8px;
+        background:
+          radial-gradient(
+            circle at 30% 20%,
+            rgba(var(--lh-color-secondary-rgb), 0.35),
+            transparent 60%
+          ),
+          linear-gradient(140deg, rgba(var(--lh-color-primary-rgb), 0.2), transparent 70%),
+          var(--lh-color-surface);
+        border: 1px solid var(--ed-line-soft);
+        display: flex;
+        align-items: flex-end;
+        padding: 12px;
+      }
+      .shot .box {
+        font-size: 10.5px;
+        color: var(--ed-dim);
+        background: rgba(var(--lh-color-surface-rgb), 0.7);
+        border: 1px solid var(--ed-line);
+        border-radius: 6px;
+        padding: 6px 8px;
+        line-height: 1.6;
+      }
+
+      /* ---------- 卡片式配置页（运营组用） ---------- */
+      .card {
+        border: 1px solid var(--ed-line);
+        border-radius: 10px;
+        background: var(--ed-panel);
+        margin-bottom: 14px;
+        overflow: hidden;
+      }
+      .card > header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 12px;
+        border-bottom: 1px solid var(--ed-line-soft);
+        background: rgba(var(--lh-color-ink-rgb), 0.025);
+      }
+      .card > header h3 {
+        margin: 0;
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+      .card > header .spacer {
+        flex: 1 1 auto;
+      }
+      .card > .bd {
+        padding: 10px 12px 12px;
+      }
+      .tag {
+        font: 500 10px/1 var(--ed-mono);
+        padding: 3px 6px;
+        border-radius: 4px;
+        border: 1px solid var(--ed-line);
+        color: var(--ed-faint);
+        white-space: nowrap;
+      }
+      .tag--hot {
+        border-color: rgba(var(--lh-color-primary-rgb), 0.4);
+        color: var(--lh-color-primary);
+        background: rgba(var(--lh-color-primary-rgb), 0.1);
+      }
+      .tag--restart {
+        border-color: rgba(var(--lh-color-degraded-rgb), 0.45);
+        color: var(--lh-color-degraded);
+        background: rgba(var(--lh-color-degraded-rgb), 0.1);
+      }
+      .field {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 7px 0;
+        border-bottom: 1px dashed var(--ed-line-soft);
+      }
+      .field:last-child {
+        border-bottom: 0;
+      }
+      .field .lab {
+        flex: 0 0 190px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .field .lab .t {
+        font-size: 12px;
+        color: var(--lh-color-ink);
+      }
+      .field .lab .k {
+        font: 500 10px/1.4 var(--ed-mono);
+        color: var(--ed-faint);
+      }
+      .field .ctl {
+        flex: 1 1 auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .field .hint {
+        flex: 0 0 auto;
+        font-size: 10.5px;
+        color: var(--ed-faint);
+      }
+      select,
+      input[type="text"],
+      input[type="number"] {
+        height: 28px;
+        padding: 0 8px;
+        border-radius: 6px;
+        border: 1px solid var(--ed-line);
+        background: var(--ed-raised);
+        color: var(--lh-color-ink);
+        font-family: var(--lh-font-body);
+        font-size: 12px;
+      }
+      select {
+        min-width: 150px;
+      }
+      input[type="text"] {
+        min-width: 220px;
+      }
+      select:focus-visible,
+      input:focus-visible,
+      .btn:focus-visible,
+      .icon-btn:focus-visible {
+        outline: 2px solid var(--lh-color-primary);
+        outline-offset: 1px;
+      }
+      .state {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font: 500 10.5px/1 var(--ed-mono);
+        padding: 4px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--ed-line);
+        white-space: nowrap;
+      }
+      .state[data-s="present"] {
+        border-color: rgba(var(--lh-color-primary-rgb), 0.45);
+        color: var(--lh-color-primary);
+      }
+      .state[data-s="placeholder"] {
+        border-color: rgba(var(--lh-color-degraded-rgb), 0.5);
+        color: var(--lh-color-degraded);
+      }
+      .state[data-s="missing"] {
+        border-color: rgba(var(--lh-color-alert-rgb), 0.45);
+        color: var(--lh-color-alert);
+      }
+      .note {
+        font-size: 11px;
+        color: var(--ed-faint);
+        line-height: 1.75;
+      }
+      .note code {
+        font: 500 10.5px/1 var(--ed-mono);
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--ed-raised);
+        color: var(--ed-dim);
+      }
+      .callout {
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        padding: 10px 12px;
+        border-radius: 9px;
+        border: 1px solid rgba(var(--lh-color-degraded-rgb), 0.35);
+        background: rgba(var(--lh-color-degraded-rgb), 0.08);
+        font-size: 11.5px;
+        color: var(--lh-color-ink);
+        line-height: 1.7;
+      }
+      .callout .ic {
+        flex: 0 0 auto;
+        color: var(--lh-color-degraded);
+        font-weight: 700;
+      }
+      table.read {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11.5px;
+      }
+      table.read caption {
+        text-align: left;
+        font-size: 11px;
+        color: var(--ed-faint);
+        padding-bottom: 6px;
+      }
+      table.read th {
+        position: sticky;
+        top: 0;
+        text-align: left;
+        font-weight: 600;
+        font-size: 10.5px;
+        letter-spacing: 0.03em;
+        color: var(--ed-faint);
+        padding: 6px 8px;
+        background: var(--ed-raised);
+        border-bottom: 1px solid var(--ed-line);
+      }
+      table.read td {
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--ed-line-soft);
+        color: var(--ed-dim);
+      }
+      table.read td.mono {
+        font-family: var(--ed-mono);
+        font-size: 10.5px;
+      }
+      .grid2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 12px;
+      }
+      .kv {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 5px 0;
+        border-bottom: 1px dashed var(--ed-line-soft);
+        font-size: 11.5px;
+      }
+      .kv:last-child {
+        border-bottom: 0;
+      }
+      .kv .kk {
+        color: var(--ed-faint);
+      }
+      .kv .vv {
+        font-family: var(--ed-mono);
+        font-size: 11px;
+        color: var(--lh-color-ink);
+      }
+      .mockflag {
+        position: fixed;
+        right: 12px;
+        bottom: 10px;
+        z-index: 9;
+        font: 500 10px/1 var(--ed-mono);
+        padding: 5px 8px;
+        border-radius: 999px;
+        border: 1px dashed var(--ed-line-strong);
+        color: var(--ed-faint);
+        background: rgba(var(--lh-color-surface-rgb), 0.8);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <!-- ===== 唯一导航面：分组左栏（顶栏整行已去掉） ===== -->
+      <nav class="rail" aria-label="控制台导航">
+        <div class="rail-group">主题<span class="cnt">9</span></div>
+        <button class="ed-nav-item" data-page="theme-template">
+          <span class="nav-num">01</span><span class="nav-label">版式模板</span>
+        </button>
+        <button class="ed-nav-item" data-page="theme-preset">
+          <span class="nav-num">02</span><span class="nav-label">风格预设</span>
+        </button>
+        <button class="ed-nav-item is-on" data-page="theme-colors">
+          <span class="nav-num">03</span><span class="nav-label">色彩</span>
+          <span class="nav-badge">2</span>
+        </button>
+        <button class="ed-nav-item" data-page="theme-metrics">
+          <span class="nav-num">04</span><span class="nav-label">圆角与线宽</span>
+        </button>
+        <button class="ed-nav-item" data-page="theme-alpha">
+          <span class="nav-num">05</span><span class="nav-label">透明度</span>
+        </button>
+        <button class="ed-nav-item" data-page="theme-fonts">
+          <span class="nav-num">06</span><span class="nav-label">字体</span>
+        </button>
+        <button class="ed-nav-item" data-page="theme-media">
+          <span class="nav-num">07</span><span class="nav-label">背景与立绘</span>
+        </button>
+        <button class="ed-nav-item" data-page="theme-content">
+          <span class="nav-num">08</span><span class="nav-label">文案与列表</span>
+        </button>
+        <button class="ed-nav-item" data-page="theme-regions">
+          <span class="nav-num">09</span><span class="nav-label">分区显示</span>
+          <span class="nav-tag" title="仅经典分区模板生效">经典</span>
+        </button>
+
+        <div class="rail-group">运营<span class="cnt">4</span></div>
+        <button class="ed-nav-item" data-page="ops-source">
+          <span class="nav-num">10</span><span class="nav-label">直播数据源</span>
+          <span class="nav-dot" title="凭据未配置"></span>
+        </button>
+        <button class="ed-nav-item" data-page="ops-rundown">
+          <span class="nav-num">11</span><span class="nav-label">当日计划</span>
+        </button>
+        <button class="ed-nav-item" data-page="ops-feed">
+          <span class="nav-num">12</span><span class="nav-label">普通弹幕</span>
+          <span class="nav-badge">3</span>
+        </button>
+        <button class="ed-nav-item" data-page="ops-storage">
+          <span class="nav-num">13</span><span class="nav-label">数据落库</span>
+        </button>
+
+        <div class="rail-foot">
+          <b>快捷键</b>
+          <div><kbd>Ctrl+S</kbd> 保存并广播</div>
+          <div><kbd>Ctrl+Z</kbd> 撤销 · <kbd>Ctrl+Shift+Z</kbd> 重做</div>
+        </div>
+      </nav>
+
+      <main class="stage-area">
+        <!-- ===== 主题组页面：editor 孤岛只剩「属性面板 + 预览」，导航归左栏 ===== -->
+        <section class="page is-on" data-page="theme-colors">
+          <div class="page-top">
+            <div class="page-mark">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect
+                  x="3.5"
+                  y="3.5"
+                  width="17"
+                  height="17"
+                  rx="4"
+                  stroke="var(--lh-color-primary)"
+                  stroke-width="2"
+                />
+                <rect x="8.5" y="8.5" width="7" height="7" rx="2" fill="var(--lh-color-primary)" />
+              </svg>
+              <span class="page-name">主题编辑器</span>
+              <span class="rev">rev 0</span>
+            </div>
+            <span class="top-sep"></span>
+            <div class="seg" role="group" aria-label="版式模板">
+              <button class="is-on">科技 HUD</button><button>经典分区</button>
+            </div>
+            <span class="top-spacer"></span>
+            <span class="chip" data-tone="ok"><span class="led"></span>网关已连接</span>
+            <span class="chip" data-tone="off"><span class="led"></span>未同步 · 2 处</span>
+            <span class="top-sep"></span>
+            <button class="icon-btn" title="撤销">↺</button>
+            <button class="icon-btn" title="重做">↻</button>
+            <button class="btn btn--ghost">还原预设</button>
+            <button class="btn btn--primary">保存并广播<kbd>Ctrl S</kbd></button>
+          </div>
+          <div class="page-body">
+            <div class="split">
+              <div class="props">
+                <h2 class="prop-head">色彩</h2>
+                <p class="prop-desc">
+                  9 个色彩令牌。名称旁的圆点表示该项已偏离当前预设，右侧 ↺ 可单独还原。
+                </p>
+                <div class="row">
+                  <span class="name"><span class="dot"></span>主色 <code>--lh-color-primary</code></span>
+                  <span class="sw" data-on="1"></span>
+                  <button class="icon-btn" title="还原该项">↺</button>
+                </div>
+                <div class="row">
+                  <span class="name"><span class="dot"></span>辅色 <code>--lh-color-secondary</code></span>
+                  <span class="sw" data-on="1"></span>
+                  <button class="icon-btn" title="还原该项">↺</button>
+                </div>
+                <div class="row">
+                  <span class="name">辉光 <code>--lh-color-glow</code></span>
+                  <button class="icon-btn" title="还原该项" disabled>↺</button>
+                </div>
+                <div class="row">
+                  <span class="name">文字 <code>--lh-color-ink</code></span>
+                  <button class="icon-btn" title="还原该项" disabled>↺</button>
+                </div>
+                <div class="row">
+                  <span class="name">弱化文字 <code>--lh-color-ink-dim</code></span>
+                  <button class="icon-btn" title="还原该项" disabled>↺</button>
+                </div>
+                <div class="row">
+                  <span class="name">底色 <code>--lh-color-surface</code></span>
+                  <button class="icon-btn" title="还原该项" disabled>↺</button>
+                </div>
+                <div class="row">
+                  <span class="name">次级底 <code>--lh-color-surface-alt</code></span>
+                  <button class="icon-btn" title="还原该项" disabled>↺</button>
+                </div>
+                <div class="row">
+                  <span class="name">降级 <code>--lh-color-degraded</code></span>
+                  <button class="icon-btn" title="还原该项" disabled>↺</button>
+                </div>
+                <div class="row">
+                  <span class="name">告警 <code>--lh-color-alert</code></span>
+                  <button class="icon-btn" title="还原该项" disabled>↺</button>
+                </div>
+              </div>
+              <div class="canvas">
+                <div class="cap"><span>1920×1080 · 46%</span><span>cyber × cyber</span></div>
+                <div class="shot">
+                  <div class="box">
+                    欢迎来到我的直播间<br />
+                    感谢每一位陪伴的小伙伴
+                  </div>
+                </div>
+                <p class="note" style="margin: 10px 2px 0">
+                  预览 iframe 走 <code>#/preview</code>，与上屏同一份产物；改色只重写根元素 CSS 变量，不重建 DOM。
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 运营组 · 直播数据源（本批新增页） ===== -->
+        <section class="page" data-page="ops-source">
+          <div class="page-top">
+            <div class="page-mark">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="18" r="2.4" fill="var(--lh-color-primary)" />
+                <path
+                  d="M6 13.5a8.5 8.5 0 0 1 12 0M3 10a13 13 0 0 1 18 0"
+                  stroke="var(--lh-color-primary)"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                />
+              </svg>
+              <span class="page-name">直播数据源</span>
+              <span class="rev">本机层</span>
+            </div>
+            <span class="top-sep"></span>
+            <span class="chip" data-tone="warn"><span class="led"></span>通道未就绪 · stub</span>
+            <span class="top-spacer"></span>
+            <span class="chip" data-tone="off"><span class="led"></span>视图声明 ops</span>
+            <button class="btn btn--primary">写盘<kbd>Ctrl S</kbd></button>
+          </div>
+          <div class="page-body">
+            <div class="split">
+              <div class="props">
+                <h2 class="prop-head">通道</h2>
+                <p class="prop-desc">
+                  决定网关从哪儿取事件。切换即时生效（<code>config.apply</code> 热改），不断连接、不移位。
+                </p>
+
+                <div class="card">
+                  <header>
+                    <h3>数据源选择</h3>
+                    <span class="spacer"></span>
+                    <span class="tag tag--hot">热改生效</span>
+                  </header>
+                  <div class="bd">
+                    <div class="field">
+                      <span class="lab"
+                        ><span class="t">当前通道</span><span class="k">source.active</span></span
+                      >
+                      <span class="ctl">
+                        <select aria-label="当前通道">
+                          <option selected>桩数据 stub</option>
+                          <option>官方通道 open</option>
+                          <option>非官方增强 enhancer</option>
+                        </select>
+                        <span class="hint">官方通道需已审核项目与 access_key 对</span>
+                      </span>
+                    </div>
+                    <div class="field">
+                      <span class="lab"
+                        ><span class="t">桩源种子</span><span class="k">source.seed</span></span
+                      >
+                      <span class="ctl">
+                        <input type="number" value="0" style="width: 110px" />
+                        <span class="hint">同种子逐条重放同一序列（REQ-25）</span>
+                      </span>
+                    </div>
+                    <div class="field">
+                      <span class="lab">
+                        <span class="t">允许非官方连接</span
+                        <span class="k">source.enhancer.enabled</span></span
+                      >
+                      <span class="ctl"><span class="sw" data-on="0"></span></span>
+                    </div>
+                    <div class="field">
+                      <span class="lab">
+                        <span class="t">已确认存续与合规风险</span
+                        <span class="k">source.enhancer.ackRisk</span></span
+                      >
+                      <span class="ctl">
+                        <span class="sw" data-on="0"></span>
+                        <span class="hint">两枚同时为真才建立连接（DEC-11 摩擦设计）</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <h2 class="prop-head" style="margin-top: 20px">凭据</h2>
+                <p class="prop-desc">
+                  真值只写 <code>config/config.local.yaml</code>（已 gitignore）：界面回显一律走
+                  <code>set(len=N)</code> 形制，原文不进 <code>/status</code>、不进日志、不进广播。
+                </p>
+
+                <div class="card">
+                  <header>
+                    <h3>直播间标识</h3>
+                    <span class="spacer"></span>
+                    <span class="tag tag--restart">写盘 + 重启网关生效</span>
+                  </header>
+                  <div class="bd">
+                    <div class="field">
+                      <span class="lab"
+                        ><span class="t">房间号</span><span class="k">secrets.rooms.primary</span></span
+                      >
+                      <span class="ctl">
+                        <span class="state" data-s="placeholder">placeholder</span>
+                        <input type="text" placeholder="填写后写入本机文件，不回显" />
+                        <button class="btn btn--ghost">清除</button>
+                      </span>
+                    </div>
+                    <div class="field">
+                      <span class="lab"
+                        ><span class="t">登录态 SESSDATA</span
+                        <span class="k">secrets.credentials.default.sessdata</span></span
+                      >
+                      <span class="ctl">
+                        <span class="state" data-s="missing">missing</span>
+                        <input type="text" placeholder="留空＝匿名，昵称打码且 mid 为 0" />
+                        <button class="btn btn--ghost">清除</button>
+                      </span>
+                    </div>
+                    <div class="field">
+                      <span class="lab"
+                        ><span class="t">主播身份码引用</span><span class="k">room.codeRef</span></span
+                      >
+                      <span class="ctl">
+                        <select aria-label="身份码引用">
+                          <option selected>host</option>
+                          <option>（不使用）</option>
+                        </select>
+                        <span class="hint">仅官方通道用；非官方增强不读它</span>
+                      </span>
+                    </div>
+                    <div class="field">
+                      <span class="lab"
+                        ><span class="t">房间号引用名</span><span class="k">room.idRef</span></span
+                      >
+                      <span class="ctl">
+                        <select aria-label="房间号引用名">
+                          <option selected>primary</option>
+                        </select>
+                        <span class="hint">配置里只存引用名，真值在 secrets 段</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="callout">
+                  <span class="ic">!</span>
+                  <span>
+                    写盘后本页不会自动重建数据源：房间号与登录态在启动期解析一次（
+                    <code>ResolveRoomRefs</code>），要看到真实弹幕得重启网关。本页只负责把值落到本机文件并告诉你
+                    生效条件。
+                  </span>
+                </div>
+              </div>
+
+              <div class="canvas">
+                <div class="cap"><span>链路读数（只读）</span><span>与 /status 同源</span></div>
+                <div style="padding: 2px 2px 6px">
+                  <div class="kv"><span class="kk">kind</span><span class="vv">stub</span></div>
+                  <div class="kv"><span class="kk">state</span><span class="vv">connected</span></div>
+                  <div class="kv">
+                    <span class="kk">available</span><span class="vv">true</span>
+                  </div>
+                  <div class="kv">
+                    <span class="kk">reasonCode</span><span class="vv">stub-link-up</span>
+                  </div>
+                  <div class="kv"><span class="kk">degraded</span><span class="vv">false</span></div>
+                  <div class="kv"><span class="kk">config 出处</span><span class="vv">repo</span></div>
+                  <div class="kv"><span class="kk">data 出处</span><span class="vv">repo</span></div>
+                </div>
+                <p class="note" style="margin: 6px 2px 0">
+                  读数只在帧到达或操作发生时刷新，无常驻定时器（REQ-8 / AC-A-09）。
+                </p>
+
+                <div class="cap" style="margin-top: 14px"><span>本机配置面</span><span>只读</span></div>
+                <div style="padding: 2px 2px 0">
+                  <div class="kv">
+                    <span class="kk">落点文件</span><span class="vv">config/config.local.yaml</span>
+                  </div>
+                  <div class="kv"><span class="kk">备份</span><span class="vv">config.local.bak</span></div>
+                  <div class="kv"><span class="kk">secrets 段</span><span class="vv">4 表</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 运营组 · 当日计划 ===== -->
+        <section class="page" data-page="ops-rundown">
+          <div class="page-top">
+            <div class="page-mark"><span class="page-name">当日计划</span><span class="rev">T-2.2</span></div>
+            <span class="top-sep"></span>
+            <span class="chip" data-tone="ok"><span class="led"></span>12 条 · 已播 5</span>
+            <span class="top-spacer"></span>
+            <button class="btn btn--ghost">从模板复制为新场次</button>
+            <button class="btn btn--primary">保存清单</button>
+          </div>
+          <div class="page-body">
+            <div class="card">
+              <header><h3>条目表</h3><span class="spacer"></span><span class="tag">只落本机文件</span></header>
+              <div class="bd">
+                <table class="read">
+                  <caption>
+                    清单不进观众可见层产物；表头随滚动常驻。
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th style="width: 44px">#</th><th>正文</th><th style="width: 90px">类型</th>
+                      <th style="width: 78px">时刻</th><th style="width: 66px">状态</th>
+                      <th style="width: 96px">动作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="mono">01</td><td>开场问候与今日安排</td><td>公告</td>
+                      <td class="mono">20:00</td><td>已播</td>
+                      <td><button class="icon-btn" title="复制">⧉</button></td>
+                    </tr>
+                    <tr>
+                      <td class="mono">02</td><td>新观众引导 · 关注提示</td><td>公告</td>
+                      <td class="mono">20:12</td><td>待播</td>
+                      <td><button class="icon-btn" title="复制">⧉</button></td>
+                    </tr>
+                    <tr>
+                      <td class="mono">03</td><td>抽奖口令轮</td><td>互动</td>
+                      <td class="mono">21:30</td><td>待播</td>
+                      <td><button class="icon-btn" title="复制">⧉</button></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 运营组 · 普通弹幕 ===== -->
+        <section class="page" data-page="ops-feed">
+          <div class="page-top">
+            <div class="page-mark"><span class="page-name">普通弹幕（本机滚动）</span><span class="rev">T-2.3</span></div>
+            <span class="top-sep"></span>
+            <span class="chip" data-tone="ok"><span class="led"></span>缓冲 128 / 200</span>
+            <span class="chip" data-tone="warn"><span class="led"></span>丢弃最旧 3</span>
+            <span class="top-spacer"></span>
+            <button class="btn btn--ghost">暂停滚动</button>
+            <select aria-label="每页条数"><option>每页 50</option><option>每页 100</option></select>
+          </div>
+          <div class="page-body">
+            <div class="card">
+              <header>
+                <h3>滚动区</h3><span class="spacer"></span>
+                <span class="tag">名单命中仍在本机可见</span>
+              </header>
+              <div class="bd">
+                <table class="read">
+                  <thead>
+                    <tr>
+                      <th style="width: 108px">时刻</th><th style="width: 130px">发送者</th>
+                      <th>正文</th><th style="width: 74px">类型</th><th style="width: 92px">名单</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="mono">20:03:11</td><td>匿名观众</td><td>主播好</td>
+                      <td>chat</td><td>未命中</td>
+                    </tr>
+                    <tr>
+                      <td class="mono">20:03:29</td><td>匿名观众</td><td>这个排版是插件做的吗</td>
+                      <td>chat</td><td>未命中</td>
+                    </tr>
+                    <tr>
+                      <td class="mono">20:04:02</td><td>匿名观众</td><td>（命中不上屏名单，仅本机可见）</td>
+                      <td>chat</td><td>已筛除</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p class="note" style="margin-top: 10px">
+                  上限与丢弃计数与 <code>/status</code> 同源，不在页内另算一份口径。
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 运营组 · 数据落库 ===== -->
+        <section class="page" data-page="ops-storage">
+          <div class="page-top">
+            <div class="page-mark"><span class="page-name">数据落库</span><span class="rev">DEC-88</span></div>
+            <span class="top-sep"></span>
+            <span class="chip" data-tone="ok"><span class="led"></span>sqlite · 已写入 1,204</span>
+            <span class="top-spacer"></span>
+            <button class="btn btn--primary">保存开关</button>
+          </div>
+          <div class="page-body">
+            <div class="grid2">
+              <div class="card" style="margin: 0">
+                <header><h3>开关与驱动</h3><span class="spacer"></span><span class="tag tag--restart">重启生效</span></header>
+                <div class="bd">
+                  <div class="field">
+                    <span class="lab"><span class="t">总开关</span><span class="k">persist.enabled</span></span>
+                    <span class="ctl"><span class="sw" data-on="1"></span></span>
+                  </div>
+                  <div class="field">
+                    <span class="lab"><span class="t">驱动</span><span class="k">persist.driver</span></span>
+                    <span class="ctl"><select><option selected>sqlite</option><option>postgres</option></select></span>
+                  </div>
+                  <div class="field">
+                    <span class="lab"><span class="t">保留天数</span><span class="k">persist.retentionDays</span></span>
+                    <span class="ctl"><input type="number" value="0" style="width: 110px" /><span class="hint">0＝永久</span></span>
+                  </div>
+                  <div class="field">
+                    <span class="lab"><span class="t">连接串引用</span><span class="k">persist.dsnRef</span></span>
+                    <span class="ctl"><span class="state" data-s="missing">missing</span><span class="hint">仅 postgres 需要</span></span>
+                  </div>
+                </div>
+              </div>
+              <div class="card" style="margin: 0">
+                <header><h3>类别</h3><span class="spacer"></span><span class="tag">关闭的不入库也不算 dropped</span></header>
+                <div class="bd">
+                  <div class="field"><span class="lab"><span class="t">弹幕</span><span class="k">chat</span></span><span class="ctl"><span class="sw" data-on="1"></span></span></div>
+                  <div class="field"><span class="lab"><span class="t">礼物</span><span class="k">gift</span></span><span class="ctl"><span class="sw" data-on="1"></span></span></div>
+                  <div class="field"><span class="lab"><span class="t">醒目留言</span><span class="k">superchat</span></span><span class="ctl"><span class="sw" data-on="1"></span></span></div>
+                  <div class="field"><span class="lab"><span class="t">上舰</span><span class="k">guard</span></span><span class="ctl"><span class="sw" data-on="1"></span></span></div>
+                  <div class="field"><span class="lab"><span class="t">进场</span><span class="k">enter</span></span><span class="ctl"><span class="sw" data-on="0"></span><span class="hint">量大，默认关</span></span></div>
+                  <div class="field"><span class="lab"><span class="t">指标</span><span class="k">metrics</span></span><span class="ctl"><span class="sw" data-on="0"></span><span class="hint">高频，默认关</span></span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== 主题组其余页：同一骨架，占位说明 ===== -->
+        <section class="page" data-page="theme-placeholder">
+          <div class="page-top">
+            <div class="page-mark"><span class="page-name">主题编辑器</span><span class="rev">rev 0</span></div>
+            <span class="top-spacer"></span>
+            <span class="chip" data-tone="ok"><span class="led"></span>网关已连接</span>
+          </div>
+          <div class="page-body">
+            <p class="note">
+              这一页与「色彩」同骨架：左栏条目切换 <code>state.section</code>，内容区只有属性面板 + 预览，
+              不再有第二份导航。样机只做了「色彩」代表页。
+            </p>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div class="mockflag">样机 · 未落码 · 令牌来自生成的 tokens.css</div>
+
+    <script>
+      const items = document.querySelectorAll("[data-page]");
+      document.querySelectorAll(".rail .ed-nav-item").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const want = btn.dataset.page;
+          document.querySelectorAll(".rail .ed-nav-item").forEach((b) => b.classList.toggle("is-on", b === btn));
+          document.querySelectorAll("main .page").forEach((p) => {
+            p.classList.toggle("is-on", p.dataset.page === want);
+          });
+          if (!document.querySelector(`main .page[data-page="${CSS.escape(want)}"]`)) {
+            document.querySelector('main .page[data-page="theme-placeholder"]').classList.add("is-on");
+          }
+        });
+      });
+      void items;
+    </script>
+  </body>
+</html>
