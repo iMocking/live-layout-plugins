@@ -1,7 +1,8 @@
 # console 统一分组左栏 + 直播数据源配置页 + enhancer 通道（DEC-91 起草，待签核）
 
-样机：[docs/design/mockups/console-shell.html](./mockups/console-shell.html)（可直接双击打开；本仓未落码，令牌来自生成的
-`packages/stage/src/tokens/tokens.css`）。
+样机：[docs/design/mockups/console-shell.html](./mockups/console-shell.html)（可直接双击打开；令牌来自生成的
+`packages/stage/src/tokens/tokens.css`。样机描述的**左栏 + 去顶栏那部分已落码** `c8016b0`，
+运营四页拆分 / 数据源页 / enhancer 通道**仍未落码**）。
 
 ## 0. 用户裁决（2026-12-24，七项）
 
@@ -61,7 +62,7 @@
 └────────────┴──────────────────────────────────────────────┘
 ```
 
-- **一条左栏，无顶栏**。`ConsoleLayout` 只渲染 `<nav class="lh-rail">`（样机里基名是 `.rail`，落码统一补 `lh-` 前缀；
+- **一条左栏，无顶栏**（P1 已落码 `c8016b0`）。`ConsoleLayout` 只渲染 `<nav class="lh-rail">`（样机里基名是 `.rail`，落码统一补 `lh-` 前缀；
   现盘已有 `lh-console-outlet`，沿用）+ `<div class="lh-console-outlet">`；
   `document.title` 的副作用留在 `ConsoleLayout`（不依赖被删的 `<h1>`）。
 - 左栏条目 = 路由条目。主题组的 9 项是 **同一路由 `/editor` 下的 section 切换**（不产生 9 条路由），运营组的 4 项是
@@ -72,8 +73,10 @@
   孤岛自己的 `.ed-top`（rev 徽标 / 模板分段控件 / 连接态 chip / 撤销重做 / 保存并广播）**保留**，它是页头不是导航。
 - **ops 孤岛**：`OPS_COLUMNS` 的三列九块布局拆成 4 个页面组件，每页保留 `lh-ops-top` 的精简版（视图声明 chip + 脏计数），
   其余 6 块留位骨架继续挂在 `#/ops` 的「未落地分区」总览页里（不进左栏菜单，避免 6 枚空条目）。
-- 徽标语义沿用现盘：橙＝偏离预设 / 脏项数，红＝该组字段级错误数（`nav-badge` / `nav-badge--err`）。
-  新增一枚 `nav-dot`：只给「直播数据源」用，表示凭据未配置（三态读数里 `missing` 或 `placeholder` 即亮）。
+- 徽标语义沿用现盘：橙＝偏离预设 / 脏项数，红＝该组字段级错误数（落码档名 `.rail-badge` / `.rail-badge--err`，
+  样机里的 `nav-badge` 一族随 `lh-` 前缀统一改成 `rail-`）。分组小字落码档名 `.lh-rail-caption`
+  （11px / 600 / `0.14em` / `rgba(var(--lh-color-ink-dim-rgb), .72)` / `user-select: none`，不可点）。
+  新增一枚 `nav-dot`：只给「直播数据源」用，表示凭据未配置（三态读数里 `missing` 或 `placeholder` 即亮）——**P3 落**。
 
 ## 3. 直播数据源页的字段表
 
@@ -146,7 +149,7 @@
 
 | 批 | 内容 | 主要风险 |
 | --- | --- | --- |
-| P1 | 统一分组左栏 + 去顶栏 + 路由改 `#/editor/:section` + `routes.test.mjs` 改锁 | editor 孤岛重构面最大，`main.ts` 1856 行；先只搬导航，不动属性面板 |
+| P1 **已落** `c8016b0` | 统一分组左栏 + 去顶栏 + 路由改 `#/editor/:section` + `routes.test.mjs` 改锁 | editor 孤岛重构面最大，`main.ts` 1856 行；先只搬导航，不动属性面板 |
 | P2 | ops 拆 4 页 + 未落块收进总览页 | `apps/console/test/ops-entry.test.mjs` 的机检锚（`data-lh-ops-mount` id）是跨文件契约，改名要同步 |
 | P3 | 直播数据源页（只读面 + 卡 A 热改） | 卡 A 全部走既有 `config.apply`，零新增安全面，可先落地看到东西 |
 | P4 | `secrets.set` 帧 + 落盘 + 脱敏锁 + 立 DEC | 本批唯一新增安全面，单独一批 |
@@ -195,3 +198,46 @@
   (b) 给目录链保留 CWD 那一层——但会推翻 DEC-90「配置跟 exe 走」那条发布包实测结论。建议 (a)。
 - 本批副作用已清：为定位起过两枚探针网关（5799 / 5798），进程已停、临时目录已删；
   `data/events.local.sqlite` 里那 `written: 2` 行**未删**（本机数据，处置归你）。
+
+## 10. P1 落码轮读数（`c8016b0`，2026-12-24）
+
+落码范围只到 P1：左栏分组 + 去顶栏 + 分区进 URL。条目数是 **10 枚**（主题 9 + 运营 1），
+§8 样机里那 13 枚含运营组四页拆分的另外 3 枚，随 P2 落。
+
+- 六道门（提交后工作树 `git status --porcelain` 空，读数即提交树）：`lint:format` 全绿；
+  `lint:repo` 10/10 PASS；`test:go` PASS（含 `internal/launch` 新增用例）；`npm run typecheck:console` 干净；
+  `npm run build` 通过（`dist/console` 16 件、五枚 Go 启动器全建）；`node --test` 五组 glob **353 用例 → 352 绿 1 红**，
+  唯一红仍是 §9 那条 `test/gateway-persist.test.mjs:91`（本机 `persist.enabled: true`，先于本批，本批不修）。
+- 真浏览器（内置浏览器，视口 1707×928，`http://127.0.0.1:5174`）实测：顶栏档名在 DOM 里 **0 命中**；
+  `.lh-console` 的直接子元素 = `lh-rail` + `lh-console-outlet`，`rail.getBoundingClientRect().top === 0`；
+  分组小字两枚 computed 读数 `11px / 600 / letter-spacing 1.54px / rgba(159,179,209,0.72) / user-select none / cursor auto`，
+  AX 里是 `StaticText` 而不是 link（不可点）；10 枚条目**全部落在无需滚动的区间内**
+  （`rail.scrollHeight === clientHeight === 928`），文档 `scrollWidth-clientWidth = 0`、outlet 横纵溢出均 0；
+  `.ed-nav` 现 `hidden` 且 `display: none`（`display:flex` 会盖掉 UA 的 `[hidden]`，故补了那条规则）。
+- 分区进 URL 的关键一条：地址改 `#/editor/metrics` 后孤岛 `h2` 跟着变「圆角与线宽」、左栏 active 同步，
+  而 `.ed-app` 是**同一个节点**（`=== ` 前值）——挂载只做一次，闭包里的撤销栈没被路由切换冲掉。
+  脏徽标跨分区存续：改 `input.num` 一枚 → `04 圆角与线宽` 外显 `[1]`，切到 05、再切回 04 仍读到 `1`。
+  切 `#/ops` 后徽标清空（孤岛 `stop()` 生效、store 复位）、脚注图例消失、outlet 只剩 `.lh-ops`、
+  active 与 `document.title` 都是「运营台」；`#/nope` 落布局内 404，`#/preview` 无左栏（bare 成立）。
+- 连带改动（不是路由批自己的产物，登记在此）：横幅入口清单的**两端提取器一起丢含 `:` 的动态段**
+  （`scripts/lib/dev.mjs:parseConsoleRoutes` / `internal/launch/launch.go:ParseConsoleRoutes`），
+  否则 `#/editor/:section` 会作为「可照抄地址」进横幅而打开是 404 页。清单回到五枚，
+  **`contract/gateway-v1.json` 未重生成**（现读与件内逐项相等，字节未变）。注入红证：把两侧过滤各去掉一枚
+  → JS 两例（`dev-entrypoint` 的动态段例 + 同源例）与 Go 两例（`TestParseConsoleRoutesDropsDynamicSegments` +
+  `TestOverlayEntriesFromViteConfigMatchPack`，后者报「入口表 6 条，件内 5 条」）同时转红；
+  还原用注前 `cp` 副本，md5 `de7de53d…` / `216a4909…` 与注前逐字节吻合。
+- `routes.tsx` 的静态依赖面从三枚放宽到四枚（新增 `./legacy/editor/sections.ts`），放行依据不是「它很小」而是
+  它**零值导入**：整文件只有两行 `import type`，`ops-entry.test.mjs` 把这条钉成谓词并配反证夹具——
+  真出现值导入就把 `main.ts` 的实现面一起拖进入口 chunk，lazy 独立性那条就废了。
+- **未证（点名，不写成通过）**：
+  1) 鼠标点按 `NavLink` 这条路径没测。内置浏览器面板未打开时 `ax.click` **静默无效果**
+     （错误读数 `visible=false, attached=false`，两次 `activate()` 后仍如此），上面所有切换走的是地址变化——
+     与收藏、后退键同一条路，但不是点按。
+  2) 截图未取，同 §8 那条 `NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`；视觉判据只剩 computed 读数。
+  3) 红色那枚徽标 `.rail-badge--err`（该组字段级错误数）没造出触发条件，只测到脏计数。
+  4) 孤岛**内部**跳组回灌 URL（`mountEditor({ onSection })`）没测：它的触发点在 `.ed-app` 的分区框叠加层点按，
+     受限于同一件事（无可见面板即无指针输入）。
+  5) `#/preview` 上 `document.title` 停在「控制台」而非「主题预览」——`document.title` 的副作用在 `ConsoleLayout` 内，
+     bare 路由挂在布局外没人设它。`git show HEAD~1` 读到的旧件同样只在布局内设，**属先于本批的既有行为**，本批不改。
+- 签核状态未翻：DEC-91 仍是**待签核**（标题行照此保留）。本轮落的是用户当场指示的裁决 1 与 2，
+  裁决 3～6 与 §7 四条待拍板项都还没落码、也没被代签。
