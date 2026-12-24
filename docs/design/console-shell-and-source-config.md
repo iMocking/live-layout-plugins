@@ -2,7 +2,8 @@
 
 样机：[docs/design/mockups/console-shell.html](./mockups/console-shell.html)（可直接双击打开；令牌来自生成的
 `packages/stage/src/tokens/tokens.css`。样机描述的**左栏 + 去顶栏那部分已落码** `c8016b0`，
-运营四页拆分 / 数据源页 / enhancer 通道**仍未落码**）。
+**运营拆页已随 DEC-93 落码**（形制改成「一块一页」共十页，不是样机里那四页；见 §11），**数据源页的卡 A 已随 DEC-94 落码**（升到十一页，见 §12），
+enhancer 通道**仍未落码**。
 
 ## 0. 用户裁决（2026-12-24，七项）
 
@@ -10,7 +11,7 @@
 | --- | --- | --- |
 | 1 | 顶栏整行 | **去掉**（`控制台 / 主题编辑器 / 运营台` 三枚 NavLink + 重复的当前页标题 `<h1>`） |
 | 2 | 左栏归属 | **React 拥有统一左栏**，分「主题组 / 运营组」；editor 孤岛不再自绘导航 |
-| 3 | 运营拆页粒度 | **3 块已落面板各成一页**（当日计划 / 普通弹幕 / 数据落库）+ 新增 1 页「直播数据源」 |
+| 3 | 运营拆页粒度 | ~~**3 块已落面板各成一页**（当日计划 / 普通弹幕 / 数据落库）+ 新增 1 页「直播数据源」~~ → **2026-12-25 用户改判：十块全部各成一页（含未落块的骨架），序号延续主题组从 10 起**，见 DEC-93 与本件 §11 |
 | 4 | 真实弹幕通道 | **本批连带落 enhancer 真实现**（T-3.7 从骨架改实体） |
 | 5 | 依赖纪律 | **只引 brotli 一枚**（纯 Go、无 cgo）；WS 客户端复用 `internal/transport/ws.go` 的帧编解码 |
 | 6 | 界面可填真值 | **房间号 + SESSDATA** 可在界面写入本机文件；buvid3/4 不进界面 |
@@ -26,6 +27,11 @@
 3. **运营台 9 个挂载点里只有 3 块真在画数据**：`OPS_COLUMNS`（`apps/console/src/legacy/ops/ops.ts:36-92`）共三列九块，
    已落面板为 `rundown` / `feed` / `storage`；其余 6 块（`filterlist` / `audio` / `pin` / `diag` / `recovery` / `control`）
    是 T-2.4～T-2.8 的留位骨架。**裁决 3 只拆已落的三块**，未落块不进菜单。
+   **2026-12-25 更正（DEC-93）**：`OPS_COLUMNS` 已随拆页退役，清单搬进 `apps/console/src/legacy/ops/pages.ts` 的
+   `OPS_PAGES` 十枚条目（`log` 也成一页），上面那处行号与「三列九块」的形制只描述退役前；本项那句「只有 3 块真在画数据」
+   `仍然为真（`landed: true` 恰 `rundown` / `feed` / `storage`）。
+    **2026-12-25 再更正（DEC-94）**：清单升到 **十一枚**（新增 `source` 20），`landed: true` 自此是**四枚**
+    `rundown` / `feed` / `storage` / `source`——上面那句「只有 3 块真在画数据」只描述 DEC-93 那轮的盘面。
 4. **enhancer 与 open 都是占位源**：`PlaceholderFor`（`internal/source/sources.go:121-133`）返回
    `UnavailableSource`，`Available()` 恒 false、`Snapshot()` 是全 null 空图。全仓搜
    `broadcastlv` / `getDanmuInfo` / `live-open` / `biliapi` / `bilibili.com` **0 命中**；`net/http` 只出现在
@@ -54,29 +60,36 @@
 │  01 版式模板│         内容区（唯一滚动面）                    │
 │  …         │                                              │
 │  09 分区显示│                                              │
-│ 运营   4   │                                              │
-│  10 直播数据源                                            │
-│  11 当日计划│                                              │
+│ 运营  10   │                                              │
+│  10 当日计划│                                              │
+│  11 不上屏名单                                            │
 │  12 普通弹幕│                                              │
-│  13 数据落库│                                              │
+│  …（13～19，共十枚）                                       │
 └────────────┴──────────────────────────────────────────────┘
 ```
+
+（图为 **2026-12-25 DEC-93 落码后的现态**：运营组十枚、序号 10～19。**DEC-94 起再多一枚** `20 直播数据源`（共十一枚、序号 10～20），图未重画，现态见 §12。规划图原本写「运营 4」并把
+「直播数据源」排在 10——该页现在只能取 **20**，见 §7 项 4 下方的编号后果。）
 
 - **一条左栏，无顶栏**（P1 已落码 `c8016b0`）。`ConsoleLayout` 只渲染 `<nav class="lh-rail">`（样机里基名是 `.rail`，落码统一补 `lh-` 前缀；
   现盘已有 `lh-console-outlet`，沿用）+ `<div class="lh-console-outlet">`；
   `document.title` 的副作用留在 `ConsoleLayout`（不依赖被删的 `<h1>`）。
-- 左栏条目 = 路由条目。主题组的 9 项是 **同一路由 `/editor` 下的 section 切换**（不产生 9 条路由），运营组的 4 项是
-  **4 条独立路由**。形制：`#/editor/:section` + `#/ops/<page>`，`CONSOLE_NAV` 退役为分组数据源 `CONSOLE_GROUPS`。
+- 左栏条目 = 路由条目。主题组的 9 项是 **同一路由 `/editor` 下的 section 切换**（不产生 9 条路由），运营组的 10 项同理是
+  **一条 `ops/:page` 路由下的换页**（DEC-93 落码；规划句原本写「4 项 = 4 条独立路由」）。形制：`#/editor/:section` +
+  `#/ops/<page>`，`CONSOLE_NAV` 退役为分组数据源 `CONSOLE_GROUPS`，两组的条目分别派生自
+  `legacy/editor/sections.ts` 与 `legacy/ops/pages.ts`。
 - **editor 孤岛的重构点**（裁决 2 的真实代价，别低估）：`legacy/editor/main.ts` 现在自持 `state.section` 并自绘导航
   （`buildNav` / `updateNav` / `:1183` 的切换入口）。改成：孤岛**订阅**外部 section（经 `mountEditor({ section, onSection })`
   注入 + React 侧路由变化推送），并把 `sectionDirtyCounts()` 与错误计数**回传**给左栏画徽标。
   孤岛自己的 `.ed-top`（rev 徽标 / 模板分段控件 / 连接态 chip / 撤销重做 / 保存并广播）**保留**，它是页头不是导航。
-- **ops 孤岛**：`OPS_COLUMNS` 的三列九块布局拆成 4 个页面组件，每页保留 `lh-ops-top` 的精简版（视图声明 chip + 脏计数），
-  其余 6 块留位骨架继续挂在 `#/ops` 的「未落地分区」总览页里（不进左栏菜单，避免 6 枚空条目）。
+- **ops 孤岛**（DEC-93 已落码，形制与本条规划不同）：**不是**拆成 4 个页面组件，而是把十块分区各写成一页、留在同一枚
+  `pages/OpsPage.tsx` 与同一份壳里——壳一次把十段（**DEC-94 起十一段**）`<section data-lh-ops-page>` 写进 DOM，非当前页只打 `hidden`，
+  换页只翻 `hidden`（面板层持有挂载点引用，重挂会冲掉未提交的当日计划草稿）。每页保留页头（序号 + 标题 + owner 标签 +
+  可抄地址），未落码的七块靠「界面未落码」标签与小标 `未落码` 外显，**不再另设「未落地分区」总览页**。
 - 徽标语义沿用现盘：橙＝偏离预设 / 脏项数，红＝该组字段级错误数（落码档名 `.rail-badge` / `.rail-badge--err`，
   样机里的 `nav-badge` 一族随 `lh-` 前缀统一改成 `rail-`）。分组小字落码档名 `.lh-rail-caption`
   （11px / 600 / `0.14em` / `rgba(var(--lh-color-ink-dim-rgb), .72)` / `user-select: none`，不可点）。
-  新增一枚 `nav-dot`：只给「直播数据源」用，表示凭据未配置（三态读数里 `missing` 或 `placeholder` 即亮）——**P3 落**。
+  新增一枚 `nav-dot`：只给「直播数据源」用，表示凭据未配置（三态读数里 `missing` 或 `placeholder` 即亮）——**P3 未落**：卡 B 那三态在 ops 这条 WS 上没有字段源（§3 已按实测更正），无凭据可读就没有可亮的点，随 P4 的 secrets 面一起落（DEC-94 登记）。
 
 ## 3. 直播数据源页的字段表
 
@@ -93,6 +106,8 @@
 | 允许非官方连接 | `source.enhancer.enabled` | 可热改 | 即时 |
 | 已确认存续与合规风险 | `source.enhancer.ackRisk` | 可热改 | 即时；两枚同真才连（DEC-11 摩擦设计） |
 
+**四枚已按本表落码**（2026-12-25，DEC-94）：一控件一帧、单键路径、值现校，且**没收到 `session.snapshot` 就拒发**。落码时现读到三条事实，得和这张表一起看——① `config.apply` **既无回执帧也不广播**（`internal/hub/inbound.go:166-203` 只动计数；`internal/transport/server.go:1494-1496` 的收帧循环只认 `OutcomeHello` / `OutcomeSnapshotSent`，`OutcomeConfig` 无下游消费者），所以页面把「已发出」与「已生效」拆成三档证据说；② 切 `source.active` 会**重启数据源**（`internal/transport/server.go:593`），`stub → enhancer` 未配凭据即断流，表里那句「即时」是有代价的；③ 热改**不过跨字段校验**（`crossFieldIssues` 只在装载期跑，`internal/contract/config.go:541`），只开 enhancer 一枚会被静默接受，故页内另设双开关点名句。
+
 ### 卡 B · 凭据（走新的 secrets 写帧，**写盘 + 重启网关才生效**）
 
 | 界面项 | 落点 | 外显 | 备注 |
@@ -102,8 +117,13 @@
 | 房间号引用名 | `room.idRef` | 明文 | 非密；配置里只存引用名 |
 | 身份码引用 | `room.codeRef` | 明文 | 仅官方通道读；enhancer 不读它 |
 
-页内右侧常驻**只读链路读数**（`kind / state / available / reasonCode / degraded / sinceTs` + `config 出处` +
-`data 出处`），与 `/status` 同源，不在页内另算口径；外显由「帧到达 / 操作发生」驱动，无常驻定时器（REQ-8 / AC-A-09）。
+页内右侧常驻**只读链路读数**：`kind / state / degraded / reasonCode / sinceTs`，**出处随行外显**——优先取
+`link.status` 广播（真实形制是顶层 `degraded` / `reasonCode` 加内层 `status{kind,state,sinceTs}`，见
+`internal/transport/server.go:166-168`，`sinceTs` 是 epoch 毫秒），回落握手快照的 `link` 扩展段，两者都无则空态点名。
+**不是**「与 `/status` 同源」：本机层面板不请求 `/status`（REQ-8 / AC-A-09，`ops-sources.test.mjs` 有源文本锁），
+读的是这条 ops WS 上已有的两类帧，口径由 `apps/console/src/legacy/ops/sources.ts:linkReadOf` 单源投影。
+原规划里的 `available` 一格**已删**——网关的 `Available()` 只参与 Go 侧选择，status 帧里没有这一位，画出来就是编数。
+外显由「帧到达 / 操作发生」驱动，无常驻定时器。
 
 ## 4. enhancer 通道机制（本批最大块）
 
@@ -152,8 +172,8 @@
 | 批 | 内容 | 主要风险 |
 | --- | --- | --- |
 | P1 **已落** `c8016b0` | 统一分组左栏 + 去顶栏 + 路由改 `#/editor/:section` + `routes.test.mjs` 改锁 | editor 孤岛重构面最大，`main.ts` 1856 行；先只搬导航，不动属性面板 |
-| P2 | ops 拆 4 页 + 未落块收进总览页 | `apps/console/test/ops-entry.test.mjs` 的机检锚（`data-lh-ops-mount` id）是跨文件契约，改名要同步 |
-| P3 | 直播数据源页（只读面 + 卡 A 热改） | 卡 A 全部走既有 `config.apply`，零新增安全面，可先落地看到东西 |
+| P2 **已落码**（2026-12-25，DEC-93，随 `283b010` 入库） | ops **十块各成一页**（不是规划的「4 页 + 未落块总览页」：用户改判推翻裁决 3）+ 主题编辑器改上下两行 | `apps/console/test/ops-entry.test.mjs` 的机检锚（`data-lh-ops-mount` id）是跨文件契约，改名要同步；`pages.ts` 的 id ↔ 挂载点 ↔ 左栏序号三处同源，已由 `OPS_MOUNTS` 差集那条谓词钉住 |
+| P3 **已落码**（2026-12-25，DEC-94，随 `283b010` 入库） | 直播数据源页（卡 A 四枚热改 + 链路只读面）；卡 B 与 `nav-dot` 留位，成因见 §3——**左栏序号只能取 20**，10～19 已被 DEC-93 占满 | 卡 A 全部走既有 `config.apply`，零新增安全面，可先落地看到东西 |
 | P4 | `secrets.set` 帧 + 落盘 + 脱敏锁 + 立 DEC | 本批唯一新增安全面，单独一批 |
 | P5 | `internal/enhancer` 真实现 + brotli 依赖 + 立 DEC 修订 §1.1 + 出网白名单 | 依赖纪律破口；真机联调欠账（无凭据时只能测到形状） |
 
@@ -166,8 +186,12 @@
    「把凭据发到哪」开了一条热改路径）。
 3. **`source.active` 切到 `enhancer` 时，凭据未配置该判红还是判降级**：现盘 `UnavailableSource` 走的是
    「可读状态不是错误」（REQ-26），但本批之后 enhancer 是真实现，真实现拿不到凭据时的外显口径要重定。
-4. **未落地的 6 块 ops 分区**要不要在总览页继续外显任务编号（T-2.4～T-2.8 / REQ-29）：外显是交接友好，
-   但会让发布包里的界面读起来像半成品。
+4. ~~**未落地的 6 块 ops 分区**要不要在总览页继续外显任务编号（T-2.4～T-2.8 / REQ-29）：外显是交接友好，
+   但会让发布包里的界面读起来像半成品。~~ → **已随 DEC-93 定（2026-12-25）**：未落块不再有总览页，各成一页后
+   **编号继续外显**——每页页头带 owner 标签，另加「界面未落码」标签，左栏那枚小标 `未落码` 悬停说明「某任务的界面层未落码，
+   本页只有挂载点与说明」。半成品感由标签挡，不靠隐藏。
+5. **DEC-93 的编号后果（待用户认）**：运营组已占 10～19，P3 的「直播数据源」与 DEC-92 的「参数配置」若并入运营组
+   只能取 20 起；若它们要另起一组（如「本机」），序号是否从头另算，属组内编号口径的新决策。→ **2026-12-25 对「直播数据源」页结案**：本批按用户裁决取 **20** 落码（DEC-94），运营组现 10～20 共十一枚；DEC-92 的「参数配置」页仍待裁——并入运营组就得取 21，另起一组则从头另算。
 
 ## 8. 样机核验与欠账（本轮实测）
 
@@ -243,3 +267,49 @@
      bare 路由挂在布局外没人设它。`git show HEAD~1` 读到的旧件同样只在布局内设，**属先于本批的既有行为**，本批不改。
 - 签核状态未翻：DEC-91 仍是**待签核**（标题行照此保留）。本轮落的是用户当场指示的裁决 1 与 2，
   裁决 3～6 与 §7 四条待拍板项都还没落码、也没被代签。
+
+## 11. DEC-93 拆页轮读数（2026-12-25，运营组十页 + 主题组两行）
+
+用户当场四项裁决（图一 / 图二 / 图三为验收参照件）：范围 = **十块全部各成一页（含未落块）**、编号 = **延续主题组从 10 起**、
+底部带 = **参数面板整块搬进去并多列排布**、交付 = **直接落码 + 同批改机检与文档**。这条裁决把本件 §0 项 3 与 §2「ops 孤岛」条
+**推翻**（不是照规划落地），形制与本 DEC 记录见 `docs/02` DEC-93。落码面 **12 件改 + 1 件新增**，全部在 `apps/console/` 内：
+`legacy/ops/{pages.ts(新),ops.ts,ops.css,dom.ts,panels.ts,main.ts}`、`pages/OpsPage.tsx`、`routes.tsx`、
+`layouts/ConsoleLayout.tsx`、`shell/editor-shell.html`、`legacy/editor/editor.css`，测试 `test/{routes,ops-entry}.test.mjs`。
+
+- 六道门（本轮实跑，代码面已随 `283b010` 入库）：`lint:format` 绿、`lint:repo` **10/10 PASS**（250 文本件 / 85 产物排除 / 1 本机跳过）、
+  `gen:check` PASS（3 件派生一致，`contract/gateway-v1.json` **未重生成**：入口清单仍五枚，含 `:` 的动态段被两端提取器丢掉）、
+  `typecheck` 含 `vet:go` PASS、`npm run build` 通过（`dist/console` 16 件 / `dist/live` 9 件——未新增产物件（`test/onair-purity.test.mjs` 实扫），console 的 JS 字节随源改动、不声称未变）、
+  `npm test` 五组 glob **356 用例 → 355 绿 1 红 / 0 skipped**。唯一红仍是 §9 那条环境项
+  `test/gateway-persist.test.mjs:91`（本机 `config/config.local.yaml` 有 `persist.enabled: true`，先于本批、本批不修）。
+- 用例数 353 → **356**（+3 = `routes.test.mjs` 5 → 7、`ops-entry.test.mjs` 7 → 8）；分面 `shared` 57 / `stage` 117 /
+  `live` 12 / `console` 75 / 根 `test` 95 = 356，共 32 件（逐面 `node --test "<面>/test/*.test.mjs"` 现读，非推算）。
+- 主题组那处错乱的根因**不是**左栏批的 CSS 写坏，而是 `.ed-main` 用三轨 auto-placement 却少了一枚可见子项：
+  P1 之后 `.ed-nav` 在 `externalNav` 下被打成 `hidden`，auto-placement 整幅左移一轨（导航位空、属性面板顶到第三轨、舞台压窄）。
+  改成**单列两行 + `grid-row` 显式放置**后，轨数与可见子项数解耦——这类「隐藏一枚子项就位移整幅」的形制在 editor 里还有别处，
+  本批只修了被指出的这一处。
+- 真浏览器读数（内置浏览器，视口 1707×928，dev 5174）：`.ed-main` 1499×878、行轨 `562.484 / 315.516`；
+  `.ed-stage-wrap` y50 h562 与 `.ed-props` y612 h316 **相接不重叠**；`.prop-body` 三列各 496.33、三列行卡 x = 208 / 704 / 1201、
+  整幅块宽 1489 与 1457、带内滚动 `scrollHeight 478 / clientHeight 251`；文档与 outlet 横纵溢出 **0**。
+  ops 侧左栏 **19 枚**条目、五枚 `#/ops/<id>` hash 各只揭开同名一页、切走再切回 `storage` 面板未被重建。
+- 注入红证四臂（注前 `cp` + md5、还原后逐字节吻合；细节见 `docs/02` DEC-93 的红证条）：A1/A2 各 **恰 1 枚红**（右边轨 /
+  不是单列），A3 **恰 1 枚红**（揭开的不止默认页），A4 **恰 2 枚红**（缺挂载点 + 挂载点没落在同名页块里）。
+- 仍未证（点名，别读成通过）：**真指针点按**没测——面板不可见时 `ax.click` 静默 no-op（本轮 `ax.click(59)` 无反应），
+  上面所有切换走地址变化；**窄屏媒体查询与 `--ed-props-band` 短视口档没复验**——`.ed-app` 有 `min-width: 1180px`，
+  用 iframe 替身测不出视口级断点（本轮先按此废掉了一版替身读数）；**截图未取**（`NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`）；
+  上屏 overlay 未动，本批不碰播出面字节。
+- 一处**顺带修掉的用户可见假话**：ops 分区带那句把机检件写成 `apps/live/test/ops-entry.test.mjs`——P3 起该路径不存在，
+  现改成 `apps/console/test/ops-entry.test.mjs`。同因（背来的旧读数写进界面文案 / 文档现状句）在本批一并改了
+  `README.md` 的 ops 现态三句与 `docs/04` AC-A-67 / AC-A-70 的方法句；`docs/03` 只**新加了一段带日期的里程碑现状**去覆盖
+  旧形制描述。**保留不动的是各处带日期的历史读数**（`docs/03` T-2.1 那条 2026-12-16 状态行、`docs/04` AC-A-16 的状态行、
+  `docs/03` 的 P5 批次行、README 的 P5b 条目）——它们描述的是当时盘面，改它们等于抹掉证据链。
+
+## 12. DEC-94 数据源页落码轮读数（2026-12-25，卡 A 四枚 + 弹幕页口径）
+
+用户当场两项裁决：落点 = **本批直接落「直播数据源」页**（不是弹幕页挂只读带、不是 docs-only），左栏序号**只能取 20**；弹幕页那枚筛选器 = **改「按帧标注」口径**。§3 卡 A 与 §6 P3 行按此翻态，形制与代价记在 `docs/02` DEC-94。落码 **6 件代码 + 5 件机检**，全在 `apps/console/`、样式面零改动（新页复用既有 ops 类），**已随 `283b010` 入库**——该笔同时带走 DEC-93 那批未提交的代码面（两批共用 `ops.ts` / `pages.ts`，按路径拆不开），所以逐件归属是按内容判的、不是按提交面判的。
+
+- 六道门（本轮实跑）：`lint:format` 绿（四件新改文件先 `prettier --write` 才转绿）、`lint:repo` **10/10 PASS**（252 文本件 / 85 产物排除 / 1 本机跳过）、`gen:check` PASS（契约件未重生成：复用 `config.apply`，入口仍五枚）、`typecheck` 含 `vet:go` PASS、`npm run build` 通过（`dist/console` 16 件 / `dist/live` 9 件，新页进的是既有 ops 岛 chunk）、`npm test` 五组 glob **370 用例 → 369 绿 1 红 / 0 skipped**。唯一红仍是 §9 那条环境项 `test/gateway-persist.test.mjs:91`——本轮再坐实一次：`internal/paths/launch.go:69` 用 `FindRepoRootOr(exeDir)` 锚 exe 目录，仓内产物向上仍找到真仓并读 gitignore 的 `config/config.local.yaml`（现盘 `persist.enabled: true`），与临时根无关。
+- 用例 356 → **370**（+14 全在新增 `test/ops-sources.test.mjs`），分面 `packages/shared` 57 / `packages/stage` 117 / `apps/live` 12 / `apps/console` 89 / 根 `test/` 95 = 370。逐面 glob 是 `<面>/test/*.test.mjs`，**根面写成 `test/test/*.test.mjs` 会汇总报 0 用例**（本轮踩过：那是假绿，不是绿）。
+- 机检锚四处同源已改齐：`OPS_PAGES` 十一枚（新增 `source` / num `20` / `landed: true`）、壳内 `data-lh-ops-mount="source"`、`ops-entry.test.mjs` 的 `OPS_MOUNTS`、`routes.test.mjs` 的序号集 `10…20` 与 landed 清单 `rundown / feed / storage / source`。另修一处**会漏检的谓词**：`ops-rundown.test.mjs` 那条锚点表普查原本要求 `PANEL_ANCHORS` 每枚都是 `[attr="value"]` 字面，函数形制的 `srcField` 会被直接判成非形制；改成按 `SOURCE_FIELD_LIST` 展开四枚并断「展开数 = 表键数 − 1 + 字段数」，否则新控件那一族恒不检。
+- 注入红证四臂（注前 `cp` + md5，还原后逐字节吻合，复跑 69/69 绿）：B1 条目 id 改名 **3 枚红**；B2 面板体 seed 锚改名 **5 枚红**；B3 `align()` 旁证谓词退回 `current === link.kind`（把快照投影当作证）**恰 1 枚红**；B4 筛空文案退回旧字面 **2 枚红**。
+- 仍未证（点名，别读成通过）：**真浏览器点按与截图没做**——§11 那条「面板不可见时 `ax.click` 静默 no-op」本轮未解，本批全部判据走假根 DOM；**真网关「切 enhancer 后断流」的活体对照没跑**（本机无凭据、`config.local.yaml` 未开 enhancer），所以 enhancer 那两枚的外显只到形制级；**「切通道会重启数据源」未加二次确认弹窗**；`sinceTs` 跨时区格式化未测。播出面未动，上屏字节与徽标不在本批。
+- §7 项 5 的编号后果**只对「直播数据源」页结案**（已按 20 落码）；DEC-92 的「参数配置」页仍待裁——并入运营组就得取 21，另起一组则要从头另算，那条决策没被本批代签。

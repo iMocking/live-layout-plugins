@@ -892,7 +892,7 @@
               <div class="props">
                 <h2 class="prop-head">通道</h2>
                 <p class="prop-desc">
-                  决定网关从哪儿取事件。切换即时生效（<code>config.apply</code> 热改），不断连接、不移位。
+                  决定网关从哪儿取事件。切换即时生效（<code>config.apply</code> 热改，不写盘，重启网关回 <code>config.yaml</code> 的种子值）；但换通道会重启数据源——正在播的流会断，重连后才续上。
                 </p>
 
                 <div class="card">
@@ -1015,12 +1015,12 @@
               </div>
 
               <div class="canvas">
-                <div class="cap"><span>链路读数（只读）</span><span>与 /status 同源</span></div>
+                <div class="cap"><span>链路读数（只读）</span><span>来自 link.status / 握手快照，随行标出处</span></div>
                 <div style="padding: 2px 2px 6px">
                   <div class="kv"><span class="kk">kind</span><span class="vv">stub</span></div>
                   <div class="kv"><span class="kk">state</span><span class="vv">connected</span></div>
                   <div class="kv">
-                    <span class="kk">available</span><span class="vv">true</span>
+                    <span class="kk">sinceTs</span><span class="vv">本机钟 20:31:04</span>
                   </div>
                   <div class="kv">
                     <span class="kk">reasonCode</span><span class="vv">stub-link-up</span>
@@ -1135,7 +1135,7 @@
                   </tbody>
                 </table>
                 <p class="note" style="margin-top: 10px">
-                  上限与丢弃计数与 <code>/status</code> 同源，不在页内另算一份口径。
+                  上限取握手快照的 <code>feed.opsBuffer</code>（越界由网关夹钳并点名）、丢弃与缓冲条数取本机内存态计数，面板不请求 <code>/status</code>、也不在页内另算一份口径。
                 </p>
               </div>
             </div>
