@@ -24,6 +24,8 @@ const readSrc = (rel) => readFileSync(`${SRC}${rel}`, "utf8");
 const stripComments = (text) =>
   text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
 const srcUrl = (rel) => new URL(`../src/${rel}`, import.meta.url).href;
+const readRepo = (rel) =>
+  readFileSync(fileURLToPath(new URL(`../../../${rel}`, import.meta.url)), "utf8");
 
 const sourcesMod = await import(srcUrl("legacy/ops/sources.ts"));
 const panelsMod = await import(srcUrl("legacy/ops/panels.ts"));
@@ -38,6 +40,8 @@ const { createOpsCollector } = collectMod;
 const {
   CONFIG_APPLY_TYPE,
   SOURCE_FIELDS,
+  SOURCE_SEED_MIN,
+  SOURCE_SEED_MAX,
   isSourceField,
   renderSourceShell,
   renderSourceLinkRead,
@@ -236,6 +240,19 @@ test("壳：四个控件位、三块读数容器、且明写「热改不写盘�
   }
   assert.match(html, /不写盘/, "热改不落盘这件事必须写在页面上，不能只在文档里");
   assert.match(html, /config\.apply/, "页面上要点名走的是哪条写通道");
+  // 契约区间要落到控件属性上：只写 min 时浏览器给的 valuemax 是 0，超限值只剩发帧前那道现校。
+  const pack = JSON.parse(readRepo("contract/gateway-v1.json"));
+  const seedField = pack.configFields.rows.find((f) => f.path === "source.seed");
+  const seedInput = html.match(/<input[^>]*data-lh-ops-src="seed"[^>]*>/)?.[0] ?? "";
+  assert.equal(
+    `${seedInput.includes(`min="${String(SOURCE_SEED_MIN)}"`)}|${seedInput.includes(
+      `max="${String(SOURCE_SEED_MAX)}"`,
+    )}`,
+    "true|true",
+    `种子控件缺 min/max 属性：${seedInput}`,
+  );
+  assert.equal(Number(seedField.max), SOURCE_SEED_MAX, "页面常数与契约上限不同源");
+  assert.equal(Number(seedField.min), SOURCE_SEED_MIN, "页面常数与契约下限不同源");
   // 反向锁：本批没有写盘帧面（DEC-92 归 P4），所以不许出现可点的写盘按钮
   assert.equal(
     /data-lh-ops-act="[^"]*(save|write|disk)/.test(html),

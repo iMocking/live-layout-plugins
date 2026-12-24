@@ -491,7 +491,7 @@ export function renderSourceShell(): string {
     options,
     "  </select>",
     '  <label class="lh-ops-lbl" for="lh-ops-src-seed">桩源种子</label>',
-    '  <input class="lh-ops-inp lh-ops-inp--num" id="lh-ops-src-seed" type="number" min="0" step="1" data-lh-ops-src="seed" />',
+    `  <input class="lh-ops-inp lh-ops-inp--num" id="lh-ops-src-seed" type="number" min="${String(SOURCE_SEED_MIN)}" max="${String(SOURCE_SEED_MAX)}" step="1" data-lh-ops-src="seed" />`,
     '  <span class="lh-ops-spacer"></span>',
     '  <span class="lh-ops-lbl" data-lh-ops-value="src-dirty">待对齐 0</span>',
     "</div>",
