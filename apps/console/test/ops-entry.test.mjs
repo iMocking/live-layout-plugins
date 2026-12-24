@@ -343,14 +343,29 @@ test("console 侧 ops 路由 lazy chunk 独立：三页各自 lazy，editor / pr
       `${target} 必须导出 lazy 路由契约的 Component`,
     );
   }
-  // 静态 import 面：routes.tsx 只静态引 react-router、布局与 NotFoundPage，三页只能走 lazy
-  // （否则会被打进入口 chunk）；旧判据只列路由表两项，新判据含 react-router 本体
+  // 静态 import 面：routes.tsx 只静态引 react-router、布局、左栏条目元数据与 NotFoundPage，三页只能走 lazy
+  // （否则会被打进入口 chunk）；旧判据只列路由表两项，新判据含 react-router 本体。
+  // `./legacy/editor/sections.ts` 是 DEC-91 统一左栏的条目单源（routes 与孤岛读同一份，避免第二份清单漂）：
+  // 它只有 `import type` 两行，类型面擦除后打进入口 chunk 的是纯数据，不拖 main.ts 的编辑器实现。
   const staticImports = [...routes.matchAll(/^import\s[^;]*?from\s+"([^"]+)";/gm)].map((m) => m[1]);
   assert.deepEqual(
     staticImports,
-    ["react-router", "./layouts/ConsoleLayout.tsx", "./pages/NotFoundPage.tsx"],
+    [
+      "react-router",
+      "./layouts/ConsoleLayout.tsx",
+      "./legacy/editor/sections.ts",
+      "./pages/NotFoundPage.tsx",
+    ],
     `routes.tsx 静态依赖面变了（三页之一被静态 import 会破坏 lazy chunk 独立）：${JSON.stringify(staticImports)}`,
   );
+  const sectionsSrc = read(join(APP, "src", "legacy", "editor", "sections.ts"));
+  assert.equal(
+    /^import(?! type\b)/m.test(sectionsSrc),
+    false,
+    "sections.ts 出现了值导入——它会把它 import 的实现面一起撑进 routes.tsx 所在的入口 chunk",
+  );
+  // 反证（谓词不恒假）：同一谓词对一条普通值导入必须为真
+  assert.equal(/^import(?! type\b)/m.test('import { mountEditor } from "./main.ts";\n'), true);
 
   const editorGraph = moduleGraphFrom([join(APP, "src", "pages", "EditorPage.tsx")]);
   const opsGraph = moduleGraphFrom([join(APP, "src", "pages", "OpsPage.tsx")]);

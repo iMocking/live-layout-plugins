@@ -4,7 +4,7 @@
  * 判据只读源码（tsx 不能在 Node 里直接 import），每条负向断言都配自证臂：
  *  - Hash 路由路径集固定为 /preview、/（children: index / editor / ops / *）；
  *  - 根 index 经 loader 重定向到 /editor；
- *  - /preview 在 ConsoleLayout 之外且 handle 标 bare（整屏舞台，不被顶栏包住）；
+ *  - /preview 在 ConsoleLayout 之外且 handle 标 bare（整屏舞台，不被左栏外壳包住）；
  *  - 标题来自各路由 handle；ConsoleLayout 经 useMatches() 取标题、useRouteError() 报错；
  *  - react-router 依赖只出现在 apps/console/package.json（live 及其他应用不得有第二份）；
  *  - main.tsx 用 createRoot + RouterProvider（react-router/dom），不用 StrictMode。
@@ -22,7 +22,9 @@ const norm = (p) => p.split("\\").join("/");
 
 const routesSrc = read("src/routes.tsx");
 const layoutSrc = read("src/layouts/ConsoleLayout.tsx");
+const consoleCssSrc = read("src/layouts/console.css");
 const mainSrc = read("src/main.tsx");
+const notfoundSrc = read("src/pages/NotFoundPage.tsx");
 
 const stripComments = (text) =>
   text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
@@ -44,7 +46,7 @@ function walkFiles(dir, out = []) {
   return out;
 }
 
-test('路由表：createHashRouter 路径集 = ["/preview", "/", "editor", "ops", "*"]，index 重定向 /editor', () => {
+test('路由表：createHashRouter 路径集 = ["/preview", "/", "editor", "editor/:section", "ops", "*"]，index 重定向 /editor', () => {
   assert.match(
     routesSrc,
     /import\s*\{[^}]*\bcreateHashRouter\b[^}]*\bredirect\b[^}]*\}\s*from\s*"react-router"/,
@@ -54,7 +56,7 @@ test('路由表：createHashRouter 路径集 = ["/preview", "/", "editor", "ops"
   const paths = [...routesSrc.matchAll(/\bpath:\s*"([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(
     paths,
-    ["/preview", "/", "editor", "ops", "*"],
+    ["/preview", "/", "editor", "editor/:section", "ops", "*"],
     `路由路径集变了（顺序也纳入判据，便于一眼看出 /preview 在布局对象之前）：${JSON.stringify(paths)}`,
   );
   // 根路由的 index：loader 只做一件事 —— redirect("/editor")
@@ -71,7 +73,7 @@ test('路由表：createHashRouter 路径集 = ["/preview", "/", "editor", "ops"
   );
 });
 
-test("/preview 在 ConsoleLayout 之外且标 bare：整屏舞台不被顶栏包住", () => {
+test("/preview 在 ConsoleLayout 之外且标 bare：整屏舞台不被左栏外壳包住", () => {
   const previewAt = routesSrc.indexOf('path: "/preview"');
   const rootAt = routesSrc.indexOf('path: "/"');
   const layoutAt = routesSrc.indexOf("element: <ConsoleLayout />");
@@ -102,7 +104,7 @@ test("/preview 在 ConsoleLayout 之外且标 bare：整屏舞台不被顶栏包
   assert.equal(/ConsoleLayout/.test(rootBlock), true);
 });
 
-test("handle 标题与导航元数据齐备；ConsoleLayout 经 useMatches()/useRouteError() 消费", () => {
+test("handle 标题与左栏元数据齐备；ConsoleLayout 经 useMatches()/useRouteError() 消费", () => {
   assert.match(handleBody("ROOT_HANDLE"), /\btitle:\s*"控制台"/);
   assert.match(handleBody("PREVIEW_HANDLE"), /\btitle:\s*"主题预览"/);
   assert.match(handleBody("EDITOR_HANDLE"), /\btitle:\s*"主题编辑器"/);
@@ -110,22 +112,59 @@ test("handle 标题与导航元数据齐备；ConsoleLayout 经 useMatches()/use
   assert.match(handleBody("OPS_HANDLE"), /\btitle:\s*"运营台"/);
   assert.match(handleBody("OPS_HANDLE"), /\bnav:\s*"ops"/);
   for (const [route, handle] of [
-    ["editor", "EDITOR_HANDLE"],
+    ["editor/:section", "EDITOR_HANDLE"],
     ["ops", "OPS_HANDLE"],
   ]) {
     const routeBlock = new RegExp(`path:\\s*"${route}",[\\s\\S]*?handle:\\s*${handle}`);
     assert.match(routesSrc, routeBlock, `${route} 路由没挂 ${handle}`);
   }
-  // 顶栏标签从 handle 常量派生，不在布局里另写一份
-  assert.match(routesSrc, /label:\s*ROOT_HANDLE\.title/);
-  assert.match(routesSrc, /label:\s*EDITOR_HANDLE\.title/);
+  // 左栏条目派生自 handle 与 sections.ts，不在布局里另写一份九组分区名（第二份清单必然漂）
   assert.match(routesSrc, /label:\s*OPS_HANDLE\.title/);
+  assert.match(
+    routesSrc,
+    /import\s*\{\s*DEFAULT_SECTION,\s*SECTIONS\s*\}\s*from\s*"\.\/legacy\/editor\/sections\.ts"/,
+    "routes.tsx 的主题组条目不是从 sections.ts 派生",
+  );
+  assert.match(routesSrc, /to:\s*`\/editor\/\$\{s\.id\}`/, "主题组条目没按 SECTIONS 拼分区路由");
+  // 两道锁只管活代码：注释里交代「退役自 CONSOLE_NAV / lh-console-top」是合法历史，裸扫会把注释读成残留
+  const live = stripComments(routesSrc + layoutSrc + consoleCssSrc);
+  assert.equal(
+    /CONSOLE_NAV/.test(live),
+    false,
+    "退役的顶栏导航元数据 CONSOLE_NAV 仍在源码里（已由 CONSOLE_GROUPS 取代）",
+  );
   assert.match(layoutSrc, /useMatches\(\)/, "ConsoleLayout 没有用 useMatches() 取当前标题");
   assert.match(layoutSrc, /useRouteError\(\)/, "ConsoleError 没有用 useRouteError() 取错误");
   assert.match(layoutSrc, /isRouteErrorResponse\(/, "ConsoleError 没有处理 route error response");
   assert.match(layoutSrc, /<Outlet\s*\/>/, "ConsoleLayout 缺 Outlet");
-  assert.match(layoutSrc, /<NavLink\b/, "ConsoleLayout 缺 NavLink 顶栏");
-  assert.match(layoutSrc, /CONSOLE_NAV/, "ConsoleLayout 没消费路由表的导航元数据");
+  assert.match(layoutSrc, /<NavLink\b/, "左栏条目不再是 NavLink —— 删掉顶栏后跨页导航只剩这一条路");
+  assert.match(layoutSrc, /CONSOLE_GROUPS/, "ConsoleLayout 没消费路由表的左栏元数据");
+  assert.match(layoutSrc, /lh-rail-caption/, "ConsoleLayout 没画分组小字（左栏分组的可见形态）");
+  // 顶栏整行已删：布局与样式里都不许再留它的档名（留了就是没删干净）
+  assert.equal(
+    /lh-console-top|lh-console-nav/.test(live),
+    false,
+    `顶栏档名仍残留在布局/样式里：${JSON.stringify([...live.matchAll(/lh-console-(top|nav)/g)].map((m) => m[0]))}`,
+  );
+  // 外壳上任何对用户说话的面都不许再提「顶栏」：删掉那行之后，指路文案指向的是一个不存在的板块
+  const shell = stripComments(routesSrc + layoutSrc + consoleCssSrc + notfoundSrc);
+  assert.equal(
+    /顶栏/.test(shell),
+    false,
+    `外壳活代码里还在对用户说「顶栏」：${JSON.stringify(
+      shell
+        .split(/\n/)
+        .filter((l) => l.includes("顶栏"))
+        .map((l) => l.trim()),
+    )}`,
+  );
+  // 反证（谓词不恒假）：被替掉的那句旧文案必须真的会被上面这条抓住
+  assert.equal(
+    /顶栏/.test('<p className="lh-console-note">请从顶栏选择「主题编辑器」。</p>'),
+    true,
+  );
+  // onair-purity 在 dist/console 里要的 #/editor 字面，唯一出处就是这条错误页回跳链接
+  assert.match(layoutSrc, /href="#\/editor"/, "ConsoleError 丢了 #/editor 回跳链接");
 });
 
 test("react-router 只装在 apps/console/package.json（live 与其余包不得有第二份）", () => {

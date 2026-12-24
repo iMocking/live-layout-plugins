@@ -395,6 +395,52 @@ func TestParseOverlayEntriesAntiThrows(t *testing.T) {
 	}
 }
 
+func TestParseConsoleRoutesDropsDynamicSegments(t *testing.T) {
+	fixture := `
+{ path: "/preview", lazy: () => import("./pages/PreviewPage.tsx") },
+{ path: "/", element: <ConsoleLayout /> },
+{ path: "editor", loader: () => redirect("/editor/colors") },
+{ path: "editor/:section", lazy: () => import("./pages/EditorPage.tsx") },
+{ path: "ops", lazy: () => import("./pages/OpsPage.tsx") },
+{ path: "*", Component: NotFoundPage },
+`
+	got, err := ParseConsoleRoutes(fixture)
+	if err != nil {
+		t.Fatalf("ParseConsoleRoutes 报错：%v", err)
+	}
+	// 与 JS 侧 parseConsoleRoutes 同一形制（test/dev-entrypoint.test.mjs 的同轴用例）：
+	// 丢含 ":" 的动态段，留静态 editor（横幅行是给人照抄的地址，#/editor/:section 打开是 404 页）
+	if len(got) != 3 || got[0] != "editor" || got[1] != "ops" || got[2] != "preview" {
+		t.Fatalf("动态段过滤读数 = %v，应为 [editor ops preview]", got)
+	}
+	// 反证（谓词不恒真）：换成静态名后同一谓词必须把它收进来
+	static := strings.Replace(fixture, "editor/:section", "editor-fixed", 1)
+	again, err := ParseConsoleRoutes(static)
+	if err != nil {
+		t.Fatalf("ParseConsoleRoutes(静态夹具) 报错：%v", err)
+	}
+	if len(again) != 4 || !contains(again, "editor-fixed") {
+		t.Errorf("夹具改静态名后仍得 %v——过滤位是恒丢，不是按形制丢", again)
+	}
+	// 现盘确实有动态段：否则上面两条只是夹具自证，过滤位在真源上无事可做
+	raw, err := os.ReadFile(filepath.Join("..", "..", "apps", "console", "src", "routes.tsx"))
+	if err != nil {
+		t.Fatalf("读不到 console routes.tsx：%v", err)
+	}
+	if !strings.Contains(string(raw), `path: "editor/:section"`) {
+		t.Error("现盘 routes.tsx 里没有 editor/:section 动态段——本用例该随之改写")
+	}
+	live, err := ParseConsoleRoutes(string(raw))
+	if err != nil {
+		t.Fatalf("ParseConsoleRoutes(现盘) 报错：%v", err)
+	}
+	for _, r := range live {
+		if strings.Contains(r, ":") {
+			t.Errorf("现盘入口清单混进动态段 %q——横幅照抄会开到 404 页", r)
+		}
+	}
+}
+
 func TestParseGatewayBannerVariants(t *testing.T) {
 	banner := "gateway · 已启动（只绑环回，Ctrl-C 结束）\n" +
 		"  ws:     ws://127.0.0.1:5175/ws\n" +

@@ -159,7 +159,11 @@ export function parseOverlayEntries(viteConfigText) {
   return pairs.map((m) => ({ key: m[1], file: m[2] }));
 }
 
-/** console 路由表里的页面路径（去掉 `/` 根与 `*` 404，去前导斜杠，排序作稳定顺序） */
+/**
+ * console 路由表里的页面路径（去掉 `/` 根、`*` 404 与含 `:` 的动态段，去前导斜杠，排序作稳定顺序）。
+ * 动态段不进入口表：横幅那行是给人照抄的地址，`#/editor/:section` 打开只会落到 404 页——
+ * 静态的 `editor` 那条 loader 重定向已经把默认分区接上了。
+ */
 export function parseConsoleRoutes(routesText) {
   const paths = [...String(routesText).matchAll(/\bpath:\s*"([^"]+)"/g)].map((m) => m[1]);
   const routes = [
@@ -167,7 +171,7 @@ export function parseConsoleRoutes(routesText) {
       paths
         .filter((p) => p !== "/" && p !== "*")
         .map((p) => p.replace(/^\/+/, ""))
-        .filter((p) => p.length > 0),
+        .filter((p) => p.length > 0 && !p.includes(":")),
     ),
   ].sort();
   if (routes.length < 1) {

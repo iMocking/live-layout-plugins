@@ -354,6 +354,10 @@ button {
   border-right: 1px solid var(--ed-line);
   overflow-y: auto;
 }
+/* 上面的 display:flex 会盖掉 UA 的 [hidden]{display:none}，左栏交给外壳时靠这条真藏起来 */
+.ed-nav[hidden] {
+  display: none;
+}
 .ed-nav-item {
   display: flex;
   align-items: center;

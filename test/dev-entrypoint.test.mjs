@@ -11,7 +11,8 @@
  *  2. **入口清单与 launchers 族同源**：五枚入口由 `contract/gateway-v1.json` 的
  *     `launchers.overlayEntries` 承载（Go 侧 `internal/launch` 的同一提取谓词已对账），
  *     Node 侧再与两枚 `vite.config.ts` 的 input 表 + console 路由表现读对账——两边都得是现算，
- *     不得各写一份名单（DEC-86）。
+ *     不得各写一份名单（DEC-86）。含 `:` 的动态段两端一起丢（`internal/launch.ParseConsoleRoutes`
+ *     同形制，Go 臂在 `internal/launch/launch_test.go`）：横幅行是给人照抄的地址。
  *  3. **端口三值对账 + `.go` 扫描面**：`packages/shared/src/ports.ts`（定义面）↔ 契约件 `ports` 族 ↔
  *     `internal/contract/ports.go`（Go 侧唯一常量点）三处逐值相等；再由本用例自己 `readdirSync`
  *     枚举 `cmd/` + `internal/` 的**非测试 `.go`** 源码，除 `ports.go` 外不得出现默认端口字面
@@ -33,7 +34,12 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { overlayEntriesFromConfigs, overlayUrls, splitArgs } from "../scripts/lib/dev.mjs";
+import {
+  overlayEntriesFromConfigs,
+  overlayUrls,
+  parseConsoleRoutes,
+  splitArgs,
+} from "../scripts/lib/dev.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
@@ -141,6 +147,38 @@ test("入口清单与 launchers 族同源：五枚入口从两枚 vite input 表
       `${u.url} 带上了仓库根前缀——那是 root=仓根的错绑法，实测 404`,
     );
   }
+});
+
+test("动态段不进入口清单：含 `:` 的路径两端提取器一起丢（P1 加 editor/:section 时钉的形制）", () => {
+  const fixture = [
+    '{ path: "/preview", lazy: () => import("./pages/PreviewPage.tsx") }',
+    '{ path: "/", element: <ConsoleLayout /> }',
+    '{ path: "editor", loader: () => redirect("/editor/colors") }',
+    '{ path: "editor/:section", lazy: () => import("./pages/EditorPage.tsx") }',
+    '{ path: "ops", lazy: () => import("./pages/OpsPage.tsx") }',
+    '{ path: "*", Component: NotFoundPage }',
+  ].join("\n");
+  // 丢的不只是那枚：静态 `editor`（loader 已接默认分区）留作可照抄地址，形制同 `/` 与 `*` 的排除
+  assert.deepEqual(parseConsoleRoutes(fixture), ["editor", "ops", "preview"]);
+  // 反证（谓词不恒真）：把动态段换成静态名，同一谓词必须把它收进来
+  assert.deepEqual(parseConsoleRoutes(fixture.split("editor/:section").join("editor-fixed")), [
+    "editor",
+    "editor-fixed",
+    "ops",
+    "preview",
+  ]);
+  // 现盘确实有动态段，否则上面两条只是夹具自证、过滤位在真源上无事可做
+  const liveRoutes = runnerText("apps/console/src/routes.tsx");
+  const rawPaths = [...liveRoutes.matchAll(/\bpath:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(
+    rawPaths.some((p) => p.includes(":")),
+    `现盘路由表里没有含 ":" 的动态段（实得 ${JSON.stringify(rawPaths)}）——本用例该随之改写`,
+  );
+  assert.equal(
+    parseConsoleRoutes(liveRoutes).some((r) => r.includes(":")),
+    false,
+    "现盘入口清单里混进了动态段——横幅那行照抄会开到 404 页",
+  );
 });
 
 test("console 臂：--console-port 进放行投影，缺值 / 非数字 / 越界 / 同值全拒（DEC-86）", () => {

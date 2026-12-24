@@ -85,19 +85,19 @@ import {
   validateDraft,
   type AssetSlotPath,
   type DraftIssue,
-  type DraftSection,
   type FontKey,
   type TextFieldKey,
   type ThemeDraft,
 } from "./draft.ts";
 import { fileToThemeAsset } from "./image.ts";
+import { SECTIONS, isSectionId, type SectionId } from "./sections.ts";
+import { clearRailBadges, setRailBadges, type SectionBadge } from "../../rail.ts";
 
 type ColorKey = (typeof THEME_COLOR_KEYS)[number];
 type AlphaKey = (typeof THEME_ALPHA_KEYS)[number];
 type RadiusKey = (typeof THEME_RADIUS_KEYS)[number];
 type LineKey = (typeof THEME_LINE_KEYS)[number];
 type ListKey = "labels" | "tickerMessages";
-type SectionId = "template" | "preset" | DraftSection;
 /** 可上传位图的路径；与草稿层的池额度行同源，避免界面与额度各写一份清单 */
 type MediaTarget = AssetSlotPath;
 type NumberPathSection = "alpha" | "radius" | "lineWidth";
@@ -152,25 +152,6 @@ const PHASE_WORDS: Readonly<Record<LinkState, string>> = {
   disconnected: "网关未连接",
   unconfigured: "未配置网关端点",
 };
-
-interface SectionDef {
-  id: SectionId;
-  num: string;
-  label: string;
-  templateOnly?: TemplateKey;
-}
-
-const SECTIONS: readonly SectionDef[] = [
-  { id: "template", num: "01", label: "版式模板" },
-  { id: "preset", num: "02", label: "风格预设" },
-  { id: "colors", num: "03", label: "色彩" },
-  { id: "metrics", num: "04", label: "圆角与线宽" },
-  { id: "alpha", num: "05", label: "透明度" },
-  { id: "fonts", num: "06", label: "字体" },
-  { id: "media", num: "07", label: "背景与立绘" },
-  { id: "content", num: "08", label: "文案与列表" },
-  { id: "regions", num: "09", label: "分区显示", templateOnly: "classic" },
-];
 
 const SECTION_META: Readonly<Record<SectionId, { title: string; desc: string }>> = {
   template: {
@@ -253,8 +234,24 @@ const TEMPLATE_SVG: Readonly<Record<TemplateKey, string>> = {
 
 const DEFAULT_FOOT_MSG = "预览由 #/preview 实时渲染草稿 · 数据为占位示例";
 
-/** 挂载主题编辑器；返回清理函数（可重入） */
-export function mountEditor(): () => void {
+/**
+ * 挂载参数（DEC-91）：`externalNav` 为真时孤岛**不再自绘左栏**，只把「每组脏项数 / 错误数」
+ * 广播给外壳的 React 左栏，并在内部跳组时经 `onSection` 通知路由跟上。
+ */
+export interface EditorMountOptions {
+  section?: SectionId;
+  onSection?: (sec: SectionId) => void;
+  externalNav?: boolean;
+}
+
+/** 挂载返回值：收尾函数 + 外部推分区的接缝（路由变化时由 EditorPage 调） */
+export interface EditorHandle {
+  stop: () => void;
+  setSection: (sec: SectionId) => void;
+}
+
+/** 挂载主题编辑器（可重入） */
+export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
   const abort = new AbortController();
   const listenerOptions: AddEventListenerOptions = { signal: abort.signal };
 
@@ -329,12 +326,14 @@ export function mountEditor(): () => void {
    * 状态与历史（撤销 / 重做，同一路径 700ms 内合并为一步）
    * ------------------------------------------------------------------ */
 
+  /** 外部给了合法分区就从它起（URL 是权威），否则维持现盘初值「色彩」 */
+  const initialSection: SectionId = isSectionId(options.section) ? options.section : "colors";
   const state = {
     draft: draftFromConfig(null),
     saved: draftFromConfig(null),
     savedRev: null as number | null,
     savedAt: "",
-    section: "colors" as SectionId,
+    section: initialSection,
     showSafe: false,
     showBoxes: false,
     saving: false,
@@ -640,6 +639,15 @@ export function mountEditor(): () => void {
         badge.hidden = true;
       }
     });
+    if (options.externalNav) {
+      const next: Partial<Record<SectionId, SectionBadge>> = {};
+      for (const s of SECTIONS) {
+        const dirty = counts[s.id] ?? 0;
+        const errors = errSecs[s.id] ?? 0;
+        if (dirty || errors) next[s.id] = { dirty, errors };
+      }
+      setRailBadges(next);
+    }
   }
 
   function refreshChrome(): void {
@@ -1182,6 +1190,8 @@ export function mountEditor(): () => void {
   function setSection(sec: SectionId, opts?: { flashPath?: string }): void {
     if (!Object.prototype.hasOwnProperty.call(SECTION_META, sec)) return;
     state.section = sec;
+    // 内部跳组（错误定位 / 重置 / 快捷键）也要让 URL 跟上，否则左栏高亮与页面会分叉
+    options.onSection?.(sec);
     if (state.hl !== null) {
       state.hl = null;
       renderOverlays();
@@ -1636,7 +1646,9 @@ export function mountEditor(): () => void {
 
   function boot(): void {
     initStageGeometry();
-    buildNav();
+    // 左栏归外壳时这里只留一个空壳并藏起来：byId("nav") 仍要拿到节点（updateNav 的查询根）
+    if (options.externalNav) nav.hidden = true;
+    else buildNav();
     applyStage();
     renderPanel();
     updateNav();
@@ -1841,7 +1853,7 @@ export function mountEditor(): () => void {
   }
 
   boot();
-  return () => {
+  function stop(): void {
     client?.stop();
     abort.abort();
     resizeObserver?.disconnect();
@@ -1852,5 +1864,7 @@ export function mountEditor(): () => void {
     }
     for (const timer of flashTimers) clearTimeout(timer);
     flashTimers.clear();
-  };
+    if (options.externalNav) clearRailBadges();
+  }
+  return { stop, setSection: (sec: SectionId) => setSection(sec) };
 }

@@ -265,7 +265,8 @@ func ParseOverlayEntries(viteConfigText string) ([]Entry, error) {
 	return entries, nil
 }
 
-// ParseConsoleRoutes 从 console 路由表（routes.tsx）里取页面路径：去掉 `/` 根与 `*` 404，
+// ParseConsoleRoutes 从 console 路由表（routes.tsx）里取页面路径：去掉 `/` 根与 `*` 404 与含 `:` 的
+// 动态段（`#/editor/:section` 照抄打开是 404 页，静态的 `editor` 那条 loader 已接上默认分区），
 // 去前导斜杠后排序作稳定顺序（与 JS 侧 parseConsoleRoutes 同一形制）。
 func ParseConsoleRoutes(routesText string) ([]string, error) {
 	seen := map[string]bool{}
@@ -276,7 +277,7 @@ func ParseConsoleRoutes(routesText string) ([]string, error) {
 			continue
 		}
 		p = strings.TrimLeft(p, "/")
-		if p == "" || seen[p] {
+		if p == "" || strings.Contains(p, ":") || seen[p] {
 			continue
 		}
 		seen[p] = true
