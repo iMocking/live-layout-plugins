@@ -1,0 +1,933 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>样机 · 控制台「参数配置」页（DEC-92 待签核）</title>
+    <link rel="stylesheet" href="../../../packages/stage/src/tokens/tokens.css" />
+    <style>
+      /*
+       * 左栏与其条目尺寸照搬已落码的 apps/console/src/layouts/console.css（DEC-91 P1，提交 c8016b0），
+       * 色值一律来自生成的 tokens.css 令牌：样机不引入第二套色值来源，落码时只搬 markup 与类名。
+       */
+      :root {
+        --ed-line: rgba(var(--lh-color-ink-dim-rgb), 0.2);
+        --ed-line-soft: rgba(var(--lh-color-ink-dim-rgb), 0.11);
+        --ed-line-strong: rgba(var(--lh-color-ink-dim-rgb), 0.36);
+        --ed-dim: rgba(var(--lh-color-ink-dim-rgb), 0.92);
+        --ed-faint: rgba(var(--lh-color-ink-dim-rgb), 0.62);
+        --ed-mono: ui-monospace, "Cascadia Mono", "Consolas", "Courier New", monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: var(--lh-color-surface);
+        color: var(--lh-ink-fill);
+        font-family: var(--lh-font-body);
+        font-size: 13px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input,
+      select {
+        font-family: inherit;
+        color: inherit;
+      }
+      .lh-console {
+        display: flex;
+        flex-direction: row;
+        height: 100vh;
+        min-height: 100vh;
+      }
+
+      /* ===== 左栏（已落码形制） ===== */
+      .lh-rail {
+        flex: 0 0 208px;
+        width: 208px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 10px 8px 8px;
+        background: var(--lh-surface-alt-fill);
+        border-right: 1px solid var(--lh-hairline-stroke);
+        overflow-y: auto;
+      }
+      .lh-rail-caption {
+        padding: 12px 9px 4px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        color: rgba(var(--lh-color-ink-dim-rgb), 0.72);
+        user-select: none;
+      }
+      .lh-rail-group:first-child .lh-rail-caption {
+        padding-top: 2px;
+      }
+      .lh-rail-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 34px;
+        padding: 0 8px 0 9px;
+        border-radius: 8px;
+        color: var(--ed-dim);
+        font-size: 12.5px;
+        text-decoration: none;
+        white-space: nowrap;
+        flex: 0 0 auto;
+        border: 0;
+        background: none;
+        text-align: left;
+        cursor: pointer;
+      }
+      .lh-rail-item:hover {
+        background: rgba(var(--lh-color-primary-rgb), 0.07);
+        color: var(--lh-color-ink);
+      }
+      .lh-rail-item.is-on {
+        background: rgba(var(--lh-color-primary-rgb), 0.13);
+        color: var(--lh-color-ink);
+        box-shadow: inset 2px 0 0 var(--lh-color-primary);
+      }
+      .rail-num {
+        flex: 0 0 auto;
+        width: 18px;
+        font:
+          600 10px/1 var(--ed-mono);
+        letter-spacing: 0.02em;
+        color: var(--ed-faint);
+      }
+      .lh-rail-item.is-on .rail-num {
+        color: var(--lh-color-primary);
+      }
+      .rail-label {
+        flex: 1 1 auto;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .rail-tag {
+        flex: 0 0 auto;
+        font-size: 9.5px;
+        line-height: 1;
+        padding: 2px 5px;
+        border-radius: 4px;
+        border: 1px solid var(--lh-hairline-stroke);
+        color: var(--ed-faint);
+      }
+      .rail-badge {
+        flex: 0 0 auto;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 999px;
+        font-size: 10px;
+        line-height: 16px;
+        text-align: center;
+        background: rgba(var(--lh-color-degraded-rgb), 0.16);
+        color: var(--lh-color-degraded);
+      }
+      .lh-rail-note {
+        padding: 6px 9px 0;
+        font-size: 10.5px;
+        color: var(--ed-faint);
+      }
+
+      /* ===== 页面 ===== */
+      .lh-console-outlet {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow-y: auto;
+      }
+      .cfg {
+        max-width: 860px;
+        padding: 14px 18px 40px;
+      }
+      .cfg-head {
+        display: flex;
+        align-items: flex-end;
+        gap: 10px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--ed-line-soft);
+      }
+      .cfg-title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .cfg-sub {
+        margin: 2px 0 0;
+        font-size: 11.5px;
+        color: var(--ed-faint);
+      }
+      .cfg-actions {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .btn {
+        height: 26px;
+        padding: 0 11px;
+        border-radius: 7px;
+        border: 1px solid var(--ed-line);
+        background: var(--lh-surface-alt-fill);
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .btn:hover {
+        border-color: var(--ed-line-strong);
+      }
+      .btn--primary {
+        border-color: transparent;
+        background: var(--lh-color-primary);
+        color: var(--lh-color-surface);
+        font-weight: 600;
+      }
+      .btn[disabled] {
+        opacity: 0.45;
+        cursor: default;
+      }
+      .dirty {
+        font:
+          600 11px/1 var(--ed-mono);
+        color: var(--lh-color-degraded);
+        white-space: nowrap;
+      }
+
+      .banner {
+        display: none;
+        margin: 10px 0 0;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(var(--lh-color-degraded-rgb), 0.4);
+        background: rgba(var(--lh-color-degraded-rgb), 0.09);
+        font-size: 12px;
+        align-items: center;
+        gap: 8px;
+      }
+      .banner.is-on {
+        display: flex;
+      }
+      .banner code {
+        font: 500 11.5px/1.4 var(--ed-mono);
+        padding: 2px 6px;
+        border-radius: 5px;
+        border: 1px solid var(--ed-line);
+        background: var(--lh-surface-alt-fill);
+      }
+
+      .sec {
+        margin-top: 16px;
+      }
+      .sec-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 0 0 6px 2px;
+      }
+      .sec-name {
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+      }
+      .sec-tier {
+        font:
+          500 10px/1 var(--ed-mono);
+        padding: 3px 6px;
+        border-radius: 999px;
+        border: 1px solid var(--ed-line);
+        color: var(--ed-faint);
+      }
+      .sec-tier--a {
+        border-color: rgba(var(--lh-color-primary-rgb), 0.45);
+        color: var(--lh-color-primary);
+      }
+      .sec-tier--b {
+        border-color: rgba(var(--lh-color-degraded-rgb), 0.45);
+        color: var(--lh-color-degraded);
+      }
+      .sec-tier--ro {
+        border-style: dashed;
+      }
+      .sec-note {
+        font-size: 11px;
+        color: var(--ed-faint);
+      }
+
+      .row {
+        display: grid;
+        grid-template-columns: minmax(220px, 1fr) 190px 108px;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 8px;
+        border-top: 1px solid var(--ed-line-soft);
+      }
+      .row:last-child {
+        border-bottom: 1px solid var(--ed-line-soft);
+      }
+      .row.is-dirty {
+        background: rgba(var(--lh-color-primary-rgb), 0.05);
+      }
+      .row-k {
+        min-width: 0;
+      }
+      .row-path {
+        font:
+          600 12px/1.35 var(--ed-mono);
+        color: var(--lh-color-ink);
+      }
+      .row-doc {
+        font-size: 11px;
+        line-height: 1.45;
+        color: var(--ed-faint);
+      }
+      .row-seed {
+        font:
+          500 10.5px/1.4 var(--ed-mono);
+        color: var(--ed-faint);
+      }
+      .ctl {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+      .num,
+      .txt {
+        width: 100%;
+        height: 26px;
+        padding: 0 7px;
+        border-radius: 7px;
+        border: 1px solid var(--ed-line);
+        background: var(--lh-color-surface);
+        font-size: 12px;
+      }
+      .num:focus,
+      .txt:focus,
+        select:focus {
+        outline: 2px solid var(--lh-color-primary);
+        outline-offset: 1px;
+      }
+      .num[disabled],
+      .txt[disabled],
+      select[disabled] {
+        opacity: 0.6;
+      }
+      .rng {
+        width: 96px;
+        accent-color: var(--lh-color-primary);
+      }
+      .sel {
+        width: 100%;
+        height: 26px;
+        padding: 0 6px;
+        border-radius: 7px;
+        border: 1px solid var(--ed-line);
+        background: var(--lh-color-surface);
+        font-size: 12px;
+      }
+      .sw {
+        position: relative;
+        width: 34px;
+        height: 19px;
+        flex: 0 0 auto;
+        border-radius: 999px;
+        border: 1px solid var(--ed-line-strong);
+        background: var(--lh-surface-alt-fill);
+        cursor: pointer;
+        padding: 0;
+      }
+      .sw::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        background: var(--ed-faint);
+      }
+      .sw[aria-checked="true"] {
+        border-color: transparent;
+        background: rgba(var(--lh-color-primary-rgb), 0.85);
+      }
+      .sw[aria-checked="true"]::after {
+        left: 17px;
+        background: var(--lh-color-surface);
+      }
+      .sw[disabled] {
+        opacity: 0.55;
+        cursor: default;
+      }
+      .row-side {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        justify-content: flex-end;
+      }
+      .chip {
+        font:
+          500 10px/1 var(--ed-mono);
+        padding: 3px 6px;
+        border-radius: 999px;
+        border: 1px solid var(--ed-line);
+        color: var(--ed-faint);
+        white-space: nowrap;
+      }
+      .chip--ovr {
+        border-color: rgba(var(--lh-color-primary-rgb), 0.5);
+        color: var(--lh-color-primary);
+      }
+      .chip--live {
+        border-color: rgba(var(--lh-color-secondary-rgb), 0.5);
+        color: var(--lh-color-secondary);
+      }
+      .chip--warn {
+        border-color: rgba(var(--lh-color-degraded-rgb), 0.5);
+        color: var(--lh-color-degraded);
+      }
+      .chip--lock {
+        border-style: dashed;
+      }
+      .revert {
+        height: 24px;
+        padding: 0 8px;
+        border-radius: 6px;
+        border: 1px solid var(--ed-line);
+        background: none;
+        font-size: 11px;
+        color: var(--ed-dim);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .revert:hover {
+        border-color: var(--ed-line-strong);
+        color: var(--lh-color-ink);
+      }
+      .revert[disabled] {
+        opacity: 0.35;
+        cursor: default;
+      }
+      .subhead {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 10px 8px 4px;
+      }
+      .sub-name {
+        font:
+          600 11.5px/1.4 var(--ed-mono);
+        color: var(--ed-dim);
+      }
+      .sub-doc {
+        font-size: 11px;
+        line-height: 1.45;
+        color: var(--ed-faint);
+      }
+      .row .row-path + .row-doc {
+        margin-top: 1px;
+      }
+      .foot {
+        margin-top: 14px;
+        font-size: 11px;
+        line-height: 1.6;
+        color: var(--ed-faint);
+      }
+      .mockflag {
+        position: fixed;
+        right: 12px;
+        bottom: 10px;
+        z-index: 9;
+        font:
+          500 10px/1 var(--ed-mono);
+        padding: 5px 8px;
+        border-radius: 999px;
+        border: 1px dashed var(--ed-line-strong);
+        color: var(--ed-faint);
+        background: rgba(var(--lh-color-surface-rgb), 0.8);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="lh-console">
+      <nav class="lh-rail" aria-label="控制台导航">
+        <div class="lh-rail-group">
+          <div class="lh-rail-caption">主题</div>
+          <button class="lh-rail-item"><span class="rail-num">01</span><span class="rail-label">版式模板</span></button>
+          <button class="lh-rail-item"><span class="rail-num">02</span><span class="rail-label">风格预设</span></button>
+          <button class="lh-rail-item"><span class="rail-num">03</span><span class="rail-label">色彩</span><span class="rail-badge">2</span></button>
+          <button class="lh-rail-item"><span class="rail-num">04</span><span class="rail-label">圆角与线宽</span></button>
+          <button class="lh-rail-item"><span class="rail-num">05</span><span class="rail-label">透明度</span></button>
+          <button class="lh-rail-item"><span class="rail-num">06</span><span class="rail-label">字体</span></button>
+          <button class="lh-rail-item"><span class="rail-num">07</span><span class="rail-label">背景与立绘</span></button>
+          <button class="lh-rail-item"><span class="rail-num">08</span><span class="rail-label">文案与列表</span></button>
+          <button class="lh-rail-item"><span class="rail-num">09</span><span class="rail-label">分区显示</span><span class="rail-tag">经典</span></button>
+        </div>
+        <div class="lh-rail-group">
+          <div class="lh-rail-caption">运营</div>
+          <button class="lh-rail-item"><span class="rail-num">10</span><span class="rail-label">运营台</span></button>
+        </div>
+        <div class="lh-rail-group">
+          <div class="lh-rail-caption">本机</div>
+          <button class="lh-rail-item is-on"><span class="rail-num">11</span><span class="rail-label">参数配置</span><span class="rail-badge">3</span></button>
+          <div class="lh-rail-note">角标＝未保存项数（保存后清零）</div>
+        </div>
+      </nav>
+
+      <div class="lh-console-outlet">
+        <main class="cfg">
+          <header class="cfg-head">
+            <div>
+              <h2 class="cfg-title">参数配置</h2>
+              <p class="cfg-sub">
+                <code>config/config.yaml</code> 是启动种子；本页改动写入
+                <code>config/config.local.yaml</code>（已被 gitignore）。
+              </p>
+            </div>
+            <div class="cfg-actions">
+              <span class="dirty" id="dirty">3 项未保存</span>
+              <button class="btn" id="discard" disabled>放弃改动</button>
+              <button class="btn btn--primary" id="save" disabled>保存</button>
+            </div>
+          </header>
+
+          <div class="banner" id="banner">
+            <span id="bannerText">2 项要重启网关才生效</span>
+            <code>npm run stop &amp;&amp; npm run dev</code>
+            <button class="btn" id="copy">复制命令</button>
+            <span class="sec-note">本页不自动重启，也不自动重连数据源。</span>
+          </div>
+
+          <section class="sec">
+            <div class="sec-head">
+              <span class="sec-name">上屏阈值与播报</span>
+              <span class="sec-tier sec-tier--a">立即生效 + 写盘</span>
+              <span class="sec-note">命中网关的 9 条热改路径</span>
+            </div>
+            <div class="row" data-path="thresholds.giftCoin" data-kind="int" data-min="1" data-max="10000000" data-seed="5000" data-tier="a" data-ovr="1">
+              <div class="row-k">
+                <div class="row-path">thresholds.giftCoin</div>
+                <div class="row-doc">礼物金瓜子阈值，价值 ≥ 该值才进入观众可见层；改后即时生效不需重启</div>
+              </div>
+              <div class="ctl"><input class="num" type="number" value="10000" /></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="audio.volume" data-kind="range" data-min="0" data-max="1" data-seed="0.4" data-tier="a">
+              <div class="row-k">
+                <div class="row-path">audio.volume</div>
+                <div class="row-doc">提示音音量，0 为完全静音（0–1）</div>
+              </div>
+              <div class="ctl">
+                <input class="rng" type="range" min="0" max="1" step="0.05" value="0.4" />
+                <input class="num" style="width: 56px" type="number" min="0" max="1" step="0.05" value="0.4" />
+              </div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="audio.enabled" data-kind="bool" data-seed="true" data-tier="a">
+              <div class="row-k">
+                <div class="row-path">audio.enabled</div>
+                <div class="row-doc">提示音总开关</div>
+              </div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="true"></button></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="feed.maxItems" data-kind="int" data-min="1" data-max="64" data-seed="8" data-tier="a" data-ovr="1">
+              <div class="row-k">
+                <div class="row-path">feed.maxItems</div>
+                <div class="row-doc">观众可见层事件流的滚动窗口条数（1–64）</div>
+              </div>
+              <div class="ctl"><input class="num" type="number" value="12" /></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="feed.opsBuffer" data-kind="int" data-min="20" data-max="5000" data-seed="200" data-tier="a">
+              <div class="row-k">
+                <div class="row-path">feed.opsBuffer</div>
+                <div class="row-doc">本机层弹幕缓冲上限，超出丢弃最旧（20–5000）</div>
+              </div>
+              <div class="ctl"><input class="num" type="number" value="200" /></div>
+              <div class="row-side"></div>
+            </div>
+          </section>
+
+          <section class="sec">
+            <div class="sec-head">
+              <span class="sec-name">数据源开关</span>
+              <span class="sec-tier sec-tier--b">立即生效 + 写盘 · 需重连源</span>
+              <span class="sec-note">凭据不在本页</span>
+            </div>
+            <div class="row" data-path="source.active" data-kind="enum" data-seed="stub" data-tier="b">
+              <div class="row-k">
+                <div class="row-path">source.active</div>
+                <div class="row-doc">当前数据源：stub=桩（v1 默认与验收路径）、open=官方通道、enhancer=非官方增强</div>
+              </div>
+              <div class="ctl">
+                <select class="sel">
+                  <option selected>stub</option>
+                  <option>open</option>
+                  <option>enhancer</option>
+                </select>
+              </div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="source.seed" data-kind="int" data-min="0" data-max="1000000000" data-seed="0" data-tier="b">
+              <div class="row-k">
+                <div class="row-path">source.seed</div>
+                <div class="row-doc">桩源种子；同种子必须逐条重放出同一序列（REQ-25）</div>
+              </div>
+              <div class="ctl"><input class="num" type="number" value="0" /></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="source.enhancer.enabled" data-kind="bool" data-seed="false" data-tier="b">
+              <div class="row-k">
+                <div class="row-path">source.enhancer.enabled</div>
+                <div class="row-doc">是否允许建立非官方连接；出厂默认 false</div>
+              </div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="false"></button></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="source.enhancer.ackRisk" data-kind="bool" data-seed="false" data-tier="b">
+              <div class="row-k">
+                <div class="row-path">source.enhancer.ackRisk</div>
+                <div class="row-doc">是否已确认非公开接口的法律与存续风险；与 enabled 同时为 true 才连接（摩擦设计）</div>
+              </div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="false"></button></div>
+              <div class="row-side"></div>
+            </div>
+            <p class="sec-note">
+              房间号与 SESSDATA 是 <code>secrets</code> 段，只写不回显，走「直播数据源」页与
+              <code>secrets.set</code>（DEC-91 P4）；本页连 <code>secrets.*</code> 路径一律拒写。
+            </p>
+          </section>
+
+          <section class="sec">
+            <div class="sec-head">
+              <span class="sec-name">房间引用名</span>
+              <span class="sec-tier">写盘 · 重启网关后生效</span>
+              <span class="sec-note">启动期解析，运行期不重读</span>
+            </div>
+            <div class="row" data-path="room.idRef" data-kind="text" data-seed="primary" data-tier="c" data-ovr="1">
+              <div class="row-k">
+                <div class="row-path">room.idRef</div>
+                <div class="row-doc">指向 config/config.local.yaml 的 secrets.rooms 表的键名；房间号本身不写在这里</div>
+              </div>
+              <div class="ctl"><input class="txt" type="text" value="primary2" /></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="room.codeRef" data-kind="text" data-seed="host" data-tier="c">
+              <div class="row-k">
+                <div class="row-path">room.codeRef</div>
+                <div class="row-doc">指向 config/config.local.yaml 的 secrets.codes 表的键名；主播身份码本身不写在这里</div>
+              </div>
+              <div class="ctl"><input class="txt" type="text" value="host" /></div>
+              <div class="row-side"></div>
+            </div>
+            <p class="sec-note">形制 <code>^[a-z][a-z0-9_-]{0,31}$</code>：这里是引用名，不是房间号或身份码本身。</p>
+          </section>
+
+          <section class="sec">
+            <div class="sec-head">
+              <span class="sec-name">落库</span>
+              <span class="sec-tier">写盘 · 重启网关后生效</span>
+              <span class="sec-note">总开关在「数据落库」页改</span>
+            </div>
+            <div class="row" data-path="persist.driver" data-kind="enum" data-seed="sqlite" data-tier="c">
+              <div class="row-k">
+                <div class="row-path">persist.driver</div>
+                <div class="row-doc">落库驱动：sqlite = 本机 data/events.local.sqlite；postgres = 连接串取自 secrets.databases.&lt;dsnRef&gt;.dsn</div>
+              </div>
+              <div class="ctl">
+                <select class="sel"><option selected>sqlite</option><option>postgres</option></select>
+              </div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="persist.dsnRef" data-kind="text" data-seed="" data-tier="c">
+              <div class="row-k">
+                <div class="row-path">persist.dsnRef</div>
+                <div class="row-doc">driver=postgres 且 enabled=true 时必填：指向 secrets.databases 的键名；DSN 原文不写在这里，也永不外显</div>
+              </div>
+              <div class="ctl"><input class="txt" type="text" value="" placeholder="留空（sqlite 不需要）" /></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="persist.retentionDays" data-kind="int" data-min="0" data-seed="0" data-tier="c">
+              <div class="row-k">
+                <div class="row-path">persist.retentionDays</div>
+                <div class="row-doc">保留天数：0 = 永久保留；&gt;0 按事件 ts 删除早于 now − 天数 的行（sessions 不删）</div>
+              </div>
+              <div class="ctl"><input class="num" type="number" min="0" value="0" /></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="subhead">
+              <span class="sub-name">persist.categories.*</span>
+              <span class="sub-doc"
+                >落库事件类别开关：关闭的类别不入库，也不算 dropped。逐键写盘、逐键还原。</span
+              >
+            </div>
+            <div class="row" data-path="persist.categories.chat" data-kind="bool" data-seed="true" data-tier="c">
+              <div class="row-k"><div class="row-path">persist.categories.chat</div></div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="true"></button></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="persist.categories.gift" data-kind="bool" data-seed="true" data-tier="c">
+              <div class="row-k"><div class="row-path">persist.categories.gift</div></div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="true"></button></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="persist.categories.superchat" data-kind="bool" data-seed="true" data-tier="c">
+              <div class="row-k"><div class="row-path">persist.categories.superchat</div></div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="true"></button></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="persist.categories.guard" data-kind="bool" data-seed="true" data-tier="c">
+              <div class="row-k"><div class="row-path">persist.categories.guard</div></div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="true"></button></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="persist.categories.follow" data-kind="bool" data-seed="true" data-tier="c">
+              <div class="row-k"><div class="row-path">persist.categories.follow</div></div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="true"></button></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="persist.categories.enter" data-kind="bool" data-seed="true" data-tier="c">
+              <div class="row-k"><div class="row-path">persist.categories.enter</div></div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="true"></button></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="persist.categories.metrics" data-kind="bool" data-seed="true" data-tier="c" data-ovr="1">
+              <div class="row-k"><div class="row-path">persist.categories.metrics</div></div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="false"></button></div>
+              <div class="row-side"></div>
+            </div>
+            <div class="row" data-path="persist.categories.pin" data-kind="bool" data-seed="true" data-tier="c">
+              <div class="row-k"><div class="row-path">persist.categories.pin</div></div>
+              <div class="ctl"><button class="sw" role="switch" aria-checked="true"></button></div>
+              <div class="row-side"></div>
+            </div>
+          </section>
+
+          <section class="sec">
+            <div class="sec-head">
+              <span class="sec-name">画面几何与端点</span>
+              <span class="sec-tier sec-tier--ro">本页只读</span>
+              <span class="sec-note">写下去不产生效果，原因逐条点名</span>
+            </div>
+            <div class="row" data-ro="1">
+              <div class="row-k">
+                <div class="row-path">layout.canvas</div>
+                <div class="row-doc">画布规格；v1 只有横屏 16:9，不做竖屏（REQ-7）</div>
+              </div>
+              <div class="ctl"><input class="txt" type="text" value="1920x1080" disabled /></div>
+              <div class="row-side"><span class="chip chip--lock">契约钉死</span></div>
+            </div>
+            <div class="row" data-ro="1">
+              <div class="row-k">
+                <div class="row-path">layout.safeInset</div>
+                <div class="row-doc">内容安全区内缩比例；固定 0.05（1920×1080 下左右各 96px、上下各 54px）</div>
+              </div>
+              <div class="ctl"><input class="txt" type="text" value="0.05" disabled /></div>
+              <div class="row-side"><span class="chip chip--lock">契约钉死</span></div>
+            </div>
+            <div class="row" data-ro="1">
+              <div class="row-k">
+                <div class="row-path">layout.slots</div>
+                <div class="row-doc">槽位覆写表（frame / title / metrics / feed / figure / status 的 x/y/w/h/z 子集），受 DEC-69 内容包络约束</div>
+              </div>
+              <div class="ctl"><input class="txt" type="text" value="（无覆写）" disabled /></div>
+              <div class="row-side"><span class="chip chip--warn">本机无消费者</span></div>
+            </div>
+            <div class="row" data-ro="1">
+              <div class="row-k">
+                <div class="row-path">transport.gateway</div>
+                <div class="row-doc">网关本地 WebSocket 地址；只允许环回地址，绝不公网暴露（REQ-21）</div>
+              </div>
+              <div class="ctl"><input class="txt" type="text" value="ws://127.0.0.1:5310" disabled /></div>
+              <div class="row-side"><span class="chip chip--warn">本机无消费者</span></div>
+            </div>
+            <div class="row" data-ro="1">
+              <div class="row-k">
+                <div class="row-path">transport.devServer</div>
+                <div class="row-doc">overlay 开发服务地址；直播姬「素材 → 浏览器」填这个值（docs/02 §1）</div>
+              </div>
+              <div class="ctl"><input class="txt" type="text" value="http://127.0.0.1:5173" disabled /></div>
+              <div class="row-side"><span class="chip chip--warn">本机无消费者</span></div>
+            </div>
+            <p class="foot">
+              只读理由（现盘）：<code>layout.canvas</code> / <code>layout.safeInset</code> 在校验表里是
+              <code>const</code>，写别的值过不了 <code>ValidateOverlayConfig</code>；<code>layout.slots</code>
+              与 <code>transport.*</code> 的读取方在仓内为零（<code>resolveLayout</code> 无调用方，上屏几何全部读静态令牌，
+              网关的写权限名单取 <code>internal/transport/loopback.go</code> 的契约常量而不是 YAML 值）。
+              要把它们变成可编辑面，需要先接线消费者——那是另一笔决策，不在本批。
+            </p>
+          </section>
+
+          <p class="foot">
+            不在本页的三枚已有自己的写面：<code>theme.*</code>（主题编辑器，<code>theme.save</code>）、<code>filter.rules</code>（普通弹幕面板，<code>filter.append</code>）、<code>persist.enabled</code>（数据落库面板，<code>storage.save</code>）。
+          </p>
+        </main>
+      </div>
+    </div>
+    <div class="mockflag">DEC-92 样机 · 前端未落码 · 字段形制取自 contract/gateway-v1.json 的 configFields</div>
+
+    <script>
+      /**
+       * 样机交互只做三件事，够看清裁决：脏计数与按钮门控、逐键还原的按钮态、
+       * 保存后按档位分流（A/B 出「热改已生效」、C 出重启条幅）。真值校验在网关侧，样机不复算。
+       */
+      const rows = [...document.querySelectorAll(".row[data-path]")];
+      const dirty = document.getElementById("dirty");
+      const save = document.getElementById("save");
+      const discard = document.getElementById("discard");
+      const banner = document.getElementById("banner");
+      const bannerText = document.getElementById("bannerText");
+      const edited = new Set();
+
+      const seedOf = (row) => row.dataset.seed;
+
+      function renderSide(row) {
+        if (row.dataset.ro) return;
+        const side = row.querySelector(".row-side");
+        if (side === null) return;
+        const path = row.dataset.path;
+        const overridden = row.dataset.ovr === "1";
+        const isDirty = edited.has(path);
+        const saved = row.dataset.saved;
+        side.innerHTML = "";
+        if (saved === "a") side.insertAdjacentHTML("beforeend", '<span class="chip chip--live">热改已生效</span>');
+        if (saved === "b") side.insertAdjacentHTML("beforeend", '<span class="chip chip--warn">已生效 · 需重连源</span>');
+        if (saved === "c") side.insertAdjacentHTML("beforeend", '<span class="chip chip--warn">已写盘 · 待重启</span>');
+        if (isDirty) side.insertAdjacentHTML("beforeend", '<span class="chip chip--ovr">改动待保存</span>');
+        else if (overridden) side.insertAdjacentHTML("beforeend", '<span class="chip chip--ovr">本机覆盖</span>');
+        else side.insertAdjacentHTML("beforeend", '<span class="chip">种子值</span>');
+        const btn = document.createElement("button");
+        btn.className = "revert";
+        btn.textContent = "还原";
+        btn.disabled = !(overridden || isDirty);
+        btn.title = overridden || isDirty ? "从 config.local.yaml 删掉这一条键" : "这一条没有本机覆盖，无键可删";
+        btn.onclick = () => {
+          const kind = row.dataset.kind;
+          if (kind === "bool") {
+            row.querySelector(".sw").setAttribute("aria-checked", seedOf(row));
+          } else if (kind === "enum") {
+            [...row.querySelectorAll("option")].forEach((o) => (o.selected = o.textContent === seedOf(row)));
+          } else {
+            row.querySelectorAll(".num, .txt").forEach((el) => (el.value = seedOf(row)));
+            const rng = row.querySelector(".rng");
+            if (rng) rng.value = seedOf(row);
+          }
+          row.dataset.ovr = "";
+          edited.delete(row.dataset.path);
+          delete row.dataset.saved;
+          row.__base = snapshot(row);
+          paint(row);
+          refresh();
+        };
+        side.appendChild(btn);
+        const seedNote = document.createElement("div");
+        seedNote.className = "row-seed";
+        seedNote.textContent = overridden || isDirty ? "种子 " + seedOf(row) : "";
+        row.querySelector(".row-k").appendChild(seedNote);
+      }
+
+      function paint(row) {
+        row.classList.toggle("is-dirty", edited.has(row.dataset.path));
+        row.querySelectorAll(".row-seed").forEach((n) => n.remove());
+        renderSide(row);
+      }
+
+      function refresh() {
+        const n = edited.size;
+        dirty.textContent = n > 0 ? n + " 项未保存" : "无未保存改动";
+        save.disabled = n === 0;
+        discard.disabled = n === 0;
+        const rail = document.querySelectorAll(".lh-rail-item")[10].querySelector(".rail-badge");
+        rail.hidden = n === 0;
+        rail.textContent = n > 0 ? String(n) : "";
+      }
+
+      /** 「放弃改动」回到上一次保存的值，「还原」回到模板种子值：两条动作语义不同，样机分开画 */
+      const controls = (row) => [...row.querySelectorAll(".num, .txt, .sel, .rng, .sw")];
+      const snapshot = (row) =>
+        controls(row).map((el) =>
+          el.classList.contains("sw") ? el.getAttribute("aria-checked") : el.value,
+        );
+      const restore = (row, vals) =>
+        controls(row).forEach((el, i) =>
+          el.classList.contains("sw")
+            ? el.setAttribute("aria-checked", vals[i])
+            : (el.value = vals[i]),
+        );
+
+      rows.forEach((row) => {
+        if (row.dataset.ro) return;
+        row.__base = snapshot(row);
+        const kind = row.dataset.kind;
+        const watch = () => {
+          edited.add(row.dataset.path);
+          paint(row);
+          refresh();
+        };
+        if (kind === "bool") {
+          row.querySelector(".sw").onclick = (e) => {
+            const el = e.currentTarget;
+            el.setAttribute(
+              "aria-checked",
+              el.getAttribute("aria-checked") === "true" ? "false" : "true",
+            );
+            watch();
+          };
+        } else {
+          row.querySelectorAll(".num, .txt, .sel, .rng").forEach((el) => {
+            el.addEventListener("input", () => {
+              const rng = row.querySelector(".rng");
+              const num = row.querySelector(".num");
+              if (rng && el === num) rng.value = el.value;
+              if (rng && el === rng && num) num.value = el.value;
+              watch();
+            });
+          });
+        }
+        paint(row);
+      });
+
+      save.onclick = () => {
+        let restart = 0;
+        rows.forEach((row) => {
+          if (!edited.has(row.dataset.path)) return;
+          row.dataset.ovr = "1";
+          row.dataset.saved = row.dataset.tier;
+          if (row.dataset.tier === "c") restart += 1;
+          edited.delete(row.dataset.path);
+          row.__base = snapshot(row);
+          paint(row);
+        });
+        bannerText.textContent =
+          restart > 0 ? restart + " 项要重启网关才生效" : "全部为热改项，已即时生效";
+        banner.classList.toggle("is-on", restart > 0);
+        refresh();
+      };
+
+      discard.onclick = () => {
+        rows.forEach((row) => {
+          if (!edited.has(row.dataset.path)) return;
+          restore(row, row.__base);
+          edited.delete(row.dataset.path);
+          paint(row);
+        });
+        refresh();
+      };
+
+      document.getElementById("copy").onclick = (e) => {
+        e.textContent = "已复制";
+        setTimeout(() => (e.textContent = "复制命令"), 1200);
+      };
+
+      refresh();
+    </script>
+  </body>
+</html>

@@ -84,6 +84,8 @@
 
 ### 卡 A · 通道（全部走 `config.apply`，热改即时生效）
 
+➡️ DEC-92 草案（[console-config-editing.md](./console-config-editing.md) §3）把这张表的通道改成 `config.save`：本行说的「热改即时生效」仍然成立，多的一件事是**同时写本机覆盖**，否则重启即回 `config.yaml` 的种子值。该规格签核前，本表按现文执行。
+
 | 界面项 | 配置路径 | 现盘状态 | 生效 |
 | --- | --- | --- | --- |
 | 当前通道 | `source.active` | 可热改 | 即时（会重建数据源，属预期） |
