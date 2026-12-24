@@ -3,7 +3,7 @@
  *
  * 位置与边界（docs/03 T-2.2 / docs/01 REQ-15 / DEC-51）：
  *  - **写通道只有一条**：整表替换的 `rundown.save {rev, items}`，落盘与并发判定都在网关
- *    `apps/gateway/src/persist.ts`。本模块只产出载荷与读数，不发帧（发帧是 `panels.ts` 经
+ *    `internal/persist`。本模块只产出载荷与读数，不发帧（发帧是 `panels.ts` 经
  *    `link/client.ts` 的 `send` 做的），因此这里可以直接在 Node 里被断言。
  *  - **磁盘是唯一真相**：`rev` 是发起方以为的当前修订号（乐观并发）。权威回显到达即重定基线；
  *    `rev-conflict` 时**保留编辑、只换基线与 rev**——把操作者刚敲进去的正文丢掉比多一次保存贵得多。

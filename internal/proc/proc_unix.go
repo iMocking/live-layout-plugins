@@ -1,6 +1,6 @@
 //go:build !windows
 
-// POSIX 侧的系统调用（对应 scripts/lib/proc.mjs 的非 IS_WIN 分支）
+// POSIX 侧的系统调用（承接退役前 scripts/lib/proc.mjs 的非 IS_WIN 分支）
 //
 // 本机是 Windows，这一半不会被 CI 之外跑到，但它守的是「同一套语义在两个平台都成立」：
 // signal-0 判活着、`lsof` 查归属、`ps -o command=` 取命令行、`kill -9` 收尾。

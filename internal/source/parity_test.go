@@ -3,8 +3,12 @@
 // 走的是**逐位对齐**而非 digest 退路：同一组 (seed, giftCoin) 在两端产出的
 // 时间线摘要、逐步载荷、envelope 序列、链路状态、快照与停源读数全部逐字节相同。
 //
-// 取证方式：把两端读序列化成的行文本（1470 行）整体与分节 sha256 写死在这里，
-// 常量的来源是 `node` 跑 TS 侧 dist/gateway/{timeline,stub-source,metrics-view}.js 的同构转储。
+// 取证方式：把两端读序列化成的行文本（1470 行）整体与分节 sha256 写死在这里，常量的来源是
+// `node` 跑 TS 侧 dist/gateway/{timeline,stub-source,metrics-view}.js 的同构转储。
+// 出处更新（DEC-89 的 switch-4 退役批）：apps/gateway 与那批 TS 产物已删，没有任何脚本还能重跑
+// 这次转储，本文件的分节哈希因此从「对账读数」变成**冻结的回归锁**——它仍然咬得住 Go 侧桩源的
+// 逐字节确定性（改一个字段就红），但不再能证明与 TS 侧等价。要重取等价证据得从版本库还原
+// switch-3 那笔提交里的 TS 树自行 `tsc` 编译，属有意接受的代价（docs/02 DEC-89 的代价条）。
 // 分节哈希的意义是让失败可读：整段红只说明「有偏差」，具体哪一节红才定位到层。
 package source
 

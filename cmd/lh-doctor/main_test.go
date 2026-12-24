@@ -161,19 +161,23 @@ func TestCheckGoFloor(t *testing.T) {
 	}
 }
 
-// 「只按账本动手」的 doctor 判据：workspaces 期望表必须仍然含网关包（switch-3 不搬 apps/gateway）。
-func TestWorkspaceExpectedKeepsGateway(t *testing.T) {
+// doctor 的 workspaces 期望表：TS 网关退役（DEC-89）后恰三枚，且不得再出现网关包——
+// 这条是「撤行必须与删包同批」的反向锁：留着那一行，doctor 会在不存在的目录上报 FAIL。
+func TestWorkspaceExpectedMatchesLiveApps(t *testing.T) {
 	seen := map[string]string{}
 	for _, w := range workspaceExpected {
 		seen[w.name] = w.dir
 	}
-	if seen["@soforge/live-layout-gateway"] != "apps/gateway" {
-		t.Errorf("workspaces 期望表丢了网关包：%v", seen)
+	if _, stale := seen["@soforge/live-layout-gateway"]; stale {
+		t.Errorf("workspaces 期望表还留着已退役的网关包：%v", seen)
+	}
+	if len(seen) != 3 {
+		t.Errorf("期望表应恰三枚（shared / overlay / console），实得 %d：%v", len(seen), seen)
 	}
 	if seen["@soforge/live-layout-overlay"] != "apps/live" ||
 		seen["@soforge/live-layout-shared"] != "packages/shared" ||
 		seen["@soforge/live-layout-console"] != "apps/console" {
-		t.Errorf("workspaces 期望表与 DEC-14 / DEC-86 不符：%v", seen)
+		t.Errorf("workspaces 期望表与 DEC-14 / DEC-86 / DEC-89 不符：%v", seen)
 	}
 }
 

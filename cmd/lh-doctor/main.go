@@ -33,14 +33,14 @@ import (
 	"github.com/iMocking/live-layout-plugins/internal/proc"
 )
 
-// workspaceExpected 是 npm workspaces 的期望表（包名 → 目录）。
+// workspaceExpected 是 npm workspaces 的期望表（包名 → 目录），本表即唯一真相。
 //
-// 期望表与 scripts/doctor.mjs 逐字同表；§9.6 项 4 的因果仍然成立：撤掉 apps/gateway 那一行
-// 必须与删包同批，否则 doctor 会在仍然存在的网关包上报 FAIL。switch-3 不撤 apps/gateway
-// （网关源码与测试保留一个评审周期），所以这行留着，由 TestWorkspaceExpectedKeepsGateway 守。
+// §9.6 项 4 的因果：撤掉某一行必须与删包同批，否则 doctor 会在仍然存在的包上报 FAIL。
+// `@soforge/live-layout-gateway` 那一行随 apps/gateway 一起撤（DEC-89 的 switch-4 退役批），
+// 由 TestWorkspaceExpectedMatchesLiveApps 反向守住——它现在断的是「表里没有网关包且恰三枚」。
+// 旧 Node 侧 `scripts/doctor.mjs` 同批删除，本表不再需要与第二份表逐字对表。
 var workspaceExpected = []struct{ name, dir string }{
 	{"@soforge/live-layout-shared", "packages/shared"},
-	{"@soforge/live-layout-gateway", "apps/gateway"},
 	{"@soforge/live-layout-overlay", "apps/live"},
 	{"@soforge/live-layout-console", "apps/console"},
 }

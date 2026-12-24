@@ -48,10 +48,6 @@ type cliPack struct {
 			Panic    int    `json:"panic"`
 			FuncMain int    `json:"funcMain"`
 		} `json:"go"`
-		TS struct {
-			File        string `json:"file"`
-			ProcessExit int    `json:"processExit"`
-		} `json:"ts"`
 	} `json:"entryLock"`
 }
 
@@ -287,8 +283,9 @@ func TestPackCLIFailurePayloadKeys(t *testing.T) {
 	}
 }
 
-// TestPackCLIEntryLock 锁「入口只退一次」：Go 入口 os.Exit 一次、无 panic、唯一 main；
-// TS 入口（apps/gateway 保留一轮复审，§9.7g）源码不出现 process.exit(。
+// TestPackCLIEntryLock 锁「入口只退一次」：Go 入口 os.Exit 一次、无 panic、唯一 main。
+// 契约件旧形制另有 ts 一臂（TS 入口源码不出现 process.exit(）；apps/gateway 随 DEC-89 退役后
+// 运行路径上只剩 Go 一枚入口，本测试改为断「entryLock 只准有 go 一臂」，防止第二份入口真相长回来。
 func TestPackCLIEntryLock(t *testing.T) {
 	p := readCLIPack(t)
 	repoRoot := filepath.Join("..", "..")
@@ -306,11 +303,27 @@ func TestPackCLIEntryLock(t *testing.T) {
 	if got := len(regexp.MustCompile(`(?m)^func main\(\)`).FindAllStringIndex(goText, -1)); got != p.EntryLock.Go.FuncMain {
 		t.Errorf("Go 入口 func main 条数 = %d，契约件 %d", got, p.EntryLock.Go.FuncMain)
 	}
-	tsSrc, err := os.ReadFile(filepath.Join(repoRoot, p.EntryLock.TS.File))
-	if err != nil {
-		t.Fatalf("读 TS 入口 %s 失败：%v", p.EntryLock.TS.File, err)
+	// 反空臂：entryLock 只准有 go 一臂。TS 树已退役，契约件里再长出第二个入口面就是第二份真相。
+	raw, rawErr := os.ReadFile(filepath.Join("..", "..", "contract", "gateway-v1.json"))
+	if rawErr != nil {
+		t.Fatalf("读契约件失败：%v", rawErr)
 	}
-	if got := strings.Count(string(tsSrc), "process.exit("); got != p.EntryLock.TS.ProcessExit {
-		t.Errorf("TS 入口 process.exit( 次数 = %d，契约件 %d", got, p.EntryLock.TS.ProcessExit)
+	var shaped struct {
+		CLI struct {
+			EntryLock map[string]json.RawMessage `json:"entryLock"`
+		} `json:"cli"`
+	}
+	if err := json.Unmarshal(raw, &shaped); err != nil {
+		t.Fatalf("契约件 cli 族解析失败：%v", err)
+	}
+	if len(shaped.CLI.EntryLock) != 1 {
+		names := []string{}
+		for k := range shaped.CLI.EntryLock {
+			names = append(names, k)
+		}
+		t.Errorf("entryLock 只该有 go 一臂，实得 %v", names)
+	}
+	if _, hasGo := shaped.CLI.EntryLock["go"]; !hasGo {
+		t.Error("entryLock 丢了 go 臂")
 	}
 }

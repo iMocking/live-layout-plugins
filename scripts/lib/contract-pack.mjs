@@ -10,10 +10,11 @@
  *    这些的单一来源在 `packages/shared`，规格 §6.1 说它「随 switch-3 一起活下来」，
  *    所以在生成器里现算是安全的一侧，也是 §6.5 臂 2 能让 `gen:check` 变红的机理。
  * ② **落表**（本文件里的字面表）：transport / persist / redact / cli / stub 的网关侧常量与
- *    行为向量。它们今天只存在于 `apps/gateway/src`，而 switch-3 要物理删掉那棵树——
- *    让生成器去 `import("dist/gateway/index.js")` 等于把 oracle 建在要被删的那一侧上，
- *    切换批一到就整块失效。所以这里按现盘读数落表，两侧各自跑实现来对账：
- *    TS 漂移 → `contract-pack` 红，Go 漂移 → `go test` 红，两边同错 → 文件与实现的差还在，
+ *    行为向量。这批读数当初只在 `apps/gateway/src` 现算得到（那棵树自 DEC-89 的 switch-4
+ *    退役批已删，运行路径上的实现只剩 Go 一枚），落表而不是 `import("dist/gateway/index.js")`
+ *    的理由也在此：把 oracle 建在会被删掉的那一侧上，切换批一到就整块失效。所以这里是
+ *    **按切换前现盘读数冻结的靶**，对账臂随之换边：
+ *    契约件漂移 → `contract-pack` 红，Go 漂移 → `go test` 红，两边同错 → 文件与实现的差还在，
  *    由 §6.3 的第三条臂（`gen:check` 比字节）与人工评审兜住。
  *
  * 夹具卫生（§6.2 末）：本件在 `source` 扫描面里，裸的 6–10 位数字撞 `room-id-literal`、
@@ -685,13 +686,16 @@ function launchersFamily() {
 /* ------------------------------------------------------------------ *
  * ⑦ transport（§3.1 / §3.5：路径、HTTP 拒绝形制、心跳-载荷-关闭码、Origin 三规则、日志形状）
  *
- * 这一族今天在两侧都**没有可现算的单源**（TS 在 `apps/gateway/src`，Go 在 `internal/transport`），
- * 所以按现盘读数落表；两侧各自跑实现来对账。`/status` 的键序是运维面逐字节可见的东西，
- * 一并落表（TS 与 Go 两侧现读同序，落在这里就成了锁）。
+ * 这一族落表时两侧都没有可现算的单源（TS 在 `apps/gateway/src`、Go 在 `internal/transport`），
+ * 于是按当时的现盘读数落表；TS 那侧随 DEC-89 的 switch-4 退役批删除后，对账只剩 Go 一枚
+ * （`internal/contract/contract_pack_test.go` 拿件内层名表比 `logging.LogLayers`）。
+ * `/status` 的键序是运维面逐字节可见的东西，
+ * 一并落表（当时两侧现读同序，落在这里就成了锁）。
  * ------------------------------------------------------------------ */
 
-/* 12 枚日志层名（现读 apps/gateway/src/logging.ts 的 LogLayer 联合，顺序 = 声明序）。
- * 落表而不是在生成器里提取：那个文件 switch-3 要删，提取谓词会连带失效；
+/* 12 枚日志层名（退役前现读 apps/gateway/src/logging.ts 的 LogLayer 联合，顺序 = 声明序；
+ * 现役同名表在 internal/logging.LogLayers，由 internal/transport 与 cmd/lh-gateway 的 pack_test 钉住）。
+ * 落表而不是在生成器里提取：那个 TS 文件随包删除，提取谓词会连带失效；
  * 对账交给 test/contract-pack.test.mjs 的文本臂（两侧同口径读那张联合）。
  */
 export const LOG_LAYERS = [
@@ -1352,7 +1356,7 @@ const CLI_FLAGS = [
   { name: "--json", kind: "bool", note: "状态模式改出脱敏 JSON" },
 ];
 
-/** 配置态（现读 apps/gateway/src/bootstrap.ts 的 BootstrapState 联合，三枚） */
+/** 配置态（退役前现读 apps/gateway/src/bootstrap.ts 的 BootstrapState 联合，三枚；现役同名三态在 internal/runtimecfg.State） */
 const BOOTSTRAP_STATES = ["ready", "unconfigured", "invalid"];
 
 /** 不带 --serve 的状态文本（逐字，runner 抄的就是这几行；issue 行按条重复） */
@@ -1400,14 +1404,9 @@ function cliFamily() {
       note: "失败只出这一份 JSON，不得再打启动横幅（否则 runner 误判成功）",
     },
     exitCodes: { status: 0, serveFailure: 1 },
-    /** 「入口只退一次」的源码锁（REQ-27）：两侧各自的形制 */
+    /** 「入口只退一次」的源码锁（REQ-27）：TS 网关退役后运行路径上只剩 Go 一枚入口（DEC-89） */
     entryLock: {
       go: { file: "cmd/lh-gateway/main.go", osExit: 1, panic: 0, funcMain: 1 },
-      ts: {
-        file: "apps/gateway/src/main.ts",
-        processExit: 0,
-        note: "TS 侧按返回码退，入口源码不出现 process.exit(",
-      },
     },
     noEmitContractFlagNote:
       "入口不许新增 --emit-contract 一类旗标：那是第二份对外契约面，契约件走 npm run gen 的只读面",

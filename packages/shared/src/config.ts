@@ -5,7 +5,7 @@
  * 要点：
  * - 配置文件里只有房间标识的**引用名**，真值在 `config/config.local.yaml` 的 `secrets` 段（REQ-1 / REQ-27）；
  * - 校验失败必须给出**字段级错误名**（`path`），不是整坨报错（DEC-22 的代价项）；
- * - 缺文件不是错误，进入「未配置」态（REQ-27），由 apps/gateway 的 loader 表达。
+ * - 缺文件不是错误，进入「未配置」态（REQ-27），由网关侧装载器 `internal/runtimecfg/bootstrap.go` 表达。
  */
 import { SOURCE_KINDS, type SourceKind, type ViewKind } from "./common.js";
 import { DEFAULT_GIFT_COIN } from "./events.js";

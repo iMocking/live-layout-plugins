@@ -4535,11 +4535,6 @@
         "osExit": 1,
         "panic": 0,
         "funcMain": 1
-      },
-      "ts": {
-        "file": "apps/gateway/src/main.ts",
-        "processExit": 0,
-        "note": "TS 侧按返回码退，入口源码不出现 process.exit("
       }
     },
     "noEmitContractFlagNote": "入口不许新增 --emit-contract 一类旗标：那是第二份对外契约面，契约件走 npm run gen 的只读面"

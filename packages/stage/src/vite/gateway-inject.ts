@@ -7,11 +7,12 @@
  * `apps/live/test/link.test.mjs` 那条「overlay 运行面不含写死的开发端口常量」扫的是
  * `src/` 剥注释后的字面，本文件在 `src/` 之外，且端口取自共享表。
  *
- * 注入的是**完整地址**（含 `/ws`），与网关横幅 `ws:` 那一格逐字节同形制（`server.ts:811` 的
- * `bound.wsUrl` 已含路径）：用户照横幅抄进直播姬浏览器源的串，和页面自己拿去建连的串，必须是同一个。
+ * 注入的是**完整地址**（含 `/ws`），与网关横幅 `ws:` 那一格逐字节同形制（`internal/transport/server.go`
+ * 的 `Bound.WSUrl` 已含路径）：用户照横幅抄进直播姬浏览器源的串，和页面自己拿去建连的串，必须是同一个。
  * `/ws` 词尾与 `src/link/endpoint.ts` 的 `WS_PATH` 同值（那边运行期补全，这里配置期写全），
- * 漂移由 `apps/live/test/gateway-inject.test.mjs` 那条「注入位与运行期解析闭环」按源文本
- * 对表机检（三处字面：`apps/gateway/src/server.ts` 的 `WS_PATH` ↔ `endpoint.ts` ↔ 本文件）。
+ * 漂移由 `packages/stage/test/gateway-inject.test.mjs` 那条「注入位与运行期解析闭环」按源文本
+ * 对表机检（四处字面：Go 的 `internal/transport/ws.go` `WSPath` ↔ 契约件 `transport.paths.ws`
+ * ↔ `endpoint.ts` ↔ 本文件；自 DEC-89 起网关侧真相只有 Go 一份）。
  *
  * 优先级不在这里定：注入位是**默认值**，运维手写的 `?gw=` 在 `resolveGatewayUrl` 里压过它。
  */
@@ -20,10 +21,10 @@ import { DEFAULT_PORTS, gatewayWsUrl } from "@soforge/live-layout-shared";
 /** 注入位的全局名：与 `src/link/endpoint.ts` 的 `declare global` 同名，改名要两处一起改 */
 export const GATEWAY_GLOBAL = "__LH_GATEWAY__";
 
-/** 端口覆盖的通道：`npm run dev -- --gateway-port <n>` 由 `scripts/dev.mjs` 转发到这个环境变量 */
+/** 端口覆盖的通道：`npm run dev -- --gateway-port <n>` 由 `cmd/lh-dev` 转发到这个环境变量（键名经契约件 `launchers.envKeys` 对账） */
 export const GATEWAY_PORT_ENV = "LH_GATEWAY_PORT";
 
-/** 网关 WebSocket 路径（与 `apps/gateway/src/server.ts` 的 `WS_PATH` 同值，理由见文件头） */
+/** 网关 WebSocket 路径（与 `internal/transport/ws.go` 的 `WSPath` 同值，理由见文件头） */
 export const GATEWAY_WS_PATH = "/ws";
 
 /**

@@ -262,7 +262,8 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
    *
    * 可达性要点名（别把这条读成远端可调）：走网关那条链时值恒为区间内整数——
    * `packages/shared/src/config.ts` 把 `feed.opsBuffer` 声明成 `kind:"integer"` 且带 min/max，
-   * 非法值在校验期就被拒、`apps/gateway/src/bootstrap.ts` 拿到坏配置会丢整份；
+   * 非法值在校验期就被拒（`internal/contract/config.go` 的 `ValidateOverlayConfig`），
+   * 装载进 `invalid` 态时整份配置都不生效（`internal/runtimecfg/bootstrap.go`）；
    * 所以 `clamped:true` 实际只在伪造 / 第三方实现的快照里可达，这一层是纵深防御，
    * 但既然界面会念它，念的就必须是配置真写过的数（取整只发生在生效上界一侧）。
    *

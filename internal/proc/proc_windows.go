@@ -1,6 +1,6 @@
 //go:build windows
 
-// Windows 侧的系统调用（对应 scripts/lib/proc.mjs 的 IS_WIN 分支）
+// Windows 侧的系统调用（承接退役前 scripts/lib/proc.mjs 的 IS_WIN 分支）
 //
 // 三条实测过的形制：
 //  1. 端口归属只能问 `netstat -ano -p TCP` 的 LISTENING 行——Go 的 bind 试探给不出「谁占着」。

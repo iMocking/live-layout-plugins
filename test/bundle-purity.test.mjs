@@ -312,11 +312,13 @@ test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥�
  *
  * 覆盖边界（现读，别把这条审计读成「产物面都扫到了」）：本审计只扫根 `dist/live` 的**非 vendor**
  * 产物（`vendor-*.js` 是第三方运行时，按手写源码推导的形制谓词量进去全是噪声，见 `isVendorChunk`）。
- * AC-A-01 要求
- * 的产物面有**三处**（另有 `dist/gateway`、`packages/shared/dist` 原地未搬），那两面今日未接进来——
- * 接的时候要把 `.map` 摘出去：2026-12-16 现读同一套谓词跑 `dist/gateway` 64 件 / `packages/shared/dist`
+ * AC-A-01 要求的产物面不止本审计这一面。**现态（DEC-89 退役批后）**：三族值形制审计只接了 `dist/live`
+ * 的非 vendor 面；`packages/shared/dist` 与 `dist/console` 两面仍未接入（console 侧只有
+ * `test/onair-purity.test.mjs` 的页面字面下限臂，不是值形制审计）。`dist/gateway` 原本也算一面，
+ * 但 TS 网关退役后那里只剩四枚 Go 可执行文件，形制谓词对二进制无意义。
+ * 历史读数（2026-12-16，TS 产物仍在盘上时）：同一套谓词跑 `dist/gateway` 64 件 / `packages/shared/dist`
  * 60 件都是 0 命中，但那 60 件里有 30 份 source map，其 `mappings` 是长串 base64 VLQ，字符类与
- * `high-entropy-token` 重叠（形制上迟早会误报）。本文件扫的 overlay 产物 `sourcemap: false`，没有这一维。
+ * `high-entropy-token` 重叠（形制上迟早会误报）。本文件扫的 live 产物 `sourcemap: false`，没有这一维。
  */
 const VALUE_SHAPE_RULE_IDS = ["room-id-literal", "secret-shaped-literal", "high-entropy-token"];
 

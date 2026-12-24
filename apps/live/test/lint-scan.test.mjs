@@ -124,8 +124,9 @@ function animHitsInText(text) {
 }
 /**
  * 常驻循环：**同样取共享规则表里的那一条**（browser-resident-loop，2026-12-15 并表）。
- * 它过去是本文件唯一一份「本地私有清单」，理由是仓库级禁令会把 apps/gateway 的 Node 心跳
- * 判成假红；现在仓库扫描按 **browser 档**（apps/live/src/**、apps/console/src/** 与 packages/stage/src/**，P3 起含 console）分面，网关不在射程内，
+ * 它过去是本文件唯一一份「本地私有清单」，理由是仓库级禁令会把 TS 网关的 Node 心跳
+ * 判成假红（`apps/gateway` 已随 DEC-89 的 switch-4 退役批删除，运行期心跳现在活在 Go 侧）；
+ * 现在仓库扫描按 **browser 档**（apps/live/src/**、apps/console/src/** 与 packages/stage/src/**，P3 起含 console）分面，网关不在射程内，
  * 于是谓词回到共享表，本文件只负责把同一谓词跑在 implFiles() 这个**更宽**的面上
  * （入口清单按上面 entryHtmlNames() 从 vite 的 input 派生），不再维护第二份清单。
  */

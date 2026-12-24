@@ -76,7 +76,7 @@ export const NON_OVERLAY_EVENT_TYPES = [
  * 四个字段就是 REQ-15 列的四件事：时间 / 环节名 / 备注 / 完成态。`time` 收成 `HH:MM`
  * （`RUNDOWN_TIME_PATTERN`），因为「按当前时间高亮进行中」要求它**能与当前时间比对**；
  * 把可解析性留到界面侧，手改进程里写下的 `24:00` / `7:30` 就只在渲染那一刻才炸。
- * 校验点在网关写盘侧（`apps/gateway/src/persist.ts` 的 `normalizeItems`）：整帧拒绝并给独立
+ * 校验点在网关写盘侧（`internal/persist/rundown.go` 的 `normalizeItems`）：整帧拒绝并给独立
  * 原因码 `time-format`，既不静默丢条目、也不就地纠正。代价按实登记：一份被手改成非 `HH:MM`
  * 的在盘文件会整体按「不可用」服务（读侧同一条 `invalid` 通路），而不是跳过那一条。
  */

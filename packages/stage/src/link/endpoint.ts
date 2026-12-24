@@ -21,7 +21,7 @@
  */
 import { LOOPBACK_HOST } from "@soforge/live-layout-shared";
 
-/** 网关的 WebSocket 路径（与 `apps/gateway/src/server.ts` 的 `WS_PATH` 同值；那边是服务端定义，这里是客户端拼接） */
+/** 网关的 WebSocket 路径（与 `internal/transport/ws.go` 的 `WSPath` 同值；那边是服务端定义，这里是客户端拼接，漂移由 `packages/stage/test/gateway-inject.test.mjs` 的 D2 按源文本对表） */
 export const WS_PATH = "/ws";
 
 /** 查询参数名：`?gw=…`。刻意不用 `mode` / `view` / `surface` / `ops` 这几个键名——它们是同页切换开关的禁形（DEC-2 / DEC-44） */

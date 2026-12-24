@@ -37,7 +37,7 @@ import { browserSocket, type SocketFactory, type SocketLike } from "./transport.
  */
 export const LINK_BACKOFF_MS: readonly number[] = Object.freeze([300, 900, 2400, 4800, 9600]);
 
-/** 网关同视图替换旧连接时用的 close reason（见 `apps/gateway/src/hub.ts` 的 `enforceViewBudget`） */
+/** 网关同视图替换旧连接时用的 close reason（见 `internal/hub/hub.go` 的 `enforceViewBudget`） */
 export const REPLACED_CLOSE_REASON = "replaced-by-new-view-connection";
 
 /**

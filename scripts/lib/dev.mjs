@@ -1,18 +1,20 @@
 /**
- * 一键启动 / 收尾的纯函数面（docs/03 T-4.4 · AC-A-02 / AC-A-56）
+ * dev 旗标与入口清单的纯函数投影面（docs/03 T-4.4 · AC-A-02 / AC-A-56）
  *
- * 为什么把逻辑抽到这里而不是写进 scripts/dev.mjs：`dev` 要占端口、起两条常驻进程，
- * 用例里直接跑它就成了环境项（端口被占时只能跳过去，跳过的那条等于没有闸门）。
- * 本文件里的函数**不需要任何进程**就能判，所以「转发形制对不对、横幅串从哪来」
- * 这两类判据能进常规用例（见 test/dev-entrypoint.test.mjs）。
+ * 角色更新（DEC-89 的 switch-4 退役批）：`scripts/dev.mjs` / `stop.mjs` / `doctor.mjs` 已删，
+ * 运行路径上的一键启动是 Go `cmd/lh-dev`。本文件**不在运行路径上**，只剩两个构建期用途——
+ * 契约件生成器按它派生 dev 旗标 / 入口 / 账本 / 指纹族（`scripts/lib/contract-pack.mjs`），
+ * Node 侧对账套件按它复核契约件与两份 vite 配置同源（`test/dev-entrypoint.test.mjs`、
+ * `test/contract-pack.test.mjs`）。之所以留在这里而不是并进生成器：这些函数**不需要任何进程**
+ * 就能判，端口被占时不会退化成跳过的闸门（旧runner 时代同一理由）。
  *
  * 单一来源纪律（T-4.4 明文要求「不得各写一份」）：
  *  - 端口与主机：`packages/shared/src/ports.ts` 的 `DEFAULT_PORTS` / `LOOPBACK_HOST`
  *    （本文件**不出现任何端口字面量**，由用例 `dev 脚本面无裸端口常量` 锁住）；
  *  - 入口清单：`apps/live/vite.config.ts` 与 `apps/console/vite.config.ts` 的 `input` 表 +
  *    `apps/console/src/routes.tsx` 的页面路由（DEC-86：两枚 vite 共用一套启动器）；
- *  - 网关地址串：子进程自己那行横幅（`serveBanner()` 的产物），本文件只做**逐字搬运**，
- *    绝不自己拼 `/ws` —— 三处出口拼法不同，见 docs/02 §10 与 AC-A-56 第 ② 步。
+ *  - 网关地址串：子进程自己那行横幅（Go `cmd/lh-gateway` 的 `ServeBanner()` 产物），本文件只做
+ *    **逐字搬运**，绝不自己拼 `/ws` —— 三处出口拼法不同，见 docs/02 §10 与 AC-A-56 第 ② 步。
  */
 import { tmpdir } from "node:os";
 import { DEFAULT_PORTS } from "@soforge/live-layout-shared";
@@ -43,7 +45,7 @@ export class DevUsageError extends Error {
  *  1. **裸位置参数**（含 `-- 5174` 这种「只给个端口号」）——旧缺陷就是它被 vite 当成 root，
  *     于是换端口静默失败；这里直接拒并给正确写法。
  *  2. 未知旗标 / 带值旗标缺值（`--port` 后面没有数）。
- *  3. `--host`：dev 只按共享端口表绑环回（DEC-18），要换绑法请直接用 `node dist/gateway/main.js`。
+ *  3. `--host`：dev 只按共享端口表绑环回（DEC-18），要换绑法请直接用 `dist/gateway/lh-gateway`。
  */
 export function splitArgs(argv) {
   const out = {
@@ -66,7 +68,7 @@ export function splitArgs(argv) {
     if (a === "--host" || a.startsWith("--host=")) {
       throw new DevUsageError(
         "dev 不接受 --host：只按 LOOPBACK_HOST 绑环回（docs/02 DEC-18）；" +
-          "要换绑法请直接跑 node dist/gateway/main.js --serve --host <地址>",
+          "要换绑法请直接跑 dist/gateway/lh-gateway --serve --host <地址>",
       );
     }
     if (BOOL_FLAGS.has(a)) {
@@ -313,7 +315,7 @@ export function pidFingerprint(kind) {
 
 /**
  * 指纹比对必须**分隔符无关**：Windows 的 CommandLine 回的是反斜杠路径
- * （`D:\repo\dist\gateway\main.js`），账本里的指纹是正斜杠字面。不归一，`stop` 会把
+ * （`D:\repo\dist\gateway\lh-gateway.exe`），账本里的指纹是正斜杠字面。不归一，`stop` 会把
  * 自己刚起的网关判成「别人的进程」而拒绝收尾——这条是本批实跑臂第一次就撞上的缺陷。
  */
 export function commandMatchesFingerprint(command, fingerprint) {

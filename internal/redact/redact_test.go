@@ -163,3 +163,41 @@ func TestAuditLinesCountsOnlyShape(t *testing.T) {
 		t.Error("含房间号形制的行被判为干净")
 	}
 }
+
+// TestRedactValueKeepsCallerObject 锁「按键名脱敏是深拷贝」：日志层不得就地改写调用方传进来的对象。
+// 判据迁自退役前的 apps/gateway/test/gateway-redact.test.mjs（DEC-89 的 switch-4 退役批）——
+// 那条在 TS 侧只有名字对得上、Go 侧此前无任何非改写断言。这不是装饰：hub 的状态端点与日志
+// 投影吃的是同一份对象，一旦有人为省内存把 RedactValue 改成就地 Set，运行期状态会被脱敏层污染。
+func TestRedactValueKeepsCallerObject(t *testing.T) {
+	fields := contract.ObjectOf(
+		"access_key", contract.Str(secretValue),
+		"list", contract.Array(contract.ObjectValue(contract.ObjectOf("token", contract.Str(secretValue)))),
+		"roomId", contract.Str(roomID),
+		"reasonCode", contract.Str("rev-conflict"),
+	)
+	input := contract.ObjectValue(fields)
+	before := contract.Encode(input)
+
+	out := RedactValue(input, 0)
+
+	if got := contract.Encode(input); got != before {
+		t.Errorf("入参被就地改写：\n改前 %s\n改后 %s", before, got)
+	}
+	text := contract.Encode(out)
+	if strings.Contains(text, secretValue) || strings.Contains(text, roomID) {
+		t.Errorf("产物仍带出凭据 / 房间号：%s", text)
+	}
+	// JSON 编码里掩码值带引号，谓词按「键名":"set(len=」断，不写 TruncateScrubbed 那套文本形制
+	if !strings.Contains(text, `"access_key":"set(len=`) || !strings.Contains(text, `"token":"set(len=`) {
+		t.Errorf("敏感键未掩成 set(len=N) 形制：%s", text)
+	}
+	if !strings.Contains(text, "rev-conflict") {
+		t.Errorf("原因码被误屏蔽：%s", text)
+	}
+
+	// 尺子对照臂：就地改一次对象，编码必须变——否则上面的「改前 == 改后」是恒真比较（空断言）。
+	fields.Set("access_key", contract.Str("mutated-in-place"))
+	if contract.Encode(input) == before {
+		t.Fatal("对照臂失效：改写入参后编码仍不变，上面的非改写断言量不出任何东西")
+	}
+}

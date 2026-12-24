@@ -8,8 +8,8 @@
  *     注入位、`/status` 三处给出不同地址——用户照横幅填却连不上页面连的那台。
  *
  * 判据分三面：纯函数（配置期形制）／接线对账（钩子、契约件 `launchers.envKeys` 与 Go 启动器）／
- * 产物面（各入口真带上）。接线面自 switch-3 起不再读 `scripts/dev.mjs`——那枚 `.mjs` 只保留一个
- * 评审周期、已不在运行路径上，读它会得到「静默绿」（§9.6 项 2 点名的假绿）。转发通道改由
+ * 产物面（各入口真带上）。接线面自 switch-3 起不再读 `scripts/dev.mjs`——那枚 `.mjs` 已随 DEC-89 的
+ * switch-4 退役批删除、此前也已不在运行路径上，读它会得到「静默绿」（§9.6 项 2 点名的假绿）。转发通道改由
  * 「契约件 env 键名 ↔ `internal/contract.GatewayPortEnv` ↔ `lh-dev` 传给 vite 的 env」对账，
  * 运行期证据由 `cmd/lh-dev` 的 `TestDevHappyPathWritesLedgerAndCopyArea` 承担（断 vite env 含
  * `LH_GATEWAY_PORT=<gatewayPort>`）；网关路径三值对账改为「Go 常量 ↔ 契约件 ↔ 注入位 ↔ 运行时」。

@@ -417,7 +417,9 @@ test("端口三值对账：ports.ts ↔ 契约件 ports 族 ↔ internal/contrac
 test("dev 脚本面无裸端口常量", () => {
   const map = pack.ports.defaults;
   const BARE = (value) => new RegExp(`(^|[^\\w.])${value}([^\\w.]|$)`);
-  const targets = ["scripts/lib/dev.mjs", "scripts/dev.mjs"];
+  // DEC-89 退役批：旧 `scripts/dev.mjs` 随包一起删，Node 侧只剩这两件仍在 dev 脚本面上；
+  // 默认端口的单一来源在 Go 侧由上面的 cmd/ + internal/ 扫描臂守（internal/contract/ports.go）。
+  const targets = ["scripts/lib/dev.mjs", "scripts/run-go.mjs"];
   for (const rel of targets) {
     const raw = runnerText(rel);
     assert.ok(raw.length > 0, `${rel} 读不到内容`);

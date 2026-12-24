@@ -9,7 +9,8 @@
  * （只有落点字符串与产物内容两族用例，它们都不读配置源文件）。
  *
  * switch-3 起 gateway 产物由 Go 构建产出（`scripts/build-go.mjs` 的 `go build -o`），
- * 旧 TS 网关的 `apps/gateway/tsconfig.json` 不再参与 `npm run build`——所以第二条用例
+ * 旧 TS 网关整棵 `apps/gateway` 已随 DEC-89 的 switch-4 退役批删除（此前它也不再参与 `npm run build`）——
+ * 所以第二条用例
  * 改断 Go 侧落点形制：`-o` 目标只能来自唯一持有者 `scripts/lib/go.mjs` 的 `goArtifactPath()`，
  * 且对四枚启动器 × 两平台解析后都等于 `<仓库根>/dist/gateway/<name>`；`build-go.mjs` 代码里
  * `"-o"` 恰好一处、仓库根字面 `dist/gateway` 零处（0 命中/多命中都报红，见下）。

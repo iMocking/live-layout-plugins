@@ -8,7 +8,7 @@
  *
  * 作用域档位（ScanScope）按「文件是什么」分，不按「文件在哪个 app」分：
  * `browser` 档指浏览器实现面（apps/live/src/**、packages/stage/src/**，见 scripts/lib/scan.mjs 的 isBrowserSurface），
- * Node 侧的 apps/gateway/** 不在该档内 —— 于是「常驻定时器」这类只该拦上屏面的禁令
+ * Node 侧的 `cmd/**` 与 `internal/**`（Go 网关）不在该档内 —— 于是「常驻定时器」这类只该拦上屏面的禁令
  * 不需要给任何目录写豁免名单。
  *
  * 扫描必须用 Node 读文件（Git Bash 的 sed/grep 会把 CRLF 当成 LF），
@@ -137,10 +137,13 @@ const RULE_SELF_EXEMPT: readonly string[] = [
  * 描述行里只要把「动效属性名」与「无限」凑在同一行，规则就会判自己违规 —— 于是它只能靠
  * 删掉自己的定义才过闸，等于不是规则（DEFECT 1 的复现）。口径同 CRLF_OR_BOM。
  *
- * **没有并入的一条**：定时器常驻循环（set 与 Interval 相邻拼出来的那个全局函数）。网关心跳在
- * apps/gateway/src/server.ts 里有两处合法用法，仓库级禁令会立刻假红。2026-12-15 的解法不是给
+ * **没有并入的一条**：定时器常驻循环（set 与 Interval 相邻拼出来的那个全局函数）。它当初没进仓库级
+ * 禁令的理由在退役前的 TS 网关——那侧心跳有两处合法用法，仓库级禁令会立刻假红；2026-12-15 的解法不是给
  * 网关加 exemptFiles 口子，而是给扫描面加 **browser** 档位（见 scripts/lib/scan.mjs 的 scopesOf）：
  * 该形态落在下面 browser-resident-loop 这条只作用于浏览器实现面的规则里，Node 侧天然不在射程内。
+ * DEC-89 的 switch-4 退役批删掉那棵树后，实现面（scripts、cmd、internal 与各包的 src）
+ * 现读零处该形态、网关常驻改成 Go 的 ticker（JS 谓词从不匹配），但**分档姿势不变**——这一族仍只由
+ * browser 档承担，不给任何目录写豁免名单。
  */
 const ANIM_WORD = ["anim", "ation"].join("");
 const SMIL_TAG = ["anima", "te"].join("");

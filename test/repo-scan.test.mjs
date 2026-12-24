@@ -537,7 +537,7 @@ test("var 回落色值闸门：形制变红、合法回落不误报，颜色豁�
   }
 });
 
-test("浏览器面常驻循环闸门：按档位生效，网关心跳靠分档排除而不是豁免名单", () => {
+test("浏览器面常驻循环闸门：按档位生效，Node 侧脚本靠分档排除而不是豁免名单", () => {
   const rule = SCAN_RULES.find((r) => r.id === LOOP_RULE);
   assert.ok(rule, `规则表里找不到 ${LOOP_RULE}`);
   assert.deepEqual(
@@ -560,7 +560,8 @@ test("浏览器面常驻循环闸门：按档位生效，网关心跳靠分档�
   assert.equal(isBrowserSurface("apps/console/src/legacy/ops/main.ts"), true);
   assert.equal(isBrowserSurface("apps/console/src/pages/OpsPage.tsx"), true);
   assert.equal(isBrowserSurface("packages/stage/src/hud/hud.css"), true);
-  assert.equal(isBrowserSurface("apps/gateway/src/server.ts"), false);
+  assert.equal(isBrowserSurface("scripts/lib/dev.mjs"), false);
+  assert.equal(isBrowserSurface("internal/transport/server.go"), false);
   assert.equal(isBrowserSurface("apps/live/test/lint-scan.test.mjs"), false);
   assert.equal(isBrowserSurface("apps/console/test/ops-entry.test.mjs"), false);
   assert.equal(isBrowserSurface("packages/stage/test/link.test.mjs"), false);
@@ -570,13 +571,21 @@ test("浏览器面常驻循环闸门：按档位生效，网关心跳靠分档�
     JSON.stringify(cssScopes),
   );
 
-  // (a) 现盘绿证：网关确实有两处真心跳，按它自己的作用域扫必须零命中这一条
-  const gwRel = "apps/gateway/src/server.ts";
-  const gw = readFileSync(join(REPO_ROOT, gwRel), "utf8");
+  // (a) Node 档不响：形制走**真实分档函数**（scopesOf + 构建期脚本路径），而不是读某个文件。
+  // 载体说明（DEC-89 switch-4 退役批）：这条旧形制读 `apps/gateway/src/server.ts` 的两处心跳，
+  // 断的是「Node 侧合法心跳不被浏览器面禁令误判」；TS 网关退役后运行期心跳活在 Go 侧
+  // （`internal/transport/server.go` 的 ticker），仓内 JS 面已无 `setInterval` 真载体，
+  // 因此保留机制臂（分档在挡、不是豁免名单在挡），撤掉那条已不成立的「现盘 ≥2 处」存在锚。
+  const nodeSideRel = "scripts/lib/dev.mjs";
   const timerWord = ["set", "Interval("].join("");
-  assert.ok(gw.split(timerWord).length - 1 >= 2, "网关心跳样本变了，这条对照臂已经失效");
+  const nodeTimers = `${timerWord}tick, 200);\n${timerWord}beat, 20000);\n`;
+  assert.equal(
+    nodeTimers.split(timerWord).length - 1,
+    2,
+    "对照臂自身的定时器形制没拼上，下面的零命中就成了空断言",
+  );
   assert.deepEqual(
-    scanText(gw, { scopes: scopesOf(gwRel, gw), file: gwRel }).filter(
+    scanText(nodeTimers, { scopes: scopesOf(nodeSideRel, nodeTimers), file: nodeSideRel }).filter(
       (h) => h.ruleId === LOOP_RULE,
     ),
     [],
