@@ -13,12 +13,11 @@ versionInPackage: false
 
 tracks:
   desktop:
-    # engine=collect 而非 go，两条理由都是硬的：
-    #   ① go 引擎在脚本里硬编 CGO_ENABLED=0，而托盘在 mac/Linux 侧必须 cgo（energye/systray）；
-    #   ② go 引擎把包体重压成 zip，但 desktop 轨的容器表只有 exe/msi/dmg/zip/AppImage —— 压出来的
-    #      字节会装进一个自称 .exe 的名字里，正是本范式反对的「名字说谎」形制。
-    # 所以上游由 scripts/build-go.mjs 出裸件（Windows 可交叉、mac/Linux 各自本机编），本轨只定位／
-    # 验形制／按范式改名／记账，绝不重打包。
+    # engine=collect 而非 go：go 引擎会把包体重压成 zip，而 desktop 轨的容器表只有
+    # exe/msi/dmg/zip/AppImage —— 压出来的字节会装进一个自称 .exe 的名字里，正是本范式反对的
+    # 「名字说谎」形制；单文件 exe 本身已是完整载荷。上游由 scripts/build-go.mjs 出裸件
+    # （CGO_ENABLED=0 成立：internal/tray 是纯 syscall，非 Windows 侧只有编译面 stub，见
+    # docs/design/single-binary-tray.md §5），本轨只定位／验形制／按范式改名／记账，绝不重打包。
     engine: collect
     targets:
       - os: windows
@@ -26,9 +25,10 @@ tracks:
         flavor: portable
         from: dist/gateway/lh-app.exe
     # 未在册档位（不是遗漏，是本轮给不出可信 from）：
-    #   macos / amd64 与 arm64 / portable → dmg 之外的 zip 容器，需 mac 本机 cgo 编译后补 from；
-    #   linux / amd64 / portable → AppImage，需 appimagetool 这类上游容器工具，本机没有；
+    #   macos / amd64 与 arm64 / portable → 二进制 CGO-free 就交叉编得出，缺的是托盘本身
+    #     （internal/tray 非 Windows 侧只返回 unsupported platform）与 mac 上的运行面取证；
+    #   linux / amd64 / portable → 同上，另外 AppImage 需要 appimagetool 这类上游容器工具，本机没有；
     #   windows / arm64 / portable → 本机交叉编得出二进制，但托盘那侧的 arm64 未验。
-    # 这三档在工具链与运行面取证到位前登记进来，只会让每轮打包都报一条静默 MISSING —— 按范式，
+    # 这三档在实现与运行面取证到位前登记进来，只会让每轮打包都报一条静默 MISSING —— 按范式，
     # 宁缺毋假。签核轮若要「三平台都出包」（docs/design/single-binary-tray.md §9 项 4），先补的是
-    # 工具链而不是这几行。
+    # 那两平台的托盘实现与真机取证，而不是这几行。

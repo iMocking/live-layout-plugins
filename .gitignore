@@ -3,6 +3,8 @@ node_modules/
 dist/
 # 打包暂存与反向臂仿件（scripts/release-pack.cjs 的 arms 落 build/rpack-arms/）
 build/
+# 内嵌前端的暂存面：由 npm run build:gateway 从 dist/live / dist/console 拷入，字节的主人是 vite
+internal/webfs/pack/
 *.tsbuildinfo
 .vite/
 coverage/

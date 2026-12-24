@@ -25,7 +25,9 @@ type Paths struct {
 	RundownFile     string
 }
 
-// Overrides 是可选覆写（无 CLI 开关能改配置目录，只有测试与 runner 注入）。
+// Overrides 是可选覆写。配置/数据目录**可以**由 CLI 旗标与 env 改（`--config-dir` /
+// `--data-dir`，见 internal/paths/launch.go 与 DEC-90），但那两层只在本包外面算好目录再填进来：
+// 本函数仍是文件名派生的唯一去处，覆写者不许在这里另拼一次 `config.local.yaml`。
 type Overrides struct {
 	RepoRoot        string
 	ConfigDir       string
@@ -46,11 +48,19 @@ func FileExists(p string) bool {
 }
 
 // FindRepoRoot 向上找带 workspaces 字段的 package.json —— 不依赖固定的相对深度。
+// 找不到时退三级（与 TS 侧同形制），这条兜底由 internal/paths 的测试锁着，不改。
 func FindRepoRoot(start string) string {
+	root, _ := FindRepoRootOr(start)
+	return root
+}
+
+// FindRepoRootOr 同 FindRepoRoot，但带一个「真找到了清单」的位：单文件发行件要靠它区分
+// 「在仓里跑」与「被拷到别处跑」（后者该用 exe 同目录的旁挂配置，而不是三级回退猜出来的根）。
+func FindRepoRootOr(start string) (string, bool) {
 	if start == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			return "."
+			return ".", false
 		}
 		start = wd
 	}
@@ -64,7 +74,7 @@ func FindRepoRoot(start string) string {
 			var parsed map[string]json.RawMessage
 			if json.Unmarshal(data, &parsed) == nil {
 				if raw, ok := parsed["workspaces"]; ok && !isFalsyJSON(raw) {
-					return dir
+					return dir, true
 				}
 			}
 		}
@@ -74,7 +84,7 @@ func FindRepoRoot(start string) string {
 		}
 		dir = parent
 	}
-	return filepath.Clean(filepath.Join(absOr(start), "..", "..", ".."))
+	return filepath.Clean(filepath.Join(absOr(start), "..", "..", "..")), false
 }
 
 // isFalsyJSON 判定 workspaces 字段是否为 JS 假值（`null` / `false` / 空串 / 0 / 缺字段）。

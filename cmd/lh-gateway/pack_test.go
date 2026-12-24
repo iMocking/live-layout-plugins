@@ -109,12 +109,14 @@ func TestPackCLIFlagsAndUnsetSemantics(t *testing.T) {
 	// 未给的带值旗标必须留 nil（否则 ?? 回落被吃掉）
 	empty := ParseServeFlags(nil)
 	axisNil := map[string]bool{
-		"--host":      empty.Host == nil,
-		"--port":      empty.Port == nil,
-		"--source":    empty.Source == nil,
-		"--seed":      empty.Seed == nil,
-		"--pace":      empty.PaceScale == nil,
-		"--heartbeat": empty.HeartbeatMs == nil,
+		"--host":       empty.Host == nil,
+		"--port":       empty.Port == nil,
+		"--source":     empty.Source == nil,
+		"--seed":       empty.Seed == nil,
+		"--pace":       empty.PaceScale == nil,
+		"--heartbeat":  empty.HeartbeatMs == nil,
+		"--config-dir": empty.ConfigDir == nil,
+		"--data-dir":   empty.DataDir == nil,
 	}
 	for _, name := range p.ValueFlags {
 		isNil, known := axisNil[name]
@@ -143,11 +145,18 @@ func TestPackCLIFlagsAndUnsetSemantics(t *testing.T) {
 		t.Errorf("--heartbeat 0 应与未给可区分：%v", flags.HeartbeatMs)
 	}
 	// 每枚带值旗标真的被读到（往实现里注一个坏字面会在这里响）
-	if flags := ParseServeFlags([]string{"--host", "h", "--port", "9", "--source", "stub", "--seed", "2", "--pace", "0.5", "--heartbeat", "7"}); flags.Host == nil || *flags.Host != "h" ||
+	if flags := ParseServeFlags([]string{"--host", "h", "--port", "9", "--source", "stub", "--seed", "2",
+		"--pace", "0.5", "--heartbeat", "7", "--config-dir", "c", "--data-dir", "d"}); flags.Host == nil || *flags.Host != "h" ||
 		flags.Port == nil || *flags.Port != 9 || flags.Source == nil || *flags.Source != "stub" ||
 		flags.Seed == nil || *flags.Seed != 2 || flags.PaceScale == nil || *flags.PaceScale != 0.5 ||
-		flags.HeartbeatMs == nil || *flags.HeartbeatMs != 7 {
+		flags.HeartbeatMs == nil || *flags.HeartbeatMs != 7 || flags.ConfigDir == nil || *flags.ConfigDir != "c" ||
+		flags.DataDir == nil || *flags.DataDir != "d" {
 		t.Errorf("带值旗标读数不全：%+v", flags)
+	}
+	// 空白值按未给（不是把 "" 或 "   " 当目录名）——单文件形态下这枚判错会让配置静默读不到
+	blank := ParseServeFlags([]string{"--config-dir", "   ", "--data-dir", ""})
+	if blank.ConfigDir != nil || blank.DataDir != nil {
+		t.Errorf("空白目录值应按未给：%+v", blank)
 	}
 }
 

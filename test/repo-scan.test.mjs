@@ -218,6 +218,65 @@ test("根 dist 落点判为产物：dist/live 与 dist/gateway 被 scanRepo 排�
   );
 });
 
+/* ------------------------------------------------------------------ *
+ * 1.6 内嵌前端的暂存面（2026-12-24 / DEC-90）：`internal/webfs/pack/**` 同判产物
+ *
+ * go:embed 只能吃模块内的目录，所以 dist/live / dist/console 的逐字节拷贝落在源码树里。
+ * 它是**第三棵产物树**，不是作者手写面——判成 source 会让四条负向闸门的唯一修法变成
+ * 「删掉本机产物」或「给闸门加豁免位」，两者都不可接受（见 scripts/lib/repo.mjs 的注释）。
+ * ------------------------------------------------------------------ */
+
+test("内嵌暂存面判为产物：pack/ 下的拷贝不进扫描面，同包的源码仍然进", () => {
+  // internal/webfs/pack/** 是 dist/live / dist/console 的逐字节拷贝（build-go.mjs 拷入、整目录
+  // gitignore）。按源码面扫它会顶红四道闸（2026-12-24 拷入后现读：房间号形制 358 处、高熵串 15 处、
+  // 常驻动画 2 处、硬编码色 131 处），而那些字节已由 dist/ 侧的纯净性断言负责——
+  // 同一段内容在这里也必须是「不报」。
+  assert.equal(isBuildOutput("internal/webfs/pack/live/index.html"), true);
+  assert.equal(isBuildOutput("internal/webfs/pack/console/assets/x.js"), true);
+  // 反向：排除只吃暂存子目录，包自己的源码与测试照旧进扫描面
+  assert.equal(isBuildOutput("internal/webfs/webfs.go"), false);
+  assert.equal(isBuildOutput("internal/webfs/pack_test.go"), false);
+
+  const root = tempDir("llp-embedpack-");
+  mkdirSync(join(root, "internal", "webfs", "pack", "live", "assets"), { recursive: true });
+  const room = `const stageNumber = ${FAKE_ROOM_ID};\n`;
+  writeFileSync(join(root, "internal", "webfs", "pack", "live", "index.html"), room, "utf8");
+  writeFileSync(join(root, "internal", "webfs", "pack", "live", "assets", "x.js"), room, "utf8");
+  writeFileSync(join(root, "internal", "webfs", "webfs.go"), room, "utf8");
+
+  const { findings, scanned, excluded } = scanRepo({ root });
+  assert.deepEqual(
+    [...excluded].sort(),
+    ["internal/webfs/pack/live/assets/x.js", "internal/webfs/pack/live/index.html"],
+    "暂存面的件要进 excluded（排除发生在扫描之前）",
+  );
+  assert.deepEqual(
+    scanned.map((f) => f.rel),
+    ["internal/webfs/webfs.go"],
+    "同目录的包源码必须仍被扫到，否则这条排除就成了整包豁免",
+  );
+  assert.deepEqual(
+    findings.map((h) => h.file),
+    ["internal/webfs/webfs.go"],
+    "同一段内容：暂存面不报、包源码报，才证明排除的边界正好是拷贝面",
+  );
+});
+
+/* ------------------------------------------------------------------ *
+ * 1.7 真实仓库面的自证：内嵌暂存面此刻在盘上时不得出现在 scanned 里
+ * ------------------------------------------------------------------ */
+
+test("真仓面自证：internal/webfs/pack 在盘时不进扫描面", () => {
+  const { scanned } = scanRepo();
+  const packed = scanned.filter((f) => f.rel.startsWith("internal/webfs/pack/"));
+  assert.deepEqual(packed, [], `暂存拷贝混进了源码面：${packed.map((f) => f.rel).slice(0, 4)}`);
+  // 对照臂：包源码在真仓面里确实被扫到（上一条的「不报」不能是「整包没被扫」）
+  assert.ok(
+    scanned.some((f) => f.rel === "internal/webfs/webfs.go"),
+    "真仓扫描面里没有 internal/webfs/webfs.go，说明对照臂是空的",
+  );
+});
+
 test("本机忽略文件不进扫描面：本地密钥 / 名单 / 数据 / 日志不误报", () => {
   const root = tempDir("llp-local-only-");
   mkdirSync(join(root, "config"), { recursive: true });

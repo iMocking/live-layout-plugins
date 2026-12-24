@@ -18,11 +18,43 @@ import { REPO_ROOT } from "./repo.mjs";
 /** Go 产物的落点目录（相对仓库根，正斜杠） */
 export const GO_OUTPUT_DIR = "dist/gateway";
 
-/** 本仓的四个入口（§9.2）；包路径 = `cmd/<name>` */
-export const GO_COMMANDS = ["lh-gateway", "lh-dev", "lh-stop", "lh-doctor"];
+/** 本仓的五个入口（§9.2 + docs/design/single-binary-tray.md §5 的第五枚）；包路径 = `cmd/<name>` */
+export const GO_COMMANDS = ["lh-gateway", "lh-dev", "lh-stop", "lh-doctor", "lh-app"];
 
-/** 四枚构建目标（switch-2 起四枚入口齐备；缺的 cmd 目录会在 build 阶段直接报错） */
+/**
+ * 内嵌前端的暂存面（docs/design/single-binary-tray.md §3.1 / §6）。
+ *
+ * `internal/webfs` 的 `//go:embed all:pack` 只能指模块内的目录，所以两棵 vite 产物要在这里
+ * 拷一份进 `pack/<kind>/`。整目录进 `.gitignore`：落盘件的主人始终是 vite，拷进来的字节不是入库面。
+ * 两棵树的源目录在这里列一次，`scripts/build-go.mjs` 与 Go 侧的 `webfs.PackDir` 都据它对表。
+ */
+export const WEBFS_PACK_DIR = "internal/webfs/pack";
+export const WEBFS_TREES = [
+  { kind: "live", from: "dist/live" },
+  { kind: "console", from: "dist/console" },
+];
+
+/** 全部入口都是构建目标（第五枚 `lh-app` 随单文件交付落地，docs/design/single-binary-tray.md §5） */
 export const GO_BUILD_TARGETS = [...GO_COMMANDS];
+
+/**
+ * 入口的**构建期链接开关**（唯一持有者）。
+ *
+ * `lh-app` 在 Windows 上要不弹控制台黑窗 ⇒ 链接期把 PE 子系统改成 GUI（`-H=windowsgui`）。
+ * 只有这一枚入口吃它：`lh-gateway` 的横幅是 runner 逐字抄的对外契约面，改成 GUI 子系统后
+ * stdout 没有读者，那条链会整体废掉（docs/design/single-binary-tray.md §5 的入口分工句）。
+ * `-H` 的取值形制是 PE 专用的，传给 linux/mac 链接器直接报错 ⇒ 按平台裁剪而不是无条件加。
+ *
+ * 调试走 console 态：`go run ./cmd/lh-app --config-dir config --data-dir data`（不经这张表，故不带
+ * windowsgui；两枚旗标是必需的——根发现锚在 exe 所在目录，而 `go run` 的 exe 落在 go-build 临时目录，
+ * 不带旗标就会在临时目录边上新建 config/，读不到仓里那份）。本表的开关只作用于发布构建。
+ */
+export const GO_LINK_FLAGS = { "lh-app": { win32: "-H=windowsgui" } };
+
+/** 该入口在该平台的 `-ldflags` 值；无开关给空串（调用方据此决定是否带这枚参数） */
+export function goLinkFlags(command, platform = process.platform) {
+  return GO_LINK_FLAGS[command]?.[platform] ?? "";
+}
 
 /** Windows 的可执行文件必须带 `.exe`，其它平台不带扩展名 */
 export function goBinaryName(command = "lh-gateway", platform = process.platform) {

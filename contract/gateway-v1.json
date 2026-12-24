@@ -2999,13 +2999,15 @@
       "lh-gateway",
       "lh-dev",
       "lh-stop",
-      "lh-doctor"
+      "lh-doctor",
+      "lh-app"
     ],
     "buildTargets": [
       "lh-gateway",
       "lh-dev",
       "lh-stop",
-      "lh-doctor"
+      "lh-doctor",
+      "lh-app"
     ],
     "outputDir": "dist/gateway",
     "platformSuffix": {
@@ -3017,16 +3019,23 @@
         "dist/gateway/lh-gateway.exe",
         "dist/gateway/lh-dev.exe",
         "dist/gateway/lh-stop.exe",
-        "dist/gateway/lh-doctor.exe"
+        "dist/gateway/lh-doctor.exe",
+        "dist/gateway/lh-app.exe"
       ],
       "posix": [
         "dist/gateway/lh-gateway",
         "dist/gateway/lh-dev",
         "dist/gateway/lh-stop",
-        "dist/gateway/lh-doctor"
+        "dist/gateway/lh-doctor",
+        "dist/gateway/lh-app"
       ]
     },
     "soleOwnerOfArtifactPath": "scripts/lib/go.mjs（唯一入口 node scripts/build-go.mjs）",
+    "linkFlags": {
+      "lh-app": {
+        "win32": "-H=windowsgui"
+      }
+    },
     "gatewayFlags": [
       "--serve",
       "--host",
@@ -3036,7 +3045,9 @@
       "--seed",
       "--pace",
       "--heartbeat",
-      "--json"
+      "--json",
+      "--config-dir",
+      "--data-dir"
     ],
     "devFlags": {
       "value": [
@@ -4442,16 +4453,28 @@
         "name": "--json",
         "kind": "bool",
         "note": "状态模式改出脱敏 JSON"
+      },
+      {
+        "name": "--config-dir",
+        "kind": "value",
+        "note": "配置目录覆写；旗标 > env > 仓根 > exe 旁挂，空白值按未给（DEC-90）"
+      },
+      {
+        "name": "--data-dir",
+        "kind": "value",
+        "note": "数据目录覆写；与 --config-dir 各按四层独立定，给了前者不会把后者带过去"
       }
     ],
-    "flagCount": 9,
+    "flagCount": 11,
     "valueFlags": [
       "--host",
       "--port",
       "--source",
       "--seed",
       "--pace",
-      "--heartbeat"
+      "--heartbeat",
+      "--config-dir",
+      "--data-dir"
     ],
     "boolFlags": [
       "--serve",

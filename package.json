@@ -10,7 +10,7 @@
   },
   "workspaces": ["apps/*", "packages/*"],
   "scripts": {
-    "build": "npm run build:shared && npm run build:gateway && npm run build:live && npm run build:console",
+    "build": "npm run build:shared && npm run build:live && npm run build:console && npm run build:gateway",
     "build:shared": "npm run build --workspace @soforge/live-layout-shared",
     "build:gateway": "node scripts/build-go.mjs",
     "build:go": "node scripts/build-go.mjs",

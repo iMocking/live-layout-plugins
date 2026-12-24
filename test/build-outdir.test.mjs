@@ -1,5 +1,5 @@
 /**
- * 构建产物落点的**形制**机检（评审 F-outDir，2026-12-16；switch-3 改判据来源）
+ * 构建产物落点的**形制**与 build 链**次序**机检（评审 F-outDir，2026-12-16；switch-3 改判据来源）
  *
  * 要防的事故：一次 `npm run build:live` 把整个仓库根 `dist/` 连锅端。vite 的
  * `emptyOutDir: true` 清的是 `outDir` 指向的那**一整棵**子树，所以 outDir 少写一段应用名
@@ -28,8 +28,13 @@
  * 「恰有一条」下限断言**主动报红**，不会静默放行。
  *
  * 结构刻意是「一个应用一条用例」：形制与清空杠杆成对都落在同一条里，这样只改 live 或只改
- * gateway 的注入各只翻红**一条**用例，红数能直接归因到被注入的那个应用。最后一条只读内存里
- * 现造的夹具、不碰仓库文件，所以两臂都不牵连它。
+ * gateway 的注入各只翻红**一条**用例，红数能直接归因到被注入的那个应用。
+ *
+ * 第三节断的是 build 链的**次序**而不是落点：DEC-90 的单文件形态把 `dist/live`、`dist/console`
+ * 拷进 `internal/webfs/pack/` 再 `go:embed`，而这次拷贝发生在 `build:gateway` 里，所以 gateway
+ * 排在前头 = exe 嵌着上一轮的前端字节，六道门全绿而界面是旧的（其余用例都只断各自产物自洽，
+ * 没有一道断先后）。判据依旧只读入库面（根 `package.json` 的 `scripts.build`），对照臂的旧链序
+ * 夹具在内存里现造，两臂都不写盘。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -167,8 +172,21 @@ test("gateway 的 -o 落点 = 仓库根 dist/gateway/<name>（go build 唯一 -o
   );
   assert.match(
     code,
-    /args:\s*\(command\)\s*=>\s*\["build",\s*"-o",\s*goArtifactPath\(command\),\s*`\.\/cmd\/\$\{command\}`\]/,
-    `${buildConfig} 的 -o 目标不再是 goArtifactPath(command)（唯一持有者 scripts/lib/go.mjs）`,
+    /\[\s*"build",\s*(?:\.\.\.\([^)]*\),\s*)?"-o",\s*goArtifactPath\(command\),\s*`\.\/cmd\/\$\{command\}`,?\s*\]/,
+    `${buildConfig} 的 go build 参数组不再是「"build" [-ldflags] "-o" goArtifactPath(command) ./cmd/<command>」：` +
+      "-o 目标必须由 goArtifactPath(command) 给（唯一持有者 scripts/lib/go.mjs）",
+  );
+  // 构建期链接开关（Windows 的 lh-app 不弹黑窗）同样只允许一处声明，且取值必须来自那张表：
+  // 在 .mjs 里再写一枚 -H=windowsgui 字面，就等于让开关与平台裁剪各有两份真相。
+  assert.equal(
+    [...code.matchAll(/"-ldflags"/g)].length,
+    1,
+    `${buildConfig} 里 "-ldflags" 出现 ${[...code.matchAll(/"-ldflags"/g)].length} 处，应恰为一处`,
+  );
+  assert.match(
+    code,
+    /const\s+ldflags\s*=\s*goLinkFlags\(command\)/,
+    `${buildConfig} 的链接开关不再从 goLinkFlags(command) 取（唯一持有者 scripts/lib/go.mjs 的 GO_LINK_FLAGS）`,
   );
   assert.equal(
     code.includes("dist/gateway"),
@@ -273,4 +291,81 @@ test("提取谓词不吃解释性注释；无声明时按 0 条报红；清空�
     /恰有一条行首 outDir 声明/,
     "0 命中必须报红——否则 outDir 被改名或删掉后，这条闸门就成了恒真绿",
   );
+});
+
+/* ------------------------------------------------------------------ *
+ * 3. build 链的**次序**：gateway（嵌入拷贝）不得早于两枚 vite 构建
+ *
+ * 落点形制对了仍可能发错货：DEC-90 的单文件形态把 `dist/live`、`dist/console` 拷进
+ * `internal/webfs/pack/` 再 `go:embed`，拷贝发生在 `build:gateway` 里。谁在前就先编谁，
+ * gateway 在前就等于把**上一轮**的前端字节嵌进 exe——现场是「构建全绿、exe 双击能开、
+ * 界面还是旧版」，六道门没有一道会响（live-dist/contract-pack 都断各自产物自洽，不断先后）。
+ * 2026-12-24 实测旧链正是这个形制：shared → gateway → live → console。
+ * ------------------------------------------------------------------ */
+
+/** 从 scripts.build 的 `&&` 链里按出现序取出 `npm run <key>` 的键名 */
+function buildChain(script) {
+  return [...script.matchAll(/npm run ([A-Za-z0-9:_-]+)/g)].map((m) => m[1]);
+}
+
+/**
+ * 回传「嵌入了陈旧字节」的违例清单（空 = 次序无害）。
+ * 缺步也进清单：键被改名或从链里删掉时，这条闸门同样得响，不能把「没找到」当成「没违规」——
+ * 与上面 outDir 的「恰有一条」下限同一口径。
+ */
+function staleEmbedViolations(chain) {
+  const at = (key) => chain.indexOf(key);
+  const problems = [];
+  for (const key of ["build:live", "build:console"]) {
+    if (at(key) === -1) problems.push(`链里没有 ${key}`);
+  }
+  if (at("build:gateway") === -1) problems.push("链里没有 build:gateway");
+  if (problems.length > 0) return problems;
+  for (const key of ["build:live", "build:console"]) {
+    if (at(key) > at("build:gateway")) {
+      problems.push(`${key} 排在 build:gateway 之后（${at(key)} > ${at("build:gateway")}）`);
+    }
+  }
+  return problems;
+}
+
+test("build 链里 gateway 的嵌入拷贝必须晚于两枚 vite 构建", () => {
+  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
+  const chain = buildChain(pkg.scripts.build);
+  assert.ok(
+    chain.length >= 4,
+    `scripts.build 应是一串 npm run 链，实得 ${chain.join(" → ") || "空"}`,
+  );
+  assert.deepEqual(staleEmbedViolations(chain), [], `scripts.build = "${chain.join(" → ")}"`);
+  // 恰有一次：同一个键出现两遍说明链里有第二条落点真相（第二遍会把已拷进去的产物再改掉）
+  for (const key of ["build:gateway", "build:live", "build:console"]) {
+    assert.equal(
+      chain.filter((s) => s === key).length,
+      1,
+      `scripts.build 里 ${key} 应恰出现一次，实得 ${chain.filter((s) => s === key).length} 次`,
+    );
+  }
+
+  // 对照臂（内存夹具，不改 package.json）：旧链序必须翻红，否则上面那条深判是恒真绿
+  const legacy = ["build:shared", "build:gateway", "build:live", "build:console"];
+  assert.deepEqual(
+    staleEmbedViolations(legacy),
+    [
+      "build:live 排在 build:gateway 之后（2 > 1）",
+      "build:console 排在 build:gateway 之后（3 > 1）",
+    ],
+    "旧链序没翻红 ⇒ 这条闸门抓不到本次修掉的缺陷",
+  );
+  // 反方向的对照：同一批键只把 gateway 挪到最后必须转绿，证明红的是次序不是存在性
+  assert.deepEqual(
+    staleEmbedViolations(["build:shared", "build:console", "build:live", "build:gateway"]),
+    [],
+    "换序后仍报红 ⇒ 谓词与次序无关",
+  );
+  // 0 命中下限：键被改名（如换成 build:embed）时报的是「缺步」而不是静默放行
+  assert.deepEqual(staleEmbedViolations(["build:shared", "build:embed"]), [
+    "链里没有 build:live",
+    "链里没有 build:console",
+    "链里没有 build:gateway",
+  ]);
 });

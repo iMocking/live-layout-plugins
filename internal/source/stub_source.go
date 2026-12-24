@@ -236,6 +236,18 @@ type StubSource struct {
 	kind      string
 	available bool
 
+	// mu 护下面全部可变簿记（timers / consumed / emitted / metrics / status / 回调表 …）。
+	//
+	// 为什么必须有：RealScheduler 用 time.AfterFunc 投递，回调跑在 runtime 的定时器线程上；
+	// Start / Stop / Flush / 换种又来自 HTTP 处理线程。TS 时代两者同处一枚事件循环，永不交错，
+	// 移植后这层隐含前提没了——单文件形态的 auto-start 第一个撞上来：时间线首步 AtMs=0，
+	// 它的 delete 与登记循环的 write 同时命中 s.timers，`fatal error: concurrent map writes`
+	// 直接打死进程，且 recover 拦不住（那是 runtime throw，不是 panic）。
+	//
+	// 不变量：**持 mu 时绝不派发回调、绝不写日志（note）**。hub 的快照路径会反过来读源状态
+	// （hub.mu → source.mu），把派发关进锁里就是自锁。
+	mu sync.Mutex
+
 	opts        StubSourceOptions
 	scheduler   Scheduler
 	paceScale   float64
@@ -259,6 +271,17 @@ type StubSource struct {
 	status      *contract.Object
 	skipped     int
 	consumed    int
+}
+
+// timerSlot 是「一次登记」与「它的回调」之间的那点共享状态。
+//
+// 不能只在回调里 `delete(s.timers, handle)`：0ms 步骤可能在 handle 落位之前就投递，
+// 那时删的是不存在的键，登记随后又把真句柄写回去 ⇒ 幽灵驻留，PendingSteps 虚高、
+// 收尾时 ClearTimeout 打空。改成两向认领：谁先跑到锁内，谁就决定这一步归谁记。
+type timerSlot struct {
+	handle     int
+	registered bool
+	fired      bool
 }
 
 // NewStubSource 构造桩源（giftCoin / paceScale 缺省取契约默认值与 1）。
@@ -290,63 +313,112 @@ func NewStubSource(opts StubSourceOptions) *StubSource {
 	}
 }
 
-// Kind 是源种类。
+// Kind 是源种类（构造后不变，不取锁）。
 func (s *StubSource) Kind() string { return s.kind }
 
-// Available 报告通道是否可用（stub 恒真）。
+// Available 报告通道是否可用（stub 恒真，构造后不变）。
 func (s *StubSource) Available() bool { return s.available }
 
 // Running 报告是否在播。
-func (s *StubSource) Running() bool { return s.running }
+func (s *StubSource) Running() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running
+}
 
 // Seq 是源内单调序号。
-func (s *StubSource) Seq() int { return s.sourceSeq }
+func (s *StubSource) Seq() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sourceSeq
+}
 
 // SessionEndSeen 报告本场是否已走到 LIVE_END。
-func (s *StubSource) SessionEndSeen() bool { return s.sessionEnd }
+func (s *StubSource) SessionEndSeen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessionEnd
+}
 
 // SkippedSteps 是停源后被跳过的步骤数（「排空计数」）。
-func (s *StubSource) SkippedSteps() int { return s.skipped }
+func (s *StubSource) SkippedSteps() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.skipped
+}
 
 // EverStarted 报告是否至少成功启动过一次（「未配置」态与「启动失败」要能区分）。
-func (s *StubSource) EverStarted() bool { return s.everStarted }
+func (s *StubSource) EverStarted() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.everStarted
+}
 
 // GiftCoin 读当前阈值。
-func (s *StubSource) GiftCoin() float64 { return s.giftCoin }
+func (s *StubSource) GiftCoin() float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.giftCoin
+}
 
 // SetGiftCoin 热改阈值（下限 1、截断取整）。
 func (s *StubSource) SetGiftCoin(giftCoin float64) {
 	if giftCoin < 1 {
 		giftCoin = 1
 	}
-	s.giftCoin = math.Trunc(giftCoin)
+	giftCoin = math.Trunc(giftCoin)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.giftCoin = giftCoin
 }
 
 // SetEnhancer 热改 enhancer 开关：不改时间线，只改快照口径（REQ-19）。
-func (s *StubSource) SetEnhancer(enabled bool) { s.enhancerOn = enabled }
+func (s *StubSource) SetEnhancer(enabled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.enhancerOn = enabled
+}
 
 // CurrentTimeline 是当前时间线（未 Start 过时为 nil）。
-func (s *StubSource) CurrentTimeline() *Timeline { return s.timeline }
+func (s *StubSource) CurrentTimeline() *Timeline {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.timeline
+}
 
 // Emissions 是已发出的 envelope 副本。
 func (s *StubSource) Emissions() []Emission {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	out := make([]Emission, len(s.emitted))
 	copy(out, s.emitted)
 	return out
 }
 
 // LastStatus 是当前链路状态副本（网关侧扩展读口，见 sources.ts 的契约缺口注释）。
-func (s *StubSource) LastStatus() *contract.Object { return s.status.Clone() }
+func (s *StubSource) LastStatus() *contract.Object {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status.Clone()
+}
 
 // PendingSteps 是时间线里还没走的步骤数。
-func (s *StubSource) PendingSteps() int { return len(s.timers) }
+func (s *StubSource) PendingSteps() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.timers)
+}
 
 // OnEvent 注册事件回调，返回取消函数（按登记序移除，与 TS 的 Set 语义等价）。
 func (s *StubSource) OnEvent(h func(*contract.Object)) func() {
+	s.mu.Lock()
 	s.eventSeq++
 	id := s.eventSeq
 	s.eventH = append(s.eventH, handler{id: id, fn: h})
+	s.mu.Unlock()
 	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		kept := make([]handler, 0, len(s.eventH))
 		for _, item := range s.eventH {
 			if item.id == id {
@@ -360,10 +432,14 @@ func (s *StubSource) OnEvent(h func(*contract.Object)) func() {
 
 // OnStatus 注册链路状态回调，返回取消函数。
 func (s *StubSource) OnStatus(h func(*contract.Object)) func() {
+	s.mu.Lock()
 	s.statusSeq++
 	id := s.statusSeq
 	s.statusH = append(s.statusH, handler{id: id, fn: h})
+	s.mu.Unlock()
 	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		kept := make([]handler, 0, len(s.statusH))
 		for _, item := range s.statusH {
 			if item.id == id {
@@ -376,32 +452,51 @@ func (s *StubSource) OnStatus(h func(*contract.Object)) func() {
 }
 
 // Snapshot 产出 session.snapshot 用的 MetricMap（键序 = MetricKeys）。
+//
+// ctx.Now 在锁**外**取：它是网关注入的时钟接缝，将来可能落到带自己那把锁的读数面，
+// 把外部调用夹在 source.mu 里就等于新造一条锁序。
 func (s *StubSource) Snapshot() *contract.Object {
-	now := s.originTs
-	if s.ctx != nil && s.ctx.Now != nil {
-		now = s.ctx.Now()
+	s.mu.Lock()
+	originTs, enhancerOn, metrics := s.originTs, s.enhancerOn, s.metrics
+	clock := (*Context)(nil)
+	if s.ctx != nil {
+		clone := *s.ctx
+		clock = &clone
 	}
-	return s.metrics.MetricsView(now, s.enhancerOn)
+	s.mu.Unlock()
+	now := originTs
+	if clock != nil && clock.Now != nil {
+		now = clock.Now()
+	}
+	return metrics.MetricsView(now, enhancerOn)
 }
 
 // Start 启动（幂等：重复 start 视为重启，先收尾再排程，不抛）。
 func (s *StubSource) Start(ctx Context) {
-	if s.running {
+	if s.Running() {
 		s.Stop()
 	}
 	given := ctx
+
+	s.mu.Lock()
 	s.ctx = &given
 	s.enhancerOn = given.Enhancer.Enabled
-	s.SetGiftCoin(s.giftCoin)
+	// 原实现这里是 s.SetGiftCoin(s.giftCoin)：同一套夹紧 + 取整，但持锁时不可再调公开方法。
+	if s.giftCoin < 1 {
+		s.giftCoin = 1
+	}
+	s.giftCoin = math.Trunc(s.giftCoin)
 	s.timeline = BuildStubTimeline(given.Seed, s.giftCoin)
+	handles := make([]int, 0, len(s.timers))
 	for handle := range s.timers {
-		s.scheduler.ClearTimeout(handle)
+		handles = append(handles, handle)
 	}
 	s.timers = map[int]bool{}
-	s.originTs = 0
+	originTs := 0.0
 	if given.Now != nil {
-		s.originTs = given.Now()
+		originTs = given.Now()
 	}
+	s.originTs = originTs
 	s.sourceSeq = 0
 	s.emitted = nil
 	s.metrics = CreateMetricsState()
@@ -409,33 +504,53 @@ func (s *StubSource) Start(ctx Context) {
 	s.skipped = 0
 	s.running = true
 	s.everStarted = true
-	s.publishStatus(contract.ObjectOf(
+	status := contract.ObjectOf(
 		"kind", "stub", "state", "connected", "degraded", false,
 		"reasonCode", "stub-link-up",
 		"sinceTs", s.originTs, "lastEventTs", s.originTs,
-	))
-	s.schedule(s.timeline)
+	)
+	s.status = status
+	handlers := append([]handler(nil), s.statusH...)
+	timeline := s.timeline
+	s.mu.Unlock()
+
+	// 锁外两件事：取消旧定时器（调度器另有自己的锁）、派发回调（不变量见 mu 注释）。
+	for _, handle := range handles {
+		s.scheduler.ClearTimeout(handle)
+	}
+	for _, h := range handlers {
+		h.fn(status)
+	}
+	s.schedule(timeline)
 }
 
 // Stop 主动收尾（幂等）。正常关播后的收尾不算故障；中途停掉才是降级（DEC-12）。
 func (s *StubSource) Stop() {
-	left := s.PendingSteps()
+	s.mu.Lock()
+	left := len(s.timers)
+	handles := make([]int, 0, left)
 	for handle := range s.timers {
-		s.scheduler.ClearTimeout(handle)
+		handles = append(handles, handle)
 	}
 	s.timers = map[int]bool{}
+	// 时钟读数留在锁内：ctx.Now 是纯取值接缝（transport 注入的 time 读数），不会回读源状态，
+	// 与「回调/note 一律锁外」那条不变量不同轴——那条防的是 hub 反向拿 source.mu。
+	clock := s.ctx
+	originTs := s.originTs
 	if !s.running {
+		s.mu.Unlock()
+		for _, handle := range handles {
+			s.scheduler.ClearTimeout(handle)
+		}
 		return
 	}
 	s.running = false
 	if left > 0 {
 		s.skipped += left
 	}
-	now := 0.0
-	if s.ctx != nil && s.ctx.Now != nil {
-		now = s.ctx.Now()
-	} else {
-		now = s.originTs
+	now := originTs
+	if clock != nil && clock.Now != nil {
+		now = clock.Now()
 	}
 	status := contract.ObjectOf(
 		"kind", "stub",
@@ -447,7 +562,16 @@ func (s *StubSource) Stop() {
 	if s.metrics.HasLastEvent {
 		status.Set("lastEventTs", contract.Num(s.metrics.LastEventTs))
 	}
-	s.publishStatus(status)
+	s.status = status
+	handlers := append([]handler(nil), s.statusH...)
+	s.mu.Unlock()
+
+	for _, handle := range handles {
+		s.scheduler.ClearTimeout(handle)
+	}
+	for _, h := range handlers {
+		h.fn(status)
+	}
 }
 
 func reasonCodeOf(sessionEnded bool) string {
@@ -460,43 +584,88 @@ func reasonCodeOf(sessionEnded bool) string {
 // Flush 立即把剩余步骤全部走完（不等待）：测试与「一键演示整场」都靠它，
 // 且顺序与真实调度一致。
 func (s *StubSource) Flush() int {
+	s.mu.Lock()
 	if s.timeline == nil || !s.running {
+		s.mu.Unlock()
 		return 0
 	}
+	steps := s.timeline.Steps
+	s.mu.Unlock()
+
 	ran := 0
-	for _, step := range s.timeline.Steps[s.consumed:] {
+	for {
+		s.mu.Lock()
+		if !s.running || s.consumed >= len(steps) {
+			handles := make([]int, 0, len(s.timers))
+			for handle := range s.timers {
+				handles = append(handles, handle)
+			}
+			s.timers = map[int]bool{}
+			s.mu.Unlock()
+			for _, handle := range handles {
+				s.scheduler.ClearTimeout(handle)
+			}
+			return ran
+		}
+		step := steps[s.consumed]
 		s.consumed++
+		s.mu.Unlock()
+		// 逐步出锁：runStep 自己取锁，且要在锁外派发——整场持锁会让 hub 的快照路径自锁。
 		s.runStep(step)
 		ran++
 	}
-	for handle := range s.timers {
-		s.scheduler.ClearTimeout(handle)
-	}
-	s.timers = map[int]bool{}
-	return ran
 }
 
 func (s *StubSource) schedule(timeline *Timeline) {
+	s.mu.Lock()
 	s.consumed = 0
+	s.mu.Unlock()
 	for index, step := range timeline.Steps {
-		idx := index
-		st := step
-		var handle int
-		handle = s.scheduler.SetTimeout(func() {
-			delete(s.timers, handle)
-			if idx+1 > s.consumed {
-				s.consumed = idx + 1
-			}
-			s.runStep(st)
+		idx, st := index, step
+		slot := &timerSlot{}
+		handle := s.scheduler.SetTimeout(func() {
+			s.onScheduledStep(slot, idx, st)
 		}, float64(st.AtMs)*s.paceScale)
-		s.timers[handle] = true
+		s.mu.Lock()
+		if !slot.fired {
+			slot.handle = handle
+			slot.registered = true
+			s.timers[handle] = true
+		}
+		s.mu.Unlock()
 	}
 }
 
-func (s *StubSource) runStep(step Step) {
+// onScheduledStep 是定时器线程上的入口：簿记在锁内改完，派发留到锁外。
+func (s *StubSource) onScheduledStep(slot *timerSlot, idx int, st Step) {
+	s.mu.Lock()
+	slot.fired = true
+	if slot.registered {
+		delete(s.timers, slot.handle)
+	}
+	if idx+1 > s.consumed {
+		s.consumed = idx + 1
+	}
+	s.mu.Unlock()
+	s.runStep(st)
+}
+
+// stepDispatch 是一次步骤的状态迁移结果：字段已在锁内改完，剩下的派发都在锁外。
+type stepDispatch struct {
+	handlers []handler
+	payload  *contract.Object
+	role     string
+	note     *contract.Object
+	status   bool
+}
+
+// applyStep 在锁内走完一步的状态迁移；ok=false 表示源已停（只累加 skipped）。
+func (s *StubSource) applyStep(step Step) (stepDispatch, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if !s.running {
 		s.skipped++
-		return
+		return stepDispatch{}, false
 	}
 	at := s.originTs + float64(step.AtMs)
 	if step.Kind == "status" {
@@ -507,9 +676,14 @@ func (s *StubSource) runStep(step Step) {
 		} else {
 			status.Set("lastEventTs", contract.Num(at))
 		}
-		s.publishStatus(status)
-		s.note(step.Role, contract.ObjectOf("atMs", step.AtMs))
-		return
+		s.status = status
+		return stepDispatch{
+			handlers: append([]handler(nil), s.statusH...),
+			payload:  status,
+			role:     step.Role,
+			note:     contract.ObjectOf("atMs", step.AtMs),
+			status:   true,
+		}, true
 	}
 	s.sourceSeq++
 	envelope := contract.ToEnvelope(step.Message, float64(s.sourceSeq), at, s.kind)
@@ -518,30 +692,49 @@ func (s *StubSource) runStep(step Step) {
 		s.sessionEnd = true
 	}
 	s.emitted = append(s.emitted, Emission{AtMs: step.AtMs, Role: step.Role, Envelope: envelope})
-	s.note(step.Role, contract.ObjectOf("atMs", step.AtMs, "seq", s.sourceSeq))
-	handlers := make([]handler, len(s.eventH))
-	copy(handlers, s.eventH)
-	for _, h := range handlers {
-		h.fn(envelope)
-	}
+	return stepDispatch{
+		handlers: append([]handler(nil), s.eventH...),
+		payload:  envelope,
+		role:     step.Role,
+		note:     contract.ObjectOf("atMs", step.AtMs, "seq", s.sourceSeq),
+	}, true
 }
 
-func (s *StubSource) publishStatus(status *contract.Object) {
-	s.status = status
-	handlers := make([]handler, len(s.statusH))
-	copy(handlers, s.statusH)
-	for _, h := range handlers {
-		h.fn(status)
+func (s *StubSource) runStep(step Step) {
+	d, ok := s.applyStep(step)
+	if !ok {
+		return
+	}
+	// 两个分支的先后照旧：状态步先回调后记日志，事件步先记日志后回调。
+	if d.status {
+		for _, h := range d.handlers {
+			h.fn(d.payload)
+		}
+		s.note(d.role, d.note)
+		return
+	}
+	s.note(d.role, d.note)
+	for _, h := range d.handlers {
+		h.fn(d.payload)
 	}
 }
 
 // Metrics 暴露状态（hub 的 lastEventTs 与快照重算要用）。
-func (s *StubSource) Metrics() *MetricsState { return s.metrics }
+//
+// 返回的是指针，Start 会整枚换掉它：跨线程长期持有者应改走 Snapshot()。
+func (s *StubSource) Metrics() *MetricsState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.metrics
+}
 
 // ScriptedEvents 只用于断言：本场次时间线的事件投影（未 Start 过时为空）。
 func (s *StubSource) ScriptedEvents() []*contract.Object {
-	if s.timeline == nil {
+	s.mu.Lock()
+	timeline := s.timeline
+	s.mu.Unlock()
+	if timeline == nil {
 		return []*contract.Object{}
 	}
-	return s.timeline.TimelineEvents()
+	return timeline.TimelineEvents()
 }

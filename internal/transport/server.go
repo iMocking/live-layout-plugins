@@ -6,7 +6,7 @@
 //  2. **只绑环回**：listen 之前过 EvaluateBind；HTTP 与 upgrade 两处各再查一次对端地址（AC-A-23）。
 //  3. **出口只有一份事实**：事件由 Hub 同一份环形缓冲广播，overlay / ops 的差异只在渲染层（REQ-25）。
 //
-// 依赖方向：transport → { hub, contract, runtimecfg, persist, logging, paths, source }。
+// 依赖方向：transport → { hub, contract, runtimecfg, persist, logging, paths, source, webfs }。
 // `transport → source` 是 TS 组合根自带的一条（`new SourceRegistry` 就在 server.ts 里），且沿
 // cmd → transport → hub → source 单向向下，不构成环（规格 §1.2 的 transport 清单漏列这一条）。
 package transport
@@ -36,6 +36,7 @@ import (
 	"github.com/iMocking/live-layout-plugins/internal/persist"
 	"github.com/iMocking/live-layout-plugins/internal/runtimecfg"
 	"github.com/iMocking/live-layout-plugins/internal/source"
+	"github.com/iMocking/live-layout-plugins/internal/webfs"
 )
 
 // 启动失败的三枚原因码（对应 TS 的 StartFailureCode 联合）。
@@ -84,6 +85,9 @@ type Options struct {
 	// EventSink / EventQuery 是落库注入面（默认 nil = disabled，不加载驱动、不建目录）。
 	EventSink  EventSink
 	EventQuery EventQuery
+	// Bundle 是内嵌前端产物面（默认 nil = 不发静态页）。四枚既有入口都不注入，
+	// 因此 `/` 的横幅、404 正文与 KnownPaths() 逐字节不变；只有 cmd/lh-app 传真产物树。
+	Bundle *webfs.Bundle
 }
 
 // StartFailure 是启动失败的可读结果（不是异常）。
@@ -119,6 +123,7 @@ type Server struct {
 	hub       *hub.Hub
 	sink      EventSink
 	query     EventQuery
+	bundle    *webfs.Bundle
 
 	mu sync.Mutex
 	// configWriteMu 串行化三条本机配置读改写路径（AppendFilterLine / SaveTheme / SaveStorage）：
@@ -220,6 +225,7 @@ func Start(o Options) (*Server, *StartFailure) {
 		servedPort:  decision.Port,
 		sink:        o.EventSink,
 		query:       o.EventQuery,
+		bundle:      o.Bundle,
 		done:        make(chan struct{}),
 	}
 	if s.query == nil && s.sink != nil {
@@ -1197,11 +1203,11 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "/", "/index.html":
 		src := s.currentSource()
+		wsLine := s.wsURL()
 		s.mu.Lock()
-		wsLine := s.bound.WSUrl
 		statusLine := s.bound.StatusUrl
 		s.mu.Unlock()
-		s.writeText(w, 200, strings.Join([]string{
+		lines := []string{
 			"live-layout gateway · 运行中",
 			"  ws: " + wsLine,
 			"  status: " + statusLine,
@@ -1209,14 +1215,31 @@ func (s *Server) handleHTTP(w http.ResponseWriter, r *http.Request) {
 				valueText(src.LastStatus().Get("state")),
 			"  connections: " + strconv.Itoa(s.Connections()),
 			"  " + LoopbackOnlyNote,
-			"",
-		}, "\n"))
+		}
+		// 内嵌前端在位时把入口地址列出来（单文件双击后用户唯一能看到的导航）。
+		// bundle 为 nil 的入口不增这两行，横幅逐字节不变。
+		if s.bundle != nil {
+			origin := s.staticOrigin()
+			for _, kind := range webfs.Kinds() {
+				lines = append(lines, "  "+kind+": "+origin+"/"+kind+"/")
+			}
+		}
+		s.writeText(w, 200, strings.Join(append(lines, ""), "\n"))
 		return
 	}
-	s.writeJSON(w, 404, contract.ObjectOf(
-		"ok", false, "error", "not-found", "message", "未知路径 "+url,
+	if s.serveStatic(w, r, url) {
+		return
+	}
+	notFound := []any{
+		"ok", false, "error", "not-found", "message", "未知路径 " + url,
 		"known", stringsValue(KnownPaths()),
-	))
+	}
+	// static 键只在静态面在场时出现：KnownPaths() 是契约件对账面（transport.http.notFoundKnown），
+	// 四枚不发静态页的入口不能宣称自己认得 /live/。
+	if s.bundle != nil {
+		notFound = append(notFound, "static", stringsValue(StaticPrefixes()))
+	}
+	s.writeJSON(w, 404, contract.ObjectOf(notFound...))
 }
 
 func availabilityWord(available bool) string {

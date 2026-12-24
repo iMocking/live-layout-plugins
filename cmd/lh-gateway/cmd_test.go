@@ -219,6 +219,15 @@ func TestRunStatusCLIJSONIsRedactedAndParses(t *testing.T) {
 	}
 }
 
+func mustAbs(t *testing.T, p string) string {
+	t.Helper()
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		t.Fatalf("Abs(%q) 失败：%v", p, err)
+	}
+	return filepath.Clean(abs)
+}
+
 func TestServeBannerKeyedLinesAndNoDoubleWSPath(t *testing.T) {
 	bound := transport.Bound{
 		Host: "127.0.0.1", Port: 5310,
@@ -308,6 +317,54 @@ func TestServeOptionsCarryFlagsAndPaths(t *testing.T) {
 	}
 	if got.Paths == nil || got.Bootstrap == nil {
 		t.Error("paths / bootstrap 必须随 Options 下传（服务侧要落盘与回显状态）")
+	}
+}
+
+func TestResolveDirsCarriesDirectoryFlags(t *testing.T) {
+	// 旗标必须在装载之前抵达解析层：否则 --config-dir 只改得动横幅、改不动读哪份配置。
+	// lookup 显式给空表，避免本机恰好设了 LH_CONFIG_DIR 时把「未给」那一臂读成 env。
+	emptyEnv := func(string) string { return "" }
+	flags := ParseServeFlags([]string{"--config-dir", "side-cfg", "--data-dir", "side-data"})
+	loaded, dirs := resolveDirs(flags, "", emptyEnv)
+	if dirs.ConfigFrom != paths.FromFlag || dirs.DataFrom != paths.FromFlag {
+		t.Errorf("出处应为 flag / flag，实得 %s / %s", dirs.ConfigFrom, dirs.DataFrom)
+	}
+	wantCfg := mustAbs(t, "side-cfg")
+	wantData := mustAbs(t, "side-data")
+	if filepath.Clean(loaded.ConfigDir) != filepath.Clean(wantCfg) ||
+		filepath.Clean(loaded.DataDir) != filepath.Clean(wantData) {
+		t.Errorf("目录没落进 Paths：%q / %q（应为 %q / %q）",
+			loaded.ConfigDir, loaded.DataDir, wantCfg, wantData)
+	}
+	// 文件名派生仍走唯一那条路（不是入口自己拼的）
+	if loaded.ConfigBaseFile != filepath.Join(loaded.ConfigDir, contract.ConfigBaseFileName) {
+		t.Errorf("ConfigBaseFile 没落在覆写目录下：%q", loaded.ConfigBaseFile)
+	}
+	// 反证：未给旗标时不硬造一个 flag 出处（仓内跑 ⇒ repo）
+	plain, plainDirs := resolveDirs(ParseServeFlags(nil), "", emptyEnv)
+	if plainDirs.ConfigFrom != paths.FromRepo || plain.ConfigDir != filepath.Join(plainDirs.Root, "config") {
+		t.Errorf("仓内无旗标时应按 repo 读仓库目录：%+v / %q", plainDirs, plain.ConfigDir)
+	}
+}
+
+// TestResolveDirsSideCarWhenDetached 是单文件形态的那条默认路：exe 被拷出仓库后
+// （CWD 向上再没有带 workspaces 的清单）配置与数据都落 exe 同目录，而不是三级回退猜的祖先。
+func TestResolveDirsSideCarWhenDetached(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a", "b")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("建目录失败：%v", err)
+	}
+	t.Chdir(dir)
+	if _, found := paths.FindRepoRootOr(""); found {
+		t.Fatal("夹具本该在仓库之外，FindRepoRootOr 仍认出了根")
+	}
+	exe := filepath.Join(t.TempDir(), "lh-gateway")
+	_, dirs := resolveDirs(ParseServeFlags(nil), exe, func(string) string { return "" })
+	if dirs.ConfigFrom != paths.FromSideCar || dirs.DataFrom != paths.FromSideCar {
+		t.Errorf("仓外应落旁挂目录，实得 %s / %s", dirs.ConfigFrom, dirs.DataFrom)
+	}
+	if dirs.ConfigDir != filepath.Join(exe, "config") || dirs.DataDir != filepath.Join(exe, "data") {
+		t.Errorf("旁挂目录不符：%q / %q", dirs.ConfigDir, dirs.DataDir)
 	}
 }
 

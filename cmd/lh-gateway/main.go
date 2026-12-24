@@ -7,6 +7,9 @@
 // 绑定只能来自 `config.transport.gateway` 或 `--host/--port`，且必须是环回地址：
 // 拒绝非环回绑定发生在 listen 之前（DEC-18 / AC-A-23），判定在 transport 层。
 //
+// 配置与数据目录走 `--config-dir` / `--data-dir`（或同名 env），优先级都交给 internal/paths
+// 的那一条链（DEC-90）：本入口在仓内跑时仍落仓根的 config/ 与 data/，与切换前逐字同值。
+//
 // 旗标解析刻意不用 `flag` 包：现盘 TS 是「取后一个值 + 未知旗标忽略 + 非数字退化为未给」，
 // 换成标准库的严格解析会把 `--port abc` 变成一条错误输出（对外行为差异）。
 package main
@@ -40,6 +43,8 @@ type ServeFlags struct {
 	Source      *string
 	PaceScale   *float64
 	JSON        bool
+	ConfigDir   *string
+	DataDir     *string
 }
 
 // after 对应 TS 的 `after(argv, flag)`：取该旗标后面的那枚参数（没有则空）。
@@ -124,7 +129,21 @@ func parseString(argv []string, name string) *string {
 	return &raw
 }
 
-// ParseServeFlags 解析九枚旗标（`--source` 只认三枚合法值，其它按未给处理）。
+// parseDir 取目录旗标：首尾空白剥掉，全空白按未给处理（把 "   " 当目录名的表现是
+// 「配置突然读不到」，比报错更难查）。绝对化与 Clean 交给 paths 层，这里只做「给没给」。
+func parseDir(argv []string, name string) *string {
+	raw := parseString(argv, name)
+	if raw == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*raw)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
+// ParseServeFlags 解析十一枚旗标（`--source` 只认三枚合法值，其它按未给处理）。
 func ParseServeFlags(argv []string) ServeFlags {
 	flags := ServeFlags{
 		Host:        parseString(argv, "--host"),
@@ -135,6 +154,8 @@ func ParseServeFlags(argv []string) ServeFlags {
 		Source:      parseString(argv, "--source"),
 		PaceScale:   parseNumber(argv, "--pace"),
 		JSON:        has(argv, "--json"),
+		ConfigDir:   parseDir(argv, "--config-dir"),
+		DataDir:     parseDir(argv, "--data-dir"),
 	}
 	if flags.Source != nil && !contract.ContainsAny(contract.SourceKinds, *flags.Source) {
 		flags.Source = nil
@@ -145,14 +166,26 @@ func ParseServeFlags(argv []string) ServeFlags {
 // deps 是入口的可注入面：装载与起服务都是接缝，测试不占端口也能验失败分支的退出码。
 type deps struct {
 	paths     paths.Paths
+	dirs      paths.LaunchDirs
 	bootstrap runtimecfg.Bootstrap
 	start     func(transport.Options) (*transport.Server, *transport.StartFailure)
 }
 
-func realDeps() deps {
-	loaded := paths.GatewayPaths(paths.Overrides{})
+// resolveDirs 是入口的目录解析接缝：旗标读数交给 paths 层（旗标 > env > 仓根 > exe 旁挂，
+// 见 internal/paths/launch.go）。exeDir / lookup 可注入，用例不必依赖 exe 的真实位置。
+func resolveDirs(flags ServeFlags, exeDir string, lookup func(string) string) (paths.Paths, paths.LaunchDirs) {
+	return paths.LauncherPaths(
+		paths.LaunchFlags{ConfigDir: flags.ConfigDir, DataDir: flags.DataDir}, exeDir, lookup)
+}
+
+// realDeps 装配真进程用的依赖。目录解析带 argv：`--config-dir` / `--data-dir` 必须在装载
+// 之前生效，否则旗标只改得动横幅改不动读哪份配置。在仓内跑时 dirs 落仓根，读数与
+// 原先的 GatewayPaths(Overrides{}) 逐字同值。
+func realDeps(argv []string) deps {
+	loaded, dirs := resolveDirs(ParseServeFlags(argv), paths.ExeDir(), nil)
 	return deps{
 		paths:     loaded,
+		dirs:      dirs,
 		bootstrap: runtimecfg.LoadBootstrap(loaded),
 		start:     transport.Start,
 	}
@@ -294,5 +327,6 @@ func writeLine(out io.Writer, line string) {
 // main 是**唯一**一处退出（TS 侧同款机检：入口不得出现 `process.exit(`；
 // Go 等价物 = `os.Exit` 只在 main 里出现一次，由 cmd_test.go 锁住）。
 func main() {
-	os.Exit(run(realDeps(), os.Args[1:], os.Stdout))
+	argv := os.Args[1:]
+	os.Exit(run(realDeps(argv), argv, os.Stdout))
 }

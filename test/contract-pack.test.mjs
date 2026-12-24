@@ -52,6 +52,7 @@ import { CONTRACT_FAMILIES, CONTRACT_REL } from "../scripts/lib/contract-pack.mj
 import {
   GO_BUILD_TARGETS,
   GO_COMMANDS,
+  GO_LINK_FLAGS,
   GO_OUTPUT_DIR,
   goArtifactRel,
   goBinaryName,
@@ -488,11 +489,36 @@ function checkLaunchers(p) {
   eq(p.launchers.names, [...GO_COMMANDS], "GO_COMMANDS（scripts/lib/go.mjs 唯一持有者）");
   assert.equal(
     p.launchers.names.length,
-    4,
-    `GO_COMMANDS 应为四枚启动器，实得 ${p.launchers.names.join(",")}`,
+    5,
+    `GO_COMMANDS 应为五枚启动器，实得 ${p.launchers.names.join(",")}`,
   );
+  assert.ok(p.launchers.names.includes("lh-app"), "第五枚桌面入口不在名单里");
   eq(p.launchers.buildTargets, [...GO_BUILD_TARGETS], "GO_BUILD_TARGETS");
-  eq(p.launchers.buildTargets, p.launchers.names, "build 目标即四枚启动器（switch-2 起齐备）");
+  eq(
+    p.launchers.buildTargets,
+    p.launchers.names,
+    "build 目标即五枚启动器（lh-app 随单文件交付入列）",
+  );
+  eq(
+    p.launchers.linkFlags,
+    Object.fromEntries(
+      GO_COMMANDS.filter((c) => GO_LINK_FLAGS[c]).map((c) => [c, { ...GO_LINK_FLAGS[c] }]),
+    ),
+    "GO_LINK_FLAGS（scripts/lib/go.mjs 唯一持有者）",
+  );
+  // 反向：GUI 子系统开关只许落在 lh-app 上。lh-gateway 的横幅是 runner 逐字抄的对外契约面，
+  // 一旦它也吃 -H=windowsgui，stdout 就没有读者——这条不是风格问题，是那条链的存活问题。
+  assert.equal(p.launchers.linkFlags["lh-gateway"], undefined, "lh-gateway 被挂上了构建期链接开关");
+  assert.equal(
+    p.launchers.linkFlags["lh-app"]?.win32,
+    "-H=windowsgui",
+    "lh-app 的 Windows 档没挂 -H=windowsgui（弹黑窗那条形态没落）",
+  );
+  assert.equal(
+    p.launchers.linkFlags["lh-app"]?.linux,
+    undefined,
+    "-H 是 PE 专用取值，给 linux 链接器会直接报错",
+  );
   eq(p.launchers.outputDir, GO_OUTPUT_DIR, "GO_OUTPUT_DIR 产物目录单源");
   eq(
     p.launchers.platformSuffix,

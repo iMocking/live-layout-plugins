@@ -1,6 +1,9 @@
 # 产物与第三方内容不做格式化判定
 node_modules/
 dist/
+# 内嵌前端的暂存面：dist/live / dist/console 的逐字节拷贝（npm run build:gateway 拷入），
+# 文件的主人仍然是 vite；prettier 折行会让这份拷贝与源树不再同字节。
+internal/webfs/pack/
 coverage/
 *.tsbuildinfo
 

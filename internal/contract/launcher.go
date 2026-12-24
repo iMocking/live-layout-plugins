@@ -8,3 +8,14 @@ package contract
 
 // GatewayPortEnv 是 dev → vite 的网关端口转发键名（对应契约件 launchers.envKeys.gatewayPort）。
 const GatewayPortEnv = "LH_GATEWAY_PORT"
+
+// ConfigDirEnv / DataDirEnv 是发行件形态覆写两枚目录的环境变量名
+// （对应契约件 launchers.envKeys.configDir / dataDir）。
+//
+// 有了旗标为什么还要这两枚：服务账户、计划任务、以及同一个 exe 并跑两实例时，改命令行要动
+// 快捷方式或 unit 文件，改 env 只要动一处；两条路的优先级写在 `paths.ResolveLaunchDirs` 里
+// （旗标 > env > 仓库根 > exe 旁挂）。
+const (
+	ConfigDirEnv = "LH_CONFIG_DIR"
+	DataDirEnv   = "LH_DATA_DIR"
+)

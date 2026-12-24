@@ -29,13 +29,21 @@ export const SKIP_FILES = new Set(["package-lock.json", "go.sum"]);
  *   - `apps/<app>/dist/**`    （旧落点，保留是为了防「谁把 outDir 改回去」时静默漏扫，不是豁免）
  *   - `packages/<pkg>/dist/**`（shared 的编译产物，原地不动：exports 目标不能写 `../`）
  *   - `node_modules/**`       （已在 SKIP_DIRS 中，遍历阶段就跳，这里保留同样的语义）
- * 三条都是**排除**，加一条不减一条；判定函数 `isBuildOutput` 未改。
+ *   - `internal/webfs/pack/**`（内嵌前端的暂存面：`dist/live` / `dist/console` 的**逐字节拷贝**，
+ *     由 `node scripts/build-go.mjs` 拷入、整目录 gitignore。字节的主人始终是 vite，扫它等于
+ *     把已排除的两棵产物树再扫一遍——2026-12-24 现读：拷入后按源码面扫会得到房间号形制 358 处、
+ *     高熵串 15 处、常驻动画 2 处、硬编码色 131 处，全是产物的既有形状，不是可修复的作者意图。
+ *     该面的纯净性仍由 test/bundle-purity.test.mjs 读 `dist/` 原树把关，暂存面与源树的件数对账
+ *     在 build-go.mjs 里（`packFileCount` vs `sourceFileCount`）。包自身的源码 `internal/webfs/*.go`
+ *     不在此列，照旧进扫描面。）
+ * 四条都是**排除**，加一条不减一条；判定函数 `isBuildOutput` 未改。
  */
 const BUILD_OUTPUT_PATTERNS = [
   /^apps\/[^/]+\/dist\//,
   /^packages\/[^/]+\/dist\//,
   /^dist\//,
   /^node_modules\//,
+  /^internal\/webfs\/pack\//,
 ];
 
 /** rel 为相对仓库根的正斜杠路径 */

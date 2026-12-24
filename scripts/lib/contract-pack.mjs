@@ -37,6 +37,7 @@ import { scanText, scopesOf } from "./scan.mjs";
 import {
   GO_BUILD_TARGETS,
   GO_COMMANDS,
+  GO_LINK_FLAGS,
   GO_OUTPUT_DIR,
   goArtifactRel,
   goBinaryName,
@@ -556,6 +557,17 @@ function launchersFamily() {
       posix: GO_COMMANDS.map((c) => goArtifactRel(c, GO_OUTPUT_DIR, "posix")),
     },
     soleOwnerOfArtifactPath: "scripts/lib/go.mjs（唯一入口 node scripts/build-go.mjs）",
+    /**
+     * 构建期链接开关（现读 GO_LINK_FLAGS，别处不再抄一份）。
+     * 这枚进契约件的理由不是「记录一下」：`lh-gateway` 的横幅是 runner 逐字抄的对外契约面，
+     * 谁把 `-H=windowsgui` 也加到它身上，stdout 就没有读者了——这条不变量只能靠表里没有它才咬得住。
+     */
+    linkFlags: Object.fromEntries(
+      GO_COMMANDS.filter((name) => GO_LINK_FLAGS[name]).map((name) => [
+        name,
+        { ...GO_LINK_FLAGS[name] },
+      ]),
+    ),
     gatewayFlags: [
       "--serve",
       "--host",
@@ -566,6 +578,8 @@ function launchersFamily() {
       "--pace",
       "--heartbeat",
       "--json",
+      "--config-dir",
+      "--data-dir",
     ],
     devFlags: {
       value: ["--port", "--dev-port", "--gateway-port", "--console-port", "--source"],
@@ -1354,6 +1368,16 @@ const CLI_FLAGS = [
   { name: "--pace", kind: "value", note: "时间线倍速" },
   { name: "--heartbeat", kind: "value", note: "0 = 关心跳，与「未给」可区分（?? 语义）" },
   { name: "--json", kind: "bool", note: "状态模式改出脱敏 JSON" },
+  {
+    name: "--config-dir",
+    kind: "value",
+    note: "配置目录覆写；旗标 > env > 仓根 > exe 旁挂，空白值按未给（DEC-90）",
+  },
+  {
+    name: "--data-dir",
+    kind: "value",
+    note: "数据目录覆写；与 --config-dir 各按四层独立定，给了前者不会把后者带过去",
+  },
 ];
 
 /** 配置态（退役前现读 apps/gateway/src/bootstrap.ts 的 BootstrapState 联合，三枚；现役同名三态在 internal/runtimecfg.State） */
