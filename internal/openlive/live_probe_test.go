@@ -31,11 +31,6 @@ import (
 
 const startEndpoint = "https://live-open.biliapi.com/v2/app/start"
 
-// 签名层错误码：出现这些即说明请求没走到业务校验。
-// 六位数写成下划线分隔形制（同 internal/contract/jsonv.go:220 那条先例）：
-// `lint:repo` 的 room-id-literal 只认「6~10 位裸数字」，错误码写得规整反而会被判成房间号。
-var signatureLayerCodes = map[int]bool{4002: true, 4003: true, 4005: true, 4006: true, 127_002: true}
-
 // readDevKeys 从被 gitignore 的本机配置里取密钥对（真值只在本机，REQ-27）。
 func readDevKeys(t *testing.T) (string, string) {
 	t.Helper()
