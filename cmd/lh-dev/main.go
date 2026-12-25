@@ -65,7 +65,7 @@ var usageLines = []string{
 	// 用法面还停在旧名单，正是 §9.7 项 i 记过的「能用但照 --help 抄不到」。
 	"  --only <" + strings.Join(launch.AppKinds, "|") + ">  只起一端 vite：live = 观众可见层（npm run dev:live），" +
 		"console = 控制台（npm run dev:console）；网关照旧，另加 --no-gateway 就是单端裸 vite",
-	"  --no-gateway        只起 live / console 两枚 vite dev server（修好转发后的 npm run dev:overlay 就是这个形制）",
+	"  --no-gateway        只起 live / console 两枚 vite dev server（npm run dev -- --no-gateway 就是这个形制）",
 	"  --help              本段",
 	"收尾：本终端 Ctrl-C，或另开终端 npm run stop。",
 	"不接受 --host 与裸位置参数：dev 只按 docs/02 §6 的端口表绑环回（DEC-18），且裸数字会被 vite 当成项目 root。",
@@ -450,7 +450,7 @@ func run(d deps, argv []string, out io.Writer) int {
 			tail := tailLines(g.text(), 8)
 			p.fail(fmt.Sprintf("网关在 %ds 内没打印横幅（pid=%d，exit=%s）", gatewayWaitMs/1000, g.pid, g.exitText()),
 				"其输出尾部：", tail,
-				"下一步：npm run doctor（端口与产物项现跑现取），或直接 npm run start:gateway 复现")
+				"下一步：npm run doctor（端口与产物项现跑现取），或直接 node scripts/run-go.mjs gateway --serve 复现")
 			return 1
 		}
 		p.log(fmt.Sprintf("· 网关已就绪：%s（横幅耗时 %.1fs，上限 %ds）", *banner.WS,
@@ -548,7 +548,7 @@ func run(d deps, argv []string, out io.Writer) int {
 		p.log("网关自带横幅原文（ws: / status: / logs: / source: 就是照抄区的出处）：")
 		p.log(strings.TrimRight(childText(children, launch.KindGateway), "\n"))
 	} else {
-		p.log("  · 网关未起（--no-gateway）：要事件流请另开终端跑 npm run start:gateway")
+		p.log("  · 网关未起（--no-gateway）：要事件流请另开终端跑 node scripts/run-go.mjs gateway --serve")
 	}
 	if len(configOrigins) > 0 {
 		if startLive {
@@ -581,7 +581,7 @@ func ensureGatewayArtifact(d deps, out io.Writer, gatewayBin string) error {
 	}
 	if !d.exists(gatewayBin) {
 		printer{out: out}.fail("build rc=0 但 "+rel(d.root, gatewayBin)+" 仍不在",
-			"下一步：查 build:go 的落点（scripts/lib/go.mjs 的 GO_BUILD_TARGETS）")
+			"下一步：查 build:gateway 的落点（scripts/lib/go.mjs 的 GO_BUILD_TARGETS）")
 		return os.ErrNotExist
 	}
 	return nil

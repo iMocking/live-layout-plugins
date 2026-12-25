@@ -112,7 +112,7 @@ export function probeGoToolchain(root = REPO_ROOT) {
       message: "未找到 `go` 命令（PATH 里没有 Go 工具链）",
       nextSteps: [
         `下一步：装 Go ${want ?? "（版本要求见 go.mod 的 go 行）"} 或以上（winget install GoLang.Go 或 https://go.dev/dl/）`,
-        "下一步：装好后**重开终端**让 PATH 生效，再跑 npm run build:go",
+        "下一步：装好后**重开终端**让 PATH 生效，再跑 npm run build:gateway",
         "说明：本仓的 npm run build / typecheck / test 三条链各含一枚 Go 门（§6.4 甲），缺工具链一律判红而不是跳过",
       ],
     };

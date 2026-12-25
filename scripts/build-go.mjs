@@ -49,7 +49,7 @@ const MODES = {
       ];
     },
     label: "go build",
-    script: "npm run build:go",
+    script: "npm run build:gateway",
   },
   vet: { args: () => ["vet", "./..."], label: "go vet", script: "npm run vet:go" },
   test: { args: () => ["test", "./..."], label: "go test", script: "npm run test:go" },

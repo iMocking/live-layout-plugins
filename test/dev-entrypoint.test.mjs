@@ -5,11 +5,15 @@
  * 原 13 条用例的去向：**10 条搬 Go**（`internal/launch`、`internal/proc`、`cmd/lh-dev`、`cmd/lh-stop`、
  * `cmd/lh-doctor`，同名判据见各包 `_test.go`），本文件只留 **3 条 Node 侧才做得了的对账**：
  *
- *  1. **根脚本表**：八枚启动器键必须指向仓内薄壳（`node scripts/run-go.mjs <子命令>`），谓词仍命中
- *     `/^node scripts\/[a-z-]+\.mjs/`（§9.5 形制 b 保住这条）；`stub` 显式带 `--source stub`；
- *     `start:gateway` 保留 `--serve`（DEC-43 的假成功面，丢了 = 只打印状态）；单端两枚键带
+ *  1. **根脚本表**：六枚启动器键必须指向仓内薄壳（`node scripts/run-go.mjs <子命令>`），谓词仍命中
+ *     `/^node scripts\/[a-z-]+\.mjs/`（§9.5 形制 b 保住这条）；`stub` 显式带 `--source stub`；单端两枚键带
  *     `--only live` / `--only console`，且这枚旗标与它的取值都得在契约件的 devFlags 族里
  *     （键指向启动器不认的形制时，红要落在这条上而不是「命令跑不起来」）。
+ *     2026-12-25 遗留键退役批：`dev:overlay`（overlay 时代的名字）/ `start:gateway`（TS 网关时代的
+ *     `start:` 前缀）/ `build:go`（switch-1 与 `build:gateway` 并存）三枚键**必须不在**脚本表里，
+ *     替代形制分别是 `npm run dev -- --no-gateway`、`node scripts/run-go.mjs gateway --serve`、
+ *     `npm run build:gateway`；DEC-43 的「不带 `--serve` 只打印状态」假成功面由 Go 侧锁
+ *     （`cmd/lh-gateway/cmd_test.go`），不再靠一枚 npm 键承载。
  *  2. **入口清单与 launchers 族同源**：五枚入口由 `contract/gateway-v1.json` 的
  *     `launchers.overlayEntries` 承载（Go 侧 `internal/launch` 的同一提取谓词已对账），
  *     Node 侧再与两枚 `vite.config.ts` 的 input 表 + console 路由表现读对账——两边都得是现算，
@@ -52,18 +56,16 @@ const toPosix = (p) => p.split("\\").join("/");
 
 // ---------------------------------------------------------------- ① 脚本表
 
-test("根脚本表：八枚启动器键指向仓内薄壳（run-go.mjs），stub/--serve/--only/clean 语义在位（T-4.4 / §9.6 项 1）", () => {
+test("根脚本表：六枚启动器键指向仓内薄壳（run-go.mjs），stub/--only/clean 语义在位、三枚遗留键已退役（T-4.4 / §9.6 项 1）", () => {
   const keys = Object.keys(pkg.scripts);
   assert.ok(keys.length >= 22, `根 scripts 只有 ${keys.length} 键，与 T-4.4 落码后的预期面不符`);
   const viaShell = {
     dev: /^node scripts\/run-go\.mjs dev$/,
     "dev:live": /^node scripts\/run-go\.mjs dev --only live$/,
     "dev:console": /^node scripts\/run-go\.mjs dev --only console$/,
-    "dev:overlay": /^node scripts\/run-go\.mjs dev --no-gateway$/,
     stub: /^node scripts\/run-go\.mjs dev --source stub$/,
     stop: /^node scripts\/run-go\.mjs stop$/,
     doctor: /^node scripts\/run-go\.mjs doctor$/,
-    "start:gateway": /^node scripts\/run-go\.mjs gateway --serve$/,
   };
   // 单端那两枚键的旗标必须在 dev 旗标表里：表里没它 = 键指向一个启动器不认的形制
   for (const key of ["--only"]) {
@@ -95,21 +97,36 @@ test("根脚本表：八枚启动器键指向仓内薄壳（run-go.mjs），stub
   assert.equal(/\b(open|enhancer)\b/.test(pkg.scripts.stub), false, "stub 里出现了真实源取值");
   /**
    * 旧转发形制的谓词：`npm run dev --workspace …` 再叠一层 npm 参数解析，`-- --port` 到不了 vite。
-   * 这条断言把坏形制钉死在案面上——改回去就会红。
+   * 原来只钉 `dev:overlay` 一枚键，2026-12-25 退役批改成钉整张薄壳表——键集再怎么增减都不必再改判据。
    */
-  const brokenForward = /^npm run dev\b.*--workspace/;
-  assert.equal(
-    brokenForward.test(pkg.scripts["dev:overlay"]),
-    false,
-    `dev:overlay 又回到 npm→npm 转发：${pkg.scripts["dev:overlay"]}（参数转发是坏的，见 README 已知限制）`,
-  );
+  const brokenForward = /^npm run\b.*--workspace/;
+  for (const [k, value] of Object.entries(viaShell)) {
+    assert.equal(
+      brokenForward.test(value),
+      false,
+      `${k} 又回到 npm→npm 转发：${value}（参数转发是坏的，见 README 已知限制）`,
+    );
+  }
   // 反证（谓词不恒真）：被替换掉的旧字面必须确实被上面那条判为坏
   assert.equal(brokenForward.test("npm run dev --workspace @soforge/live-layout-overlay"), true);
-  // 网关入口的现语义（DEC-43）：start:gateway 必须带 --serve，否则「起起来了」是假成功
+  // 三枚遗留键退役（2026-12-25 批）：键名一回来就说明替代形制没落到文档 / 提示文本上
+  for (const gone of ["dev:overlay", "start:gateway", "build:go"]) {
+    assert.equal(
+      Object.hasOwn(pkg.scripts, gone),
+      false,
+      `${gone} 又回到根脚本表：overlay 时代的键名 / TS 网关时代的 start: 前缀 / 与 build:gateway 重复的别名`,
+    );
+  }
+  // 退役后网关只剩一条路：薄壳的 gateway 子命令必须在表里，且 --serve 由调用方显式带上（DEC-43）
   assert.match(
-    pkg.scripts["start:gateway"],
-    /--serve/,
-    "start:gateway 丢了 --serve = 回到只打印状态的假成功",
+    runnerText("scripts/run-go.mjs"),
+    /gateway:\s*"lh-gateway"/,
+    "run-go.mjs 不再认 gateway 子命令",
+  );
+  assert.match(
+    runnerText("cmd/lh-gateway/main.go"),
+    /if has\(argv, "--serve"\)/,
+    "lh-gateway 的 --serve 分派被改形制 = DEC-43 的假成功面回来了（Go 侧锁见 cmd/lh-gateway/cmd_test.go）",
   );
   // §9.7 项 b：根 `clean` 键补上（docs/02 那句 `npm run clean` 从假变真）
   assert.equal(pkg.scripts.clean, "node scripts/clean.mjs", "根 clean 键回到了 scripts/clean.mjs");

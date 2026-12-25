@@ -722,6 +722,14 @@ cmd/lh-doctor/main.go    无旗标（现读 scripts/doctor.mjs 不解析 process
 
 ---
 
+### 9.9 遗留键退役补记（2026-12-25，DEC-97；本件 §9.5 / §9.6 的「键名不变」句自本条起作废）
+
+本件 §9.5 采形制 (b)、§9.6 项 1 与 §9.1 普查表都写着「五枚 npm 键名一律不变」。**那句只在 switch 批内成立**，且它钉的是「switch 批不得顺手改名」，不是「键名永不可动」：2026-12-25 两批之后键集变成——新增 `dev:live` / `dev:console`（`--only` 单端启动），删除 `dev:overlay`（overlay 时代的键名，DEC-82 / DEC-83 已把应用与产物改名 live）/ `start:gateway`（TS 网关时代的 `start:` 前缀）/ `build:go`（switch-1 与 `build:gateway` 并存留下的重复名）。替代形制与代价逐条见 `docs/02` **DEC-97**。
+
+不受影响、仍然成立的三条：① §9.5 形制 (b) 的薄壳边界（`scripts/run-go.mjs` 不含端口 / 旗标语义 / 横幅 / 账本）——本轮只删 npm 键，没动 runner；② §9.6 项 1 的仓内脚本谓词 `/^node scripts\/[a-z-]+\.mjs/`——六枚在册启动器键仍逐条命中，`test/dev-entrypoint.test.mjs` 的「坏转发」判据反而从钉一枚键改成钉整张表；③ §9.1 项 17 的裁决——工作区级旁路 `npm run dev --workspace …` / `npm run preview --workspace …` 仍留在 npm、不迁 Go，本轮没碰。
+
+- **`--serve` 换了承载点（要点名）**：§9.2 与 DEC-43 靠 `start:gateway` 键值里写死的 `--serve` 兜住「看着成功、其实没起服务」。键删了，兜底只剩 Go 侧 `cmd/lh-gateway/main.go` 的 `if has(argv, "--serve")` 分派与 `cmd_test.go` 那条「不带 --serve 却起了服务」的锁；真机步骤（`docs/04` AC-A-56 ①）已改成显式带 `--serve` 的薄壳直调。
+
 ## 附录 A：本件现读反驳掉的工单错处
 
 写在这里是为了让下游三棒不要照抄工单：

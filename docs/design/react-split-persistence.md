@@ -573,7 +573,7 @@ docs/04 B-1 现读：「B-1f 至 B-1h 是 M2b 播出面搬迁的前置读数：�
 - **PG：本机现读无 Docker → 登记未实测**（docs/04 新条 + 下面配方），不进 `npm run test`：
   1. `docker run --rm -d --name lh-pg -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=lh -p 127.0.0.1:5432:5432 postgres:17`
   2. `config/overlay.config.local.json` 的 `persist`：`{"enabled":true,"driver":"postgres","dsnRef":"events"}`；`config/secrets.local.json` 加 `"databases":{"events":{"dsn":"host=127.0.0.1 user=postgres password=dev dbname=lh port=5432 sslmode=disable"}}`
-  3. `npm run build:go` → 起网关 → `curl -s http://127.0.0.1:5310/status` 读 `.storage` 应为 `state:"ready", driver:"postgres"`；`curl -s "http://127.0.0.1:5310/api/events?limit=5"` 应 200 `ok:true`；空库时应可 `\dt` 见到三表；
+  3. `npm run build:gateway` → 起网关 → `curl -s http://127.0.0.1:5310/status` 读 `.storage` 应为 `state:"ready", driver:"postgres"`；`curl -s "http://127.0.0.1:5310/api/events?limit=5"` 应 200 `ok:true`；空库时应可 `\dt` 见到三表；
   4. `docker rm -f lh-pg`。
 - **GORM dialect 差异**：`bigserial` vs `INTEGER PRIMARY KEY AUTOINCREMENT`；bool 存 `0/1` vs `boolean`（原生 SQL 过滤别写 `true`）；`type:text` 两方言皆可；索引名同名；`OnConflict{DoNothing}` 两方言都生成 `ON CONFLICT DO NOTHING`；批量参数上限（sqlite 999 → 批 64 安全；PG 更大）；时间列一律 int64 ms。
 

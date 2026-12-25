@@ -49,7 +49,7 @@ var workspaceExpected = []struct{ name, dir string }{
 var tooling = []struct{ name, note string }{
 	{"typescript", "npm run build / npm run typecheck"},
 	{"prettier", "npm run lint:format"},
-	{"vite", "npm run build:live / npm run build:console / npm run dev:overlay"},
+	{"vite", "npm run build:live / npm run build:console / npm run dev -- --no-gateway"},
 }
 
 // writableOuts 是产物落点（2026-12-15 裁决：apps 侧集中在仓库根 dist/，shared 原地不动）。

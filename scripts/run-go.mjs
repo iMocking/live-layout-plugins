@@ -32,14 +32,14 @@ function main(argv) {
   const artifact = goArtifactPath(command);
   if (!existsSync(artifact)) {
     console.error(`✗ 找不到 Go 产物 ${goArtifactRel(command)}（${artifact}）`);
-    console.error("  下一步：先跑 npm run build（或 npm run build:go），再重试这条命令");
+    console.error("  下一步：先跑 npm run build（或 npm run build:gateway），再重试这条命令");
     return 1;
   }
   const res = spawnSync(artifact, rest, { stdio: "inherit" });
   if (res.error) {
     if (res.error.code === "ENOENT") {
       console.error(`✗ 无法执行 Go 产物 ${goArtifactRel(command)}（${res.error.message}）`);
-      console.error("  下一步：先跑 npm run build（或 npm run build:go），再重试这条命令");
+      console.error("  下一步：先跑 npm run build（或 npm run build:gateway），再重试这条命令");
       return 1;
     }
     console.error(`✗ 启动 ${goArtifactRel(command)} 失败：${res.error.message}`);
