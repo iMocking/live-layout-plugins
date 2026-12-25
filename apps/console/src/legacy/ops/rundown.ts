@@ -381,7 +381,7 @@ export function renderRundownRows(rows: readonly RundownRow[], opts: RundownRend
         ` data-lh-ops-field="title" value="${escapeOpsText(row.title)}" aria-label="环节名" /></td>` +
         `<td><input class="lh-ops-inp" data-lh-ops-key="${escapeOpsText(row.key)}"` +
         ` data-lh-ops-field="note" value="${escapeOpsText(row.note)}" aria-label="备注" /></td>` +
-        `<td class="lh-ops-cell-center"><input type="checkbox" data-lh-ops-key="${escapeOpsText(row.key)}"` +
+        `<td class="lh-ops-cell-center"><input class="lh-ops-inp" type="checkbox" data-lh-ops-key="${escapeOpsText(row.key)}"` +
         ` data-lh-ops-field="done"${check} aria-label="完成" /></td>` +
         `<td class="lh-ops-cell-center"><button type="button" class="lh-ops-btn lh-ops-btn--sm` +
         ` lh-ops-btn--danger" data-lh-ops-act="remove" data-lh-ops-key="${escapeOpsText(row.key)}">删</button></td>` +

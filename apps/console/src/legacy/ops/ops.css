@@ -3,13 +3,18 @@
  *
  * - 颜色与尺寸一律引用生成的 `--lh-*` 令牌或它们的 calc 派生：本文件不出现任何色值字面量
  *   （REQ-4 单一来源；仓库 color-single-source 与 apps/live/test/lint-scan.test.mjs 都扫得到这里）。
- *   样机自造的 `--op-*` 令牌族没有搬进来——需要更细的字号/间距时，在 `.lh-ops` 上按令牌派生。
+ * - DEC-98「暗 · 操作台」：本机层尺度从 `--lh-font-xs`(18px，为 1920 画布定的) 的折算链里摘出来，
+ *   改成 `.lh-ops` 上的一组**绝对阶梯**（10 / 11 / 12.5 / 13 / 15）——沿那条链折算正是
+ *   「松、大、稀」的根因。别名键仍统一 `--lh-ops-*` 前缀，与 console.css 的 `--lh-console-*`
+ *   不重名：两份表在同一份文档里同时装载，同名不同值会让加载顺序决定观感。
  * - 本页**不上屏**，所以允许不透明底与页面滚动；观众可见层那条「无滚动、画布定尺」的纪律
  *   （styles/base.css）不约束本机层，反之这里的样式也不进上屏产物（分区判据）。
  * - 无常驻动画、无循环动效：状态色只在事件驱动下变化（AC-A-09 同口径）。
+ * - 色道职责（DEC-98）：青只作「当前位 / 焦点环 / 链路已连」，hover 不再吃青；
+ *   紫只剩「非官方来源」的底纹与内描边（不做正文，合成后 4.32:1）；橙=降级 + 两类弱态（未接入 /
+ *   未落码），每处另带字面或 ○ 前缀，不让色独担状态；粉=被拒与缺值。结构线从中性墨度出，不再用紫描边。
  * - T-2.2 / T-2.3 起本文件另带面板体样式（工具条、控件、表、滚动区、读数区）：形制按签核样机
- *   复刻，态色只引用生成的派生令牌（`--lh-frame-stroke` / `--lh-degraded-fill` /
- *   `--lh-alert-fill` 等），本文件不做 `color-mix`、不出现色值字面量。
+ *   复刻，态色只引用本文件别名层里的生成令牌派生值，不做 `color-mix`、不出现色值字面量。
  * - 字体栈与 styles/base.css 同值：那份样式带着画布定位与 overflow:hidden，本机层不能整体复用，
  *   所以只把这一行重复过来；改字体栈要两处一起改（登记：这是本文件唯一一处刻意的重复）。
  */
@@ -22,27 +27,66 @@ body {
 }
 
 .lh-ops {
-  /* 令牌派生的本机层尺度（唯一来源仍是 tokens.css，这里只做算术） */
-  --lh-ops-fs-0: calc(var(--lh-font-xs) * 0.72);
-  --lh-ops-fs-1: calc(var(--lh-font-xs) * 0.85);
-  --lh-ops-fs-2: var(--lh-font-xs);
-  --lh-ops-gap: calc(var(--lh-font-xs) / 3);
-  --lh-ops-gap-2: calc(var(--lh-font-xs) / 2);
-  --lh-ops-edge: var(--lh-hairline-stroke);
-  /* 面板态色别名：只引用生成的派生令牌，不引入新色值，也不做色值算术（REQ-4） */
-  --lh-ops-mark: var(--lh-frame-stroke);
-  --lh-ops-mark-warn: var(--lh-degraded-fill);
-  --lh-ops-mark-bad: var(--lh-alert-fill);
+  /* 尺度（DEC-98）：绝对阶梯；现盘那三枚从画布字号折算的数字键（--lh-ops-fs-0/1/2）随本批退场，
+     规则里一律直接取档位名，别再让「基准到底是几」多一层间接 */
+  --lh-ops-fs-micro: 10px;
+  --lh-ops-fs-cap: 11px;
+  --lh-ops-fs-ui: 12.5px;
+  --lh-ops-fs-num: 13px;
+  --lh-ops-fs-title: 15px;
+  --lh-ops-mono: ui-monospace, "Cascadia Mono", "Consolas", "Courier New", monospace;
+  /* 间距四档 + 控件高 / 行高一格（现盘控件 22.5px 是从画布字号折出来的） */
+  --lh-ops-gap: 4px;
+  --lh-ops-gap-2: 8px;
+  --lh-ops-gap-3: 12px;
+  --lh-ops-gap-4: 16px;
+  --lh-ops-ctl-h: 24px;
+  --lh-ops-row-h: 26px;
+  --lh-ops-row-pad: 4px;
+  /* 圆角三档：chip / 控件 / 块 */
+  --lh-ops-r-chip: calc(var(--lh-radius-sm) - 2px);
+  --lh-ops-r-ctl: var(--lh-radius-sm);
+  --lh-ops-r-block: var(--lh-radius-md);
+  /* 表面阶梯：四级都由 ink 通道叠在近黑底上；井位（输入框、空态槽）反用 surface 读作内凹 */
+  --lh-ops-base: var(--lh-color-surface);
+  --lh-ops-sheet: rgba(var(--lh-color-ink-rgb), 0.022);
+  --lh-ops-raised: rgba(var(--lh-color-ink-rgb), 0.045);
+  --lh-ops-sunk: rgba(var(--lh-color-ink-rgb), 0.075);
+  --lh-ops-bevel: inset 0 1px 0 rgba(var(--lh-color-ink-rgb), 0.05);
+  /* 井位自己的那道凸起比抬起档再轻一档（0.03）：内凹件顶边太亮会读成一块贴上去的板 */
+  --lh-ops-inp-bevel: inset 0 1px 0 rgba(var(--lh-color-ink-rgb), 0.03);
+  /* 结构线三档：现盘的 --lh-hairline-stroke 是 secondary α0.5（紫），本批改从这三档出 */
+  --lh-ops-hair: rgba(var(--lh-color-ink-dim-rgb), 0.12);
+  --lh-ops-line: rgba(var(--lh-color-ink-dim-rgb), 0.2);
+  --lh-ops-line-strong: rgba(var(--lh-color-ink-dim-rgb), 0.34);
+  /* 文字四档：判据是 α 先与所在底逐级合成、再算 WCAG 2.1 相对亮度。
+     faint（α0.76）是正文下限；mute（α0.62）各宿主只有 3.6～4.05:1，只给装饰字形与禁用件。 */
+  --lh-ops-ink: var(--lh-color-ink);
+  --lh-ops-dim: rgba(var(--lh-color-ink-dim-rgb), 0.9);
+  --lh-ops-faint: rgba(var(--lh-color-ink-dim-rgb), 0.76);
+  --lh-ops-mute: rgba(var(--lh-color-ink-dim-rgb), 0.62);
+  /* 色道职责：青=当前位 / 焦点环 / 链路已连，紫=非官方来源的底纹与内描边，
+     橙=降级与两类弱态，粉=被拒与缺值。紫不在本机层做正文（合成后 4.32:1，四档里唯一不过线的） */
+  --lh-ops-accent: var(--lh-color-primary);
+  --lh-ops-accent-soft: rgba(var(--lh-color-primary-rgb), 0.07);
+  --lh-ops-enh-soft: rgba(var(--lh-color-secondary-rgb), 0.1);
+  --lh-ops-enh-edge: rgba(var(--lh-color-secondary-rgb), 0.45);
+  --lh-ops-warn-soft: rgba(var(--lh-color-degraded-rgb), 0.1);
+  --lh-ops-bad-edge: rgba(var(--lh-color-alert-rgb), 0.5);
+  --lh-ops-bad-soft: rgba(var(--lh-color-alert-rgb), 0.07);
+  /* 面板态色别名：只引用上面的档位，不引入新色值，也不做色值算术（REQ-4）。
+     三枚 mark 键是 DEC-95 卡 A 与焦点环共用的旧名，本批只换它们指向的档位。 */
+  --lh-ops-mark: var(--lh-ops-accent);
+  --lh-ops-mark-warn: var(--lh-color-degraded);
+  --lh-ops-mark-bad: var(--lh-color-alert);
+  /* 井位：输入框与表头的底，比页面底反一档（读作内凹） */
   --lh-ops-field-bg: var(--lh-color-surface);
-  --lh-ops-hover-bg: var(--lh-surface-alt-fill);
-  --lh-ops-active-bg: var(--lh-surface-alt-fill);
-  --lh-ops-row-pad: calc(var(--lh-font-xs) / 6);
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  color: var(--lh-ink-fill);
+  color: var(--lh-ops-ink);
   font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  font-size: var(--lh-ops-fs-1);
+  font-size: var(--lh-ops-fs-ui);
   line-height: 1.45;
   text-rendering: optimizeLegibility;
 }
@@ -56,39 +100,65 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--lh-ops-gap) var(--lh-ops-gap-2);
-  padding: var(--lh-ops-gap-2) var(--lh-ops-gap-2) 0;
+  gap: var(--lh-ops-gap-2);
+  padding: var(--lh-ops-gap-2) var(--lh-ops-gap-3);
+  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-hair);
+  background: var(--lh-ops-sheet);
 }
 
 .lh-ops-name {
-  font-size: var(--lh-ops-fs-2);
+  font-size: var(--lh-ops-fs-ui);
   font-weight: 600;
+  letter-spacing: 0.02em;
 }
 
 .lh-ops-sub {
-  color: var(--lh-ink-dim-fill);
-  font-size: var(--lh-ops-fs-0);
+  color: var(--lh-ops-faint);
+  font-size: var(--lh-ops-fs-cap);
 }
 
+/* 状态件统一为「前置色道 + 微档标签 + 等宽值」，去掉四边框：边框把每枚 chip 都说成控件 */
 .lh-ops-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--lh-ops-gap);
-  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  border-radius: var(--lh-radius-sm);
-  padding: 0 var(--lh-ops-gap);
-  font-size: var(--lh-ops-fs-0);
-  color: var(--lh-ink-dim-fill);
+  gap: 6px;
+  height: 22px;
+  padding: 0 var(--lh-ops-gap-2);
+  border-radius: var(--lh-ops-r-chip);
+  background: var(--lh-ops-raised);
+  box-shadow: var(--lh-ops-bevel);
+  color: var(--lh-ops-faint);
+  font-size: var(--lh-ops-fs-cap);
+}
+.lh-ops-chip::before {
+  content: "";
+  flex: 0 0 2px;
+  height: 11px;
+  border-radius: 1px;
+  background: var(--lh-ops-line-strong);
 }
 
 .lh-ops-chip b {
+  font-family: var(--lh-ops-mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
-  color: var(--lh-ink-fill);
+  font-size: var(--lh-ops-fs-num);
+  color: var(--lh-ops-ink);
 }
 
+/* 被拒来源：橙只作强化，前置道同时换成橙（非色道 = 那句「被拒来源」的字面） */
 .lh-ops-chip--warn {
-  border-color: var(--lh-degraded-fill);
-  color: var(--lh-color-degraded);
+  background: var(--lh-ops-warn-soft);
+  box-shadow: none;
+  color: var(--lh-ops-mark-warn);
+}
+
+.lh-ops-chip--warn::before {
+  background: var(--lh-ops-mark-warn);
+}
+
+.lh-ops-chip--warn b {
+  color: var(--lh-ops-mark-warn);
 }
 
 .lh-ops-spacer {
@@ -97,51 +167,61 @@ body {
 
 .lh-ops-main {
   display: grid;
-  gap: var(--lh-ops-gap-2);
-  padding: var(--lh-ops-gap-2);
+  gap: var(--lh-ops-gap-3);
+  padding: var(--lh-ops-gap-3);
   align-content: start;
   flex: 1 1 auto;
 }
 
+/* 说明带：去边框去盒子，只留一条左轨 + 标题（现盘是一整块圆角盒，抢了正文的注意力） */
 .lh-ops-band {
-  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  border-radius: var(--lh-radius-md);
-  background: var(--lh-surface-alt-fill);
-  padding: var(--lh-ops-gap-2);
+  border-left: var(--lh-line-thin) solid var(--lh-ops-line-strong);
+  border-radius: 0 var(--lh-ops-r-chip) var(--lh-ops-r-chip) 0;
+  background: var(--lh-ops-sheet);
+  padding: var(--lh-ops-gap-2) var(--lh-ops-gap-3);
   /* 拆页后这条带在每页都在：压成「说明 | 镜像位」两列，别把页面正文顶到首屏之外 */
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  gap: var(--lh-ops-gap) var(--lh-ops-gap-2);
+  gap: var(--lh-ops-gap) var(--lh-ops-gap-3);
   align-items: baseline;
 }
 
 .lh-ops-band-title {
   grid-column: 1 / -1;
   margin: 0;
-  font-size: var(--lh-ops-fs-2);
+  font-size: var(--lh-ops-fs-cap);
   font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--lh-ops-dim);
 }
 
 .lh-ops-note {
   margin: 0;
-  color: var(--lh-ink-dim-fill);
-  font-size: var(--lh-ops-fs-0);
+  overflow-wrap: anywhere;
+  color: var(--lh-ops-faint);
+  font-size: var(--lh-ops-fs-cap);
+}
+
+/* 说明里的键名 / 动作名加粗：正文是 faint，重点要回正文档才分得出来 */
+.lh-ops-note b {
+  color: var(--lh-ops-ink);
+  font-weight: 600;
 }
 
 /*
- * DEC-93 · 一块一页。十页同批写进 DOM，非当前页只带 `hidden`（本文件第 51 行的全局兜底负责藏），
+ * DEC-93 · 一块一页。十页同批写进 DOM，非当前页只带 `hidden`（本文件开头那条全局兜底负责藏），
  * 所以这里没有「当前页」选择器——可见性由 legacy/ops/panels.ts 的 setPage 改属性，样式不参与判定。
  */
 .lh-ops-pages {
   display: grid;
-  gap: var(--lh-ops-gap-2);
+  gap: var(--lh-ops-gap-3);
   align-content: start;
 }
 
 .lh-ops-page {
-  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  border-radius: var(--lh-radius-md);
-  background: var(--lh-surface-fill);
+  border: var(--lh-line-hairline) solid var(--lh-ops-hair);
+  border-radius: var(--lh-ops-r-block);
+  background: var(--lh-ops-sheet);
   overflow: hidden;
 }
 
@@ -149,162 +229,256 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--lh-ops-gap) var(--lh-ops-gap-2);
-  padding: var(--lh-ops-gap) var(--lh-ops-gap-2);
-  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-edge);
+  gap: var(--lh-ops-gap-2);
+  padding: var(--lh-ops-gap-2) var(--lh-ops-gap-3);
+  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-hair);
+  background: var(--lh-ops-raised);
 }
 
 /* 与左栏同一枚序号（pages.ts 单源）：页头带号是为了截图/口述时能指认同一页 */
 .lh-ops-page-num {
-  border-radius: var(--lh-radius-sm);
-  background: var(--lh-ops-hover-bg);
-  color: var(--lh-ink-dim-fill);
-  font-size: var(--lh-ops-fs-0);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--lh-ops-ctl-h);
+  height: var(--lh-ops-ctl-h);
+  border-radius: var(--lh-ops-r-chip);
+  background: var(--lh-ops-base);
+  box-shadow:
+    var(--lh-ops-bevel),
+    0 0 0 1px var(--lh-ops-line);
+  color: var(--lh-ops-faint);
+  font-family: var(--lh-ops-mono);
+  font-size: var(--lh-ops-fs-cap);
   font-variant-numeric: tabular-nums;
-  padding: 0 var(--lh-ops-gap);
+  font-weight: 600;
 }
 
 .lh-ops-page-title {
   margin: 0;
-  font-size: var(--lh-ops-fs-2);
+  font-size: var(--lh-ops-fs-title);
   font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .lh-ops-page-route {
-  color: var(--lh-ink-dim-fill);
-  font-size: var(--lh-ops-fs-0);
+  font-family: var(--lh-ops-mono);
+  color: var(--lh-ops-faint);
+  font-size: var(--lh-ops-fs-cap);
   font-variant-numeric: tabular-nums;
 }
 
+/* 归属 / 落码态标注：去边框，改淡底 + 等宽，形制与 chip 同族 */
 .lh-ops-tag {
-  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  border-radius: var(--lh-radius-sm);
-  padding: 0 var(--lh-ops-gap);
-  font-size: var(--lh-ops-fs-0);
-  color: var(--lh-ink-dim-fill);
+  display: inline-block;
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-family: var(--lh-ops-mono);
+  font-size: var(--lh-ops-fs-micro);
+  background: var(--lh-ops-raised);
+  color: var(--lh-ops-dim);
+  white-space: nowrap;
 }
 
-/* 未落码的块照旧外显，但要让人一眼看出这一页现在只有挂载点 */
+/* 未落码的块照旧外显，但要让人一眼看出这一页现在只有挂载点：橙底 + ○ 字道，不靠色独担 */
 .lh-ops-tag--todo {
-  border-color: var(--lh-ops-mark-warn);
+  background: var(--lh-ops-warn-soft);
   color: var(--lh-ops-mark-warn);
 }
 
+.lh-ops-tag--todo::before {
+  content: "○ ";
+}
+
 .lh-ops-slot {
-  padding: var(--lh-ops-gap-2);
-  color: var(--lh-ink-dim-fill);
-  font-size: var(--lh-ops-fs-0);
+  padding: var(--lh-ops-gap-3);
+  color: var(--lh-ops-dim);
+  font-size: var(--lh-ops-fs-ui);
 }
 
 .lh-ops-foot {
-  margin: 0 var(--lh-ops-gap-2) var(--lh-ops-gap-2);
-  padding-top: var(--lh-ops-gap);
-  border-top: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  color: var(--lh-ink-dim-fill);
-  font-size: var(--lh-ops-fs-0);
+  margin: 0 var(--lh-ops-gap-3) var(--lh-ops-gap-3);
+  padding-top: var(--lh-ops-gap-2);
+  border-top: var(--lh-line-hairline) solid var(--lh-ops-hair);
+  color: var(--lh-ops-faint);
+  font-size: var(--lh-ops-fs-cap);
 }
 
 /* ------------------------------------------------------------------ *
  * T-2.2 / T-2.3 · 面板体（工具条 / 控件 / 表 / 滚动区 / 读数区）
- * 形制取自签核样机 ops-preview.html，颜色一律走上面的 --lh-* / --lh-ops-* 别名。
+ * 形制取自签核样机 ops-preview.html，颜色一律走上面的 --lh-* / --lh-ops-* 别名；
+ * DEC-98 只换这一段里的声明值（尺度脱开 --lh-font-xs 折算、表面与结构线退到中性档）。
  * 状态外显都带非色道：进行中级有左边轨 + 读数区点名「第 N 条」，完成行有删除线，
  * 校验问题行有下轨 + 读数区逐条列出——色只作强化，不作唯一通道。
  * ------------------------------------------------------------------ */
 
 .lh-ops-body {
   display: grid;
-  gap: var(--lh-ops-gap);
+  gap: var(--lh-ops-gap-2);
   align-content: start;
-  padding: var(--lh-ops-gap-2);
+  padding: var(--lh-ops-gap-3);
 }
 
 .lh-ops-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--lh-ops-gap) var(--lh-ops-gap-2);
+  gap: var(--lh-ops-gap-2) var(--lh-ops-gap-3);
 }
 
+/* 字段名 / 读数位：微档小字。现盘的 label 与控件是**兄弟**（不是包裹），所以这里不改 display
+   形制——竖排要到「字段名上到控件头顶」那种 DOM 才成立，本批不动结构。 */
 .lh-ops-lbl {
-  color: var(--lh-ink-dim-fill);
-  font-size: var(--lh-ops-fs-0);
+  color: var(--lh-ops-faint);
+  font-size: var(--lh-ops-fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  min-width: 0;
 }
 
-/* 内容宽（不拉伸），紧凑高度与输入框同轨，保证工具条一行内的控件等高 */
+/* 内容宽（不拉伸），与输入框同轨，保证工具条一行内的控件等高；无边框、靠阶梯分层 */
 .lh-ops-btn {
-  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  border-radius: var(--lh-radius-sm);
-  background: var(--lh-ops-hover-bg);
-  color: var(--lh-ink-fill);
+  border: var(--lh-line-hairline) solid transparent;
+  border-radius: var(--lh-ops-r-ctl);
+  background: var(--lh-ops-raised);
+  box-shadow: var(--lh-ops-bevel);
+  color: var(--lh-ops-dim);
   font: inherit;
-  font-size: var(--lh-ops-fs-0);
-  padding: 0 var(--lh-ops-gap);
-  min-height: calc(var(--lh-font-xs) * 1.25);
+  font-size: var(--lh-ops-fs-cap);
+  font-weight: 600;
+  padding: 0 var(--lh-ops-gap-2);
+  height: var(--lh-ops-ctl-h);
   cursor: pointer;
+  white-space: nowrap;
 }
 
+/* hover 抬起只加墨度，不再把边框换成青：主操作在本机层没有独立档名，青留给当前位与焦点环 */
 .lh-ops-btn:hover {
-  border-color: var(--lh-ops-mark);
+  background: var(--lh-ops-sunk);
+  color: var(--lh-ops-ink);
 }
 
+/* 禁用件走 mute（装饰档，不作正文色），不再用 opacity 把整块压淡 */
 .lh-ops-btn:disabled {
-  color: var(--lh-ink-dim-fill);
+  color: var(--lh-ops-mute);
+  background: var(--lh-ops-sheet);
+  box-shadow: none;
   cursor: not-allowed;
-  opacity: 0.6;
 }
 
 .lh-ops-btn--sm {
-  min-height: var(--lh-font-xs);
-  font-size: calc(var(--lh-ops-fs-0) * 0.92);
+  height: 22px;
+  font-size: var(--lh-ops-fs-micro);
+  padding: 0 6px;
+  border-radius: var(--lh-ops-r-chip);
 }
 
+/* 危险动作：与常规钮拉开形制（同宽同底同边时，误点只靠 10px 的字色区分） */
 .lh-ops-btn--danger {
+  background: none;
+  box-shadow: none;
   color: var(--lh-ops-mark-bad);
+  border-color: var(--lh-ops-bad-edge);
+}
+
+.lh-ops-btn--danger:hover {
+  background: var(--lh-ops-bad-soft);
 }
 
 .lh-ops-inp {
-  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  border-radius: var(--lh-radius-sm);
+  border: var(--lh-line-hairline) solid var(--lh-ops-line);
+  border-radius: var(--lh-ops-r-ctl);
   background: var(--lh-ops-field-bg);
-  color: var(--lh-ink-fill);
+  color: var(--lh-ops-ink);
   font: inherit;
-  font-size: var(--lh-ops-fs-0);
-  padding: 0 var(--lh-ops-gap);
-  min-height: calc(var(--lh-font-xs) * 1.25);
+  font-size: var(--lh-ops-fs-ui);
+  padding: 0 7px;
+  height: var(--lh-ops-ctl-h);
   min-width: 0;
   width: 100%;
+  box-shadow: var(--lh-ops-inp-bevel);
+}
+
+/* 占位提示是「可以填什么」，不是正文：faint 档，输入时即消失 */
+.lh-ops-inp::placeholder {
+  color: var(--lh-ops-faint);
 }
 
 .lh-ops-inp--time {
-  width: calc(var(--lh-font-xs) * 4);
+  width: 72px;
   flex: 0 0 auto;
+  font-family: var(--lh-ops-mono);
   font-variant-numeric: tabular-nums;
 }
 
 .lh-ops-inp--select {
   width: auto;
+  min-width: 108px;
   flex: 0 0 auto;
 }
 
 /* 数字框同理走内容宽（--time 那条的同款理由）：拉伸会把工具条挤成两行 */
 .lh-ops-inp--num {
-  width: calc(var(--lh-font-xs) * 7);
+  width: 84px;
   flex: 0 0 auto;
+  font-family: var(--lh-ops-mono);
   font-variant-numeric: tabular-nums;
 }
 
-/* 复选框与它的文案并排：数据源页的两枚 enhancer 开关 */
+/* ------------------------------------------------------------------ *
+ * DEC-95 卡 A · 凭据真写面（两枚真值输入 + secrets.state 回执 + 五道自检）
+ * 只加「内容宽的输入」与「自检结论的态色」两条，控件与读数区全部复用上面的现成形制。
+ * 颜色仍只引用 .lh-ops 上已有的别名（REQ-4：本文件不出现色值字面量）。
+ * 态色只作强化——每一行都带「满足 / 不满足 / 未接入」的字面，灰度与色盲下同样读得出。
+ * ------------------------------------------------------------------ */
+
+/* 房间号 / SESSDATA：同 --num 的理由走内容宽；密码框不需要等宽数字，所以不带 tabular-nums */
+.lh-ops-inp--cred {
+  width: 168px;
+  flex: 0 0 auto;
+}
+
+/* 小节标题（与热改工具条的 label 同字号，只提一档对比度，不新起一套排版） */
+.lh-ops-cred-title {
+  color: var(--lh-ops-ink);
+  font-weight: 600;
+}
+
+.lh-ops-read-v b.lh-ops-check--ok {
+  color: var(--lh-ops-mark);
+}
+
+.lh-ops-read-v b.lh-ops-check--bad {
+  color: var(--lh-ops-mark-bad);
+}
+
+/* 「未接入」用弱态：它不是失败，是本机层没有字段源——画成红会把缺口说成故障 */
+.lh-ops-read-v b.lh-ops-check--none {
+  color: var(--lh-ops-mark-warn);
+}
+
+/* 复选框与它的文案并排：数据源页的两枚 enhancer 开关。
+   文案是「要点的那句话」，不是分区小字，所以退回正文档：ink + 常规字重 + 取消字距。 */
 .lh-ops-lbl--inline {
   display: inline-flex;
   align-items: center;
-  gap: var(--lh-ops-gap);
-  color: var(--lh-ink-fill);
+  gap: 6px;
+  color: var(--lh-ops-ink);
+  font-size: var(--lh-ops-fs-cap);
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
+/* 原生外观件不吃 .lh-ops-inp 的盒形制（底、边、内距都会把 14px 的方框撑歪） */
 .lh-ops-inp[type="checkbox"] {
-  width: var(--lh-font-xs);
-  min-height: auto;
-  accent-color: var(--lh-color-primary);
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  accent-color: var(--lh-ops-accent);
 }
 
 /* 焦点环画在容器上（不在控件上加 outline:none）：键盘操作者要看得见当前位 */
@@ -320,59 +494,75 @@ body {
 .lh-ops-scroller {
   overflow: auto;
   max-height: 56vh;
-  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  border-radius: var(--lh-radius-sm);
+  border: var(--lh-line-hairline) solid var(--lh-ops-hair);
+  border-radius: var(--lh-ops-r-ctl);
+  background: var(--lh-ops-base);
 }
 
 .lh-ops-scroller--feed {
   max-height: 62vh;
 }
 
+/* separate + border-spacing:0：粘表头要自带不透明底，压线模式下相邻行的边会顶到表头下沿。
+   table-layout 仍取 auto（不落码件里的 fixed 台账形制）：现盘只给三列定宽，
+   固定布局会把「环节 / 备注」按剩余宽度平分，长文本直接顶穿列。 */
 .lh-ops-table {
   width: 100%;
-  border-collapse: collapse;
-  font-size: var(--lh-ops-fs-0);
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--lh-ops-fs-ui);
 }
 
+/* 列名是微型档 + 字距（不是正文），底取不透明的 field-bg 而非抬起档：
+   抬起档是半透明墨层，滚动时行内容会从表头下面透上来。 */
 .lh-ops-table thead th {
   position: sticky;
   top: 0;
   z-index: 1;
   background: var(--lh-ops-field-bg);
-  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  color: var(--lh-ink-dim-fill);
+  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-line);
+  box-shadow: var(--lh-ops-bevel);
+  color: var(--lh-ops-faint);
+  font-size: var(--lh-ops-fs-micro);
   font-weight: 600;
+  letter-spacing: 0.08em;
   text-align: left;
-  padding: var(--lh-ops-row-pad) var(--lh-ops-gap);
+  white-space: nowrap;
+  padding: 6px var(--lh-ops-gap-2);
 }
 
 .lh-ops-table td {
-  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  padding: var(--lh-ops-row-pad) var(--lh-ops-gap);
+  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-hair);
+  padding: 0 var(--lh-ops-gap-2);
+  height: var(--lh-ops-row-h);
   vertical-align: middle;
 }
 
+/* 时间列宽 = --time 输入框 72px + 左右内距 8px×2（列里摆的是输入框，不是文本） */
 .lh-ops-th-time,
 .lh-ops-table td:first-child {
-  width: calc(var(--lh-font-xs) * 4.6);
+  width: 88px;
 }
 
+/* 完成 / 操作列：一格复选框与一枚 --sm 钮，取内容宽 */
 .lh-ops-th-check,
 .lh-ops-th-act {
-  width: calc(var(--lh-font-xs) * 3);
+  width: 56px;
 }
 
 .lh-ops-cell-center {
   text-align: center;
 }
 
+/* 已完成行：划掉 + 退到 faint 档（非色道 = 那条划线，灰度下同样读得出） */
 .lh-ops-rd-row--done .lh-ops-inp {
-  color: var(--lh-ink-dim-fill);
+  color: var(--lh-ops-faint);
   text-decoration: line-through;
 }
 
+/* 进行中的那一行：淡底 + 2px 左轨；撤掉左轨即回到普通行（非色道 = 那条轨） */
 .lh-ops-rd-row--now td {
-  background: var(--lh-ops-active-bg);
+  background: var(--lh-ops-accent-soft);
 }
 
 .lh-ops-rd-row--now td:first-child {
@@ -383,43 +573,60 @@ body {
   border-color: var(--lh-ops-mark-bad);
 }
 
-/* 弹幕行：时刻 / 来源 / 正文 / 动作四列，紧凑等高 */
+/* 弹幕行：时刻 / 来源 / 正文 / 动作四列，紧凑等高。
+   前两列定宽（时刻 8 位等宽数字 + 来源 chip 最长值 unofficial），正文吃剩余、动作靠右。 */
 .lh-ops-dm {
   display: grid;
-  grid-template-columns: calc(var(--lh-font-xs) * 4.6) calc(var(--lh-font-xs) * 4.8) minmax(0, 1fr) auto;
+  grid-template-columns: 64px 92px minmax(0, 1fr) auto;
   gap: var(--lh-ops-gap);
   align-items: baseline;
+  min-height: var(--lh-ops-row-h);
   padding: var(--lh-ops-row-pad) var(--lh-ops-gap-2);
-  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  font-size: var(--lh-ops-fs-0);
+  border-bottom: var(--lh-line-hairline) solid var(--lh-ops-hair);
+  font-size: var(--lh-ops-fs-ui);
+}
+
+/* 行抬起只加最浅一档墨底（与表体同一形制）：一行是一条事件，不是可选中的条目 */
+.lh-ops-dm:hover {
+  background: var(--lh-ops-sheet);
 }
 
 .lh-ops-dm-t {
-  color: var(--lh-ink-dim-fill);
+  font-family: var(--lh-ops-mono);
+  color: var(--lh-ops-faint);
   font-variant-numeric: tabular-nums;
 }
 
+/* 来源标注：去边框改淡底 + 等宽，形制与 tag / chip 同族 */
 .lh-ops-dm-src {
-  border: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  border-radius: var(--lh-radius-sm);
-  padding: 0 var(--lh-ops-gap);
-  font-size: calc(var(--lh-ops-fs-0) * 0.9);
-  text-align: center;
+  justify-self: start;
+  display: inline-block;
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-family: var(--lh-ops-mono);
+  font-size: var(--lh-ops-fs-micro);
+  background: var(--lh-ops-raised);
+  color: var(--lh-ops-dim);
   white-space: nowrap;
 }
 
 .lh-ops-dm-src--open {
-  color: var(--lh-ink-fill);
+  background: var(--lh-ops-accent-soft);
+  color: var(--lh-ops-accent);
 }
 
+/* 紫在本机层只剩这一处：做正文只有 4.32:1（现通道里紫不达标），所以字改 ink，紫留给底纹与内描边 */
 .lh-ops-dm-src--unofficial {
-  border-color: var(--lh-ops-mark-warn);
-  color: var(--lh-ops-mark-warn);
+  background: var(--lh-ops-enh-soft);
+  box-shadow: inset 0 0 0 1px var(--lh-ops-enh-edge);
+  color: var(--lh-ops-ink);
 }
 
+/* chat.cmd 没有 origin 字段：退成无底的线框槽，读作「这条没有来源标注」而不是「来源是 cmd」 */
 .lh-ops-dm-src--cmd {
-  border-style: dashed;
-  color: var(--lh-ink-dim-fill);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--lh-ops-line);
+  color: var(--lh-ops-faint);
 }
 
 .lh-ops-dm-txt {
@@ -428,46 +635,70 @@ body {
 }
 
 .lh-ops-dm-who {
-  color: var(--lh-ink-dim-fill);
+  color: var(--lh-ops-faint);
 }
 
 .lh-ops-dm-act {
   justify-self: end;
 }
 
+/* 空态：一条虚线内凹槽，不给插画（零位图纪律）。两个落点：滚动区里的 <div> 与表里那格 <td colspan> */
 .lh-ops-blank {
-  color: var(--lh-ink-dim-fill);
-  font-size: var(--lh-ops-fs-0);
-  padding: var(--lh-ops-gap-2);
+  border: var(--lh-line-hairline) dashed var(--lh-ops-line-strong);
+  border-radius: var(--lh-ops-r-ctl);
+  background: var(--lh-ops-base);
+  color: var(--lh-ops-faint);
+  font-size: var(--lh-ops-fs-cap);
+  padding: var(--lh-ops-gap-4);
+  text-align: center;
+}
+
+/* 表里那一格走的是 .lh-ops-table td 那档行形制（特异性更高），虚线边、内距、定高要在这里抬回来 */
+.lh-ops-table td.lh-ops-blank {
+  border: var(--lh-line-hairline) dashed var(--lh-ops-line-strong);
+  padding: var(--lh-ops-gap-4);
+  height: auto;
 }
 
 /* 读数区：等高的成对行（键列定宽，值列吃剩余宽度） */
 .lh-ops-read {
   display: grid;
-  gap: var(--lh-ops-row-pad);
-  border-top: var(--lh-line-hairline) solid var(--lh-ops-edge);
-  padding-top: var(--lh-ops-gap);
-  font-size: var(--lh-ops-fs-0);
+  gap: 2px;
+  border-top: var(--lh-line-hairline) solid var(--lh-ops-hair);
+  padding-top: var(--lh-ops-gap-2);
+  font-size: var(--lh-ops-fs-ui);
 }
 
 .lh-ops-read-r {
   display: grid;
-  grid-template-columns: calc(var(--lh-font-xs) * 5) minmax(0, 1fr);
-  gap: var(--lh-ops-gap);
+  grid-template-columns: minmax(0, 132px) minmax(0, 1fr);
+  gap: var(--lh-ops-gap-2);
   align-items: baseline;
+  min-height: var(--lh-ops-row-h);
 }
 
 .lh-ops-read-k {
-  color: var(--lh-ink-dim-fill);
+  color: var(--lh-ops-faint);
+  font-size: var(--lh-ops-fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.lh-ops-read-v {
+  color: var(--lh-ops-ink);
+  font-family: var(--lh-ops-mono);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .lh-ops-read-v b {
   font-weight: 600;
-  color: var(--lh-ink-fill);
+  color: var(--lh-ops-ink);
 }
 
-/* 窄窗口（叠在直播姬窗口旁边用）：分区带那条说明不再与镜像位并排，行形制不动（列宽已按最窄档位取） */
-@media (max-width: 1100px) {
+/* 窄窗口（叠在直播姬窗口旁边用）：分区带那条说明不再与镜像位并排，行形制不动（列宽已按最窄档位取）
+   断点从 1100 退到 900：栏宽 218 + 内容区在 900 以下才真的放不下双列。 */
+@media (max-width: 900px) {
   .lh-ops-band {
     grid-template-columns: minmax(0, 1fr);
   }
