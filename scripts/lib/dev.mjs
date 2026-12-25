@@ -26,9 +26,16 @@ const VALUE_FLAGS = new Set([
   "--gateway-port",
   "--console-port",
   "--source",
+  "--only",
 ]);
 /** 本脚本认的开关旗标；其余 `--*` 一律拒，不静默忽略（静默忽略正是旧缺陷的一半） */
 const BOOL_FLAGS = new Set(["--no-gateway", "--help", "-h"]);
+
+/**
+ * `--only` 的取值集 = 入口表里那两枚 `app`（同一把尺，别处不再抄名单）。
+ * Go 侧同名表在 `internal/launch` 的 `AppKinds`，由契约件 `launchers.devFlags.appValues` 对账。
+ */
+export const APP_KINDS = ["live", "console"];
 
 /** 抛错用同一枚前缀，便于用例断「可执行报错」而不是任意异常 */
 export class DevUsageError extends Error {
@@ -41,11 +48,13 @@ export class DevUsageError extends Error {
 /**
  * 解析 `npm run dev -- …` 转发过来的参数。
  *
- * 三种必须响的输入：
+ * 四种必须响的输入：
  *  1. **裸位置参数**（含 `-- 5174` 这种「只给个端口号」）——旧缺陷就是它被 vite 当成 root，
  *     于是换端口静默失败；这里直接拒并给正确写法。
  *  2. 未知旗标 / 带值旗标缺值（`--port` 后面没有数）。
  *  3. `--host`：dev 只按共享端口表绑环回（DEC-18），要换绑法请直接用 `dist/gateway/lh-gateway`。
+ *  4. `--only <live|console>` 与被它排除的那枚端口旗标同时出现（`--only live --console-port 5199`）——
+ *     那一端根本不起，收下端口等于静默忽略。
  */
 export function splitArgs(argv) {
   const out = {
@@ -53,6 +62,7 @@ export function splitArgs(argv) {
     gatewayPort: undefined,
     consolePort: undefined,
     source: undefined,
+    only: undefined,
     noGateway: false,
     help: false,
   };
@@ -79,7 +89,7 @@ export function splitArgs(argv) {
     }
     if (!VALUE_FLAGS.has(a)) {
       throw new DevUsageError(
-        `dev 不认识旗标 ${a}；可用：--dev-port <n> / --console-port <n> / --gateway-port <n> / --source <stub|open|enhancer> / --no-gateway / --help`,
+        `dev 不认识旗标 ${a}；可用：--dev-port <n> / --console-port <n> / --gateway-port <n> / --source <stub|open|enhancer> / --only <live|console> / --no-gateway / --help`,
       );
     }
     const value = argv[i + 1];
@@ -98,25 +108,54 @@ export function splitArgs(argv) {
       }
       out.source = s;
     }
+    if (a === "--only") {
+      const s = String(value);
+      if (!APP_KINDS.includes(s)) {
+        throw new DevUsageError(`--only 只认 ${APP_KINDS.join(" / ")}，实得 ${JSON.stringify(s)}`);
+      }
+      out.only = s;
+    }
   }
-  // 默认端口也是生效端口：只给一枚显式旗标、另一枚走缺省时同样会撞端口
+  // 不起那一端 vite 时，它的端口旗标也不接受：静默收下等于让「以为换了端口」的人继续以为换了
+  if (out.only) {
+    const skipped = [
+      ["--dev-port", "live", out.devPort],
+      ["--console-port", "console", out.consolePort],
+    ].filter(([flag, app, value]) => value !== undefined && !startsApp(out.only, app));
+    if (skipped.length > 0) {
+      throw new DevUsageError(
+        `${skipped.map(([flag]) => flag).join(" / ")} 不参与启动：` +
+          `--only ${out.only} 只起那一端 vite，换端口请直接去掉这枚旗标`,
+      );
+    }
+  }
+  // 默认端口也是生效端口：只给一枚显式旗标、另一枚走缺省时同样会撞端口（未起的那端不占端口）
   const ports = [
-    ["--dev-port", out.devPort ?? DEFAULT_PORTS.devServer],
-    ["--gateway-port", out.gatewayPort ?? DEFAULT_PORTS.gateway],
-    ["--console-port", out.consolePort ?? DEFAULT_PORTS.console],
-  ];
+    out.only !== "console" && ["--dev-port", out.devPort ?? DEFAULT_PORTS.devServer],
+    !out.noGateway && ["--gateway-port", out.gatewayPort ?? DEFAULT_PORTS.gateway],
+    out.only !== "live" && ["--console-port", out.consolePort ?? DEFAULT_PORTS.console],
+  ].filter(Boolean);
   for (let i = 0; i < ports.length; i += 1) {
     for (let j = i + 1; j < ports.length; j += 1) {
       const [flagA, valueA] = ports[i];
       const [flagB, valueB] = ports[j];
       if (valueA === valueB) {
         throw new DevUsageError(
-          `${flagA} 与 ${flagB} 不能同值（${valueA}）：三条进程要各占一枚端口`,
+          `${flagA} 与 ${flagB} 不能同值（${valueA}）：${ports.length} 条进程要各占一枚端口`,
         );
       }
     }
   }
   return { ...out, seen };
+}
+
+/**
+ * 某枚 vite 是否参与本次启动（`--only` 的投影面，cmd / npm 侧只问不判）。
+ * Go 侧同名判定在 `internal/launch` 的 `StartsApp`，取值集由契约件
+ * `launchers.devFlags.appValues` 与 `APP_KINDS` 对账。
+ */
+export function startsApp(only, app) {
+  return !only || only === app;
 }
 
 /** 防 TS 侧传进来的非常规值；同时让「数组里混进非字符串」也能报错而不是静默 */

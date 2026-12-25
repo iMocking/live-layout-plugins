@@ -25,6 +25,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as shared from "@soforge/live-layout-shared/server";
 import {
+  APP_KINDS,
   devStatePath,
   gatewayServeArgs,
   overlayEntriesFromConfigs,
@@ -498,6 +499,7 @@ function trimSplit(res) {
     gatewayPort: res.gatewayPort ?? null,
     consolePort: res.consolePort ?? null,
     source: res.source ?? null,
+    only: res.only ?? null,
     noGateway: res.noGateway === true,
     help: res.help === true,
   };
@@ -582,14 +584,16 @@ function launchersFamily() {
       "--data-dir",
     ],
     devFlags: {
-      value: ["--port", "--dev-port", "--gateway-port", "--console-port", "--source"],
+      value: ["--port", "--dev-port", "--gateway-port", "--console-port", "--source", "--only"],
       bool: ["--no-gateway", "--help", "-h"],
       portAlias: { "--port": "--dev-port" },
       sourceValues: clone(shared.SOURCE_KINDS),
+      // `--only` 的取值集：JS 侧单源是 scripts/lib/dev.mjs 的 APP_KINDS，Go 侧是 launch.AppKinds
+      appValues: [...APP_KINDS],
     },
     stopFlags: ["--help", "-h"],
     doctorFlags: [],
-    /** 拒参向量（位置参数 / 未知旗标 / 缺值 / 越界 / 三端口两两同值，`test/dev-entrypoint.test.mjs` 同轴覆盖） */
+    /** 拒参向量（位置参数 / 未知旗标 / 缺值 / 越界 / 端口两两同值 / `--only` 与被排除端的端口旗标，`test/dev-entrypoint.test.mjs` 同轴覆盖） */
     rejections: [
       rejectionVector(["5174"], "不接受位置参数"),
       rejectionVector(["--dev-port", "5174", "5311"], "不接受位置参数"),
@@ -615,6 +619,21 @@ function launchersFamily() {
       rejectionVector(["--gateway-port", "5174"], "不能同值"),
       rejectionVector(["--console-port", "5173"], "不能同值"),
       rejectionVector(["--console-port", "5310"], "不能同值"),
+      // --only 面：缺值 / 取值集 / 被它排除的那一端仍给端口旗标（收下 = 静默忽略，正是旧缺陷的一半）
+      rejectionVector(["--only"], "缺值"),
+      rejectionVector(["--only", "overlay"], "只认 live / console"),
+      rejectionVector(["--only", "live", "--console-port", "5199"], "不参与启动"),
+      rejectionVector(["--only", "console", "--dev-port", "5198"], "不参与启动"),
+      // 别名同轴：`--port` 就是 --dev-port，--only console 下同样不参与启动
+      rejectionVector(["--only", "console", "--port", "5198"], "不参与启动"),
+      // 排除先于撞值：报的是「那一端不起」，不是「端口撞了」
+      rejectionVector(
+        ["--only", "live", "--dev-port", "5174", "--console-port", "5174"],
+        "不参与启动",
+      ),
+      rejectionVector(["--only", "live", "--console-port", "5173"], "不参与启动"),
+      // 单端仍撞的轴：起着的两枚（live vite + 网关）同值照拒
+      rejectionVector(["--only", "live", "--dev-port", "5310"], "不能同值"),
     ],
     /**
      * `splitArgs` 的返回落进 JSON 的形制：未给的端口 / source 记 null（JSON 没有 undefined），
@@ -638,6 +657,19 @@ function launchersFamily() {
         argv: ["--console-port", "5198"],
         expect: { devPort: null, gatewayPort: null, source: null, noGateway: false, help: false },
       },
+      // --only 面：单端放行 + 未起的那端不再占端口（撞它的默认值不算撞，与上面六枚撞值向量成对）
+      { argv: ["--only", "live"], expect: { only: "live" } },
+      { argv: ["--only", "console", "--no-gateway"], expect: { only: "console", noGateway: true } },
+      {
+        argv: ["--only", "live", "--gateway-port", "5174"],
+        expect: { only: "live", gatewayPort: 5174 },
+      },
+      {
+        argv: ["--only", "console", "--console-port", "5199"],
+        expect: { only: "console", consolePort: 5199 },
+      },
+      // 单端仍然要撞的轴见 rejections 的 `--only live --dev-port 5310`：未起的那端退出比对，
+      // 起着的两枚照旧各占一枚端口
     ].map((v) => ({ ...v, expect: trimSplit(splitArgs(v.argv)) })),
     gatewayServeArgs: {
       empty: clone(gatewayServeArgs({})),

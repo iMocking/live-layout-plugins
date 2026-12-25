@@ -3055,7 +3055,8 @@
         "--dev-port",
         "--gateway-port",
         "--console-port",
-        "--source"
+        "--source",
+        "--only"
       ],
       "bool": [
         "--no-gateway",
@@ -3069,6 +3070,10 @@
         "stub",
         "open",
         "enhancer"
+      ],
+      "appValues": [
+        "live",
+        "console"
       ]
     },
     "stopFlags": [
@@ -3309,6 +3314,99 @@
           "rejected": true,
           "messageIncludes": "不能同值"
         }
+      },
+      {
+        "argv": [
+          "--only"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "缺值"
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "overlay"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "只认 live / console"
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "live",
+          "--console-port",
+          "5199"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不参与启动"
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "console",
+          "--dev-port",
+          "5198"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不参与启动"
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "console",
+          "--port",
+          "5198"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不参与启动"
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "live",
+          "--dev-port",
+          "5174",
+          "--console-port",
+          "5174"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不参与启动"
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "live",
+          "--console-port",
+          "5173"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不参与启动"
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "live",
+          "--dev-port",
+          "5310"
+        ],
+        "expect": {
+          "rejected": true,
+          "messageIncludes": "不能同值"
+        }
       }
     ],
     "splitArgsProjection": {
@@ -3325,6 +3423,7 @@
           "gatewayPort": null,
           "consolePort": null,
           "source": null,
+          "only": null,
           "noGateway": false,
           "help": false
         }
@@ -3339,6 +3438,7 @@
           "gatewayPort": null,
           "consolePort": null,
           "source": null,
+          "only": null,
           "noGateway": false,
           "help": false
         }
@@ -3355,6 +3455,7 @@
           "gatewayPort": 5311,
           "consolePort": null,
           "source": "stub",
+          "only": null,
           "noGateway": false,
           "help": false
         }
@@ -3369,6 +3470,72 @@
           "gatewayPort": null,
           "consolePort": 5198,
           "source": null,
+          "only": null,
+          "noGateway": false,
+          "help": false
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "live"
+        ],
+        "expect": {
+          "devPort": null,
+          "gatewayPort": null,
+          "consolePort": null,
+          "source": null,
+          "only": "live",
+          "noGateway": false,
+          "help": false
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "console",
+          "--no-gateway"
+        ],
+        "expect": {
+          "devPort": null,
+          "gatewayPort": null,
+          "consolePort": null,
+          "source": null,
+          "only": "console",
+          "noGateway": true,
+          "help": false
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "live",
+          "--gateway-port",
+          "5174"
+        ],
+        "expect": {
+          "devPort": null,
+          "gatewayPort": 5174,
+          "consolePort": null,
+          "source": null,
+          "only": "live",
+          "noGateway": false,
+          "help": false
+        }
+      },
+      {
+        "argv": [
+          "--only",
+          "console",
+          "--console-port",
+          "5199"
+        ],
+        "expect": {
+          "devPort": null,
+          "gatewayPort": null,
+          "consolePort": 5199,
+          "source": null,
+          "only": "console",
           "noGateway": false,
           "help": false
         }

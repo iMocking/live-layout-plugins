@@ -5,9 +5,11 @@
  * 原 13 条用例的去向：**10 条搬 Go**（`internal/launch`、`internal/proc`、`cmd/lh-dev`、`cmd/lh-stop`、
  * `cmd/lh-doctor`，同名判据见各包 `_test.go`），本文件只留 **3 条 Node 侧才做得了的对账**：
  *
- *  1. **根脚本表**：五枚启动器键必须指向仓内薄壳（`node scripts/run-go.mjs <子命令>`），谓词仍命中
+ *  1. **根脚本表**：八枚启动器键必须指向仓内薄壳（`node scripts/run-go.mjs <子命令>`），谓词仍命中
  *     `/^node scripts\/[a-z-]+\.mjs/`（§9.5 形制 b 保住这条）；`stub` 显式带 `--source stub`；
- *     `start:gateway` 保留 `--serve`（DEC-43 的假成功面，丢了 = 只打印状态）。
+ *     `start:gateway` 保留 `--serve`（DEC-43 的假成功面，丢了 = 只打印状态）；单端两枚键带
+ *     `--only live` / `--only console`，且这枚旗标与它的取值都得在契约件的 devFlags 族里
+ *     （键指向启动器不认的形制时，红要落在这条上而不是「命令跑不起来」）。
  *  2. **入口清单与 launchers 族同源**：五枚入口由 `contract/gateway-v1.json` 的
  *     `launchers.overlayEntries` 承载（Go 侧 `internal/launch` 的同一提取谓词已对账），
  *     Node 侧再与两枚 `vite.config.ts` 的 input 表 + console 路由表现读对账——两边都得是现算，
@@ -39,6 +41,7 @@ import {
   overlayUrls,
   parseConsoleRoutes,
   splitArgs,
+  startsApp,
 } from "../scripts/lib/dev.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -49,17 +52,32 @@ const toPosix = (p) => p.split("\\").join("/");
 
 // ---------------------------------------------------------------- ① 脚本表
 
-test("根脚本表：五枚启动器键指向仓内薄壳（run-go.mjs），stub/--serve/clean 语义在位（T-4.4 / §9.6 项 1）", () => {
+test("根脚本表：八枚启动器键指向仓内薄壳（run-go.mjs），stub/--serve/--only/clean 语义在位（T-4.4 / §9.6 项 1）", () => {
   const keys = Object.keys(pkg.scripts);
   assert.ok(keys.length >= 22, `根 scripts 只有 ${keys.length} 键，与 T-4.4 落码后的预期面不符`);
   const viaShell = {
     dev: /^node scripts\/run-go\.mjs dev$/,
+    "dev:live": /^node scripts\/run-go\.mjs dev --only live$/,
+    "dev:console": /^node scripts\/run-go\.mjs dev --only console$/,
     "dev:overlay": /^node scripts\/run-go\.mjs dev --no-gateway$/,
     stub: /^node scripts\/run-go\.mjs dev --source stub$/,
     stop: /^node scripts\/run-go\.mjs stop$/,
     doctor: /^node scripts\/run-go\.mjs doctor$/,
     "start:gateway": /^node scripts\/run-go\.mjs gateway --serve$/,
   };
+  // 单端那两枚键的旗标必须在 dev 旗标表里：表里没它 = 键指向一个启动器不认的形制
+  for (const key of ["--only"]) {
+    assert.ok(
+      pack.launchers.devFlags.value.includes(key),
+      `dev:live / dev:console 用的 ${key} 不在契约件的 devFlags.value 里（两侧旗标表分叉）`,
+    );
+  }
+  for (const app of ["live", "console"]) {
+    assert.ok(
+      pack.launchers.devFlags.appValues.includes(app),
+      `--only ${app} 的取值不在契约件的 devFlags.appValues 里`,
+    );
+  }
   for (const [k, shape] of Object.entries(viaShell)) {
     assert.ok(Object.hasOwn(pkg.scripts, k), `scripts 缺 ${k}（AC-A-02 要「两条命令内起起来」）`);
     const value = pkg.scripts[k];
@@ -212,6 +230,48 @@ test("console 臂：--console-port 进放行投影，缺值 / 非数字 / 越界
     ["--gateway-port", String(pack.ports.defaults.console)],
   ]) {
     assert.throws(() => splitArgs(argv), /不能同值/, `${argv.join(" ")} 应因撞默认端口被拒`);
+  }
+});
+
+test("`--only` 臂：单端放行、被排除那一端的端口旗标拒、未起的那端退出撞值比对", () => {
+  assert.equal(splitArgs(["--only", "live"]).only, "live");
+  const solo = splitArgs(["--only", "console", "--no-gateway"]);
+  assert.equal(solo.only, "console");
+  assert.equal(solo.noGateway, true);
+  // startsApp 的真值表：未给 --only 两端都起，给了只起那一枚
+  assert.equal(startsApp(undefined, "live"), true);
+  assert.equal(startsApp("live", "live"), true);
+  assert.equal(startsApp("live", "console"), false);
+  // 对照臂：同一枚端口旗标单独出现是放行的——红只在它与 --only 同时出现时咬，不是把旗标本体禁了
+  assert.equal(splitArgs(["--console-port", "5199"]).consolePort, 5199);
+  assert.equal(splitArgs(["--dev-port", "5198"]).devPort, 5198);
+  assert.throws(
+    () => splitArgs(["--only", "live", "--console-port", "5199"]),
+    /不参与启动/,
+    "--only live 时 --console-port 应被拒（那一端根本不起）",
+  );
+  // 别名同轴：--port 就是 --dev-port，--only console 下同样不参与启动
+  assert.throws(() => splitArgs(["--only", "console", "--port", "5198"]), /不参与启动/);
+  // 未起的那端不再占端口：网关用 console 的默认端口合法（三进程 → 两进程）
+  assert.equal(
+    splitArgs(["--only", "live", "--gateway-port", String(pack.ports.defaults.console)])
+      .gatewayPort,
+    pack.ports.defaults.console,
+  );
+  // 但起着的两枚照旧各占一枚，否则上面那条是放宽而不是按端数收窄
+  assert.throws(
+    () => splitArgs(["--only", "live", "--dev-port", String(pack.ports.defaults.gateway)]),
+    /不能同值/,
+  );
+  // pack 里所有 --only 相关拒收向量逐条咬住（Go 侧同一批向量在 internal/launch 的 rejections 臂）
+  const vectors = pack.launchers.rejections.filter((v) => v.argv.includes("--only"));
+  assert.ok(vectors.length >= 6, `--only 拒收向量只有 ${vectors.length} 条`);
+  for (const v of vectors) {
+    assert.throws(
+      () => splitArgs(v.argv),
+      (error) => String(error.message).includes(v.expect.messageIncludes),
+      `${v.argv.join(" ")} 未按件内拒因拒收`,
+    );
   }
 });
 

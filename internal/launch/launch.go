@@ -29,7 +29,7 @@ import (
 )
 
 // ValueFlags 是带值旗标（值必须在它后面一位）。
-var ValueFlags = []string{"--port", "--dev-port", "--gateway-port", "--console-port", "--source"}
+var ValueFlags = []string{"--port", "--dev-port", "--gateway-port", "--console-port", "--source", "--only"}
 
 // BoolFlags 是本入口认的开关旗标；其余 `--*` 一律拒，不静默忽略（静默忽略正是旧缺陷的一半）。
 var BoolFlags = []string{"--no-gateway", "--help", "-h"}
@@ -52,6 +52,11 @@ const (
 	AppLive    = "live"
 	AppConsole = "console"
 )
+
+// AppKinds 是 `--only` 的取值集，与 BuildEntries 写进 Entry.App 的那两枚同一把尺
+// （npm 侧同名表在 scripts/lib/dev.mjs 的 APP_KINDS，两侧由契约件
+// launchers.devFlags.appValues 对账；此处不另写第三份名单）。
+var AppKinds = []string{AppLive, AppConsole}
 
 // ErrUsage 标记「可执行报错」（对应 JS 的 DevUsageError）：调用方据此打用法并退 2，
 // 而不是把任意异常当成参数问题。判定用 IsUsage（errors.Is），不比字符串。
@@ -76,8 +81,14 @@ type Args struct {
 	GatewayPort *int
 	ConsolePort *int
 	Source      *string
+	Only        *string
 	NoGateway   bool
 	Help        bool
+}
+
+// StartsApp 判定某枚 vite 是否参与本次启动（cmd 侧只问不判；JS 侧同名函数 startsApp）。
+func StartsApp(only *string, app string) bool {
+	return only == nil || *only == app
 }
 
 // Entry 是 vite input 表（或 console 路由表）里的一枚可抄入口。
@@ -127,8 +138,9 @@ type Occupied struct {
 
 // SplitArgs 解析 `npm run dev -- …` 转发过来的参数（对应 JS 的 splitArgs）。
 //
-// 三种必须响的输入：① 裸位置参数（旧缺陷是它被 vite 当成项目 root，换端口静默失败）；
-// ② 未知旗标 / 带值旗标缺值；③ `--host`（dev 只按端口表绑环回，DEC-18）。
+// 四种必须响的输入：① 裸位置参数（旧缺陷是它被 vite 当成项目 root，换端口静默失败）；
+// ② 未知旗标 / 带值旗标缺值；③ `--host`（dev 只按端口表绑环回，DEC-18）；
+// ④ `--only <live|console>` 与被它排除的那枚端口旗标同时出现（那一端根本不起，收下等于静默忽略）。
 func SplitArgs(argv []string) (*Args, error) {
 	out := &Args{}
 	for i := 0; i < len(argv); i++ {
@@ -181,6 +193,26 @@ func SplitArgs(argv []string) (*Args, error) {
 			}
 			v := value
 			out.Source = &v
+		case "--only":
+			if !contains(AppKinds, value) {
+				return nil, usage("--only 只认 %s，实得 %s", strings.Join(AppKinds, " / "), jsonQuote(value))
+			}
+			v := value
+			out.Only = &v
+		}
+	}
+	// 不起那一端 vite 时，它的端口旗标也不接受：静默收下等于让「以为换了端口」的人继续以为换了
+	var excluded []string
+	if out.Only != nil {
+		if out.DevPort != nil && !StartsApp(out.Only, AppLive) {
+			excluded = append(excluded, "--dev-port")
+		}
+		if out.ConsolePort != nil && !StartsApp(out.Only, AppConsole) {
+			excluded = append(excluded, "--console-port")
+		}
+		if len(excluded) > 0 {
+			return nil, usage("%s 不参与启动：--only %s 只起那一端 vite，换端口请直接去掉这枚旗标",
+				strings.Join(excluded, " / "), *out.Only)
 		}
 	}
 	type portArg struct {
@@ -188,11 +220,30 @@ func SplitArgs(argv []string) (*Args, error) {
 		value    *int
 		fallback int
 	}
+	// 默认端口也是生效端口：只给一枚显式旗标、另一枚走缺省时同样会撞端口（未起的那端不占端口）
 	ports := []portArg{
 		{"--dev-port", out.DevPort, contract.DefaultDevServerPort},
 		{"--gateway-port", out.GatewayPort, contract.DefaultGatewayPort},
 		{"--console-port", out.ConsolePort, contract.DefaultConsolePort},
 	}
+	kept := ports[:0]
+	for _, p := range ports {
+		switch p.flag {
+		case "--dev-port":
+			if StartsApp(out.Only, AppLive) {
+				kept = append(kept, p)
+			}
+		case "--console-port":
+			if StartsApp(out.Only, AppConsole) {
+				kept = append(kept, p)
+			}
+		case "--gateway-port":
+			if !out.NoGateway {
+				kept = append(kept, p)
+			}
+		}
+	}
+	ports = kept
 	for i := 0; i < len(ports); i++ {
 		for j := i + 1; j < len(ports); j++ {
 			// 默认端口也是生效端口：只给一枚显式旗标、另一枚走缺省时同样会撞端口
@@ -204,8 +255,8 @@ func SplitArgs(argv []string) (*Args, error) {
 				valueB = *ports[j].value
 			}
 			if valueA == valueB {
-				return nil, usage("%s 与 %s 不能同值（%d）：三条进程要各占一枚端口",
-					ports[i].flag, ports[j].flag, valueA)
+				return nil, usage("%s 与 %s 不能同值（%d）：%d 条进程要各占一枚端口",
+					ports[i].flag, ports[j].flag, valueA, len(ports))
 			}
 		}
 	}
@@ -219,7 +270,8 @@ func usageFlagList() string {
 		alias = ""
 	}
 	return "--dev-port" + alias + " <n> / --console-port <n> / --gateway-port <n> / --source <" +
-		strings.Join(contract.SourceKinds, "|") + "> / --no-gateway / --help"
+		strings.Join(contract.SourceKinds, "|") + "> / --only <" + strings.Join(AppKinds, "|") +
+		"> / --no-gateway / --help"
 }
 
 var portDigits = regexp.MustCompile(`^[0-9]+$`)

@@ -191,10 +191,14 @@ func TestDevHelpAndRejections(t *testing.T) {
 		t.Errorf("--help 应退 0，实得 %d", rc)
 	}
 	text := out.String()
-	for _, needle := range []string{"用法：npm run dev -- [flags]", "别名 --port", "npm run stop", "--no-gateway", "--source", "--console-port"} {
+	for _, needle := range []string{"用法：npm run dev -- [flags]", "别名 --port", "npm run stop", "--no-gateway", "--source", "--console-port", "--only"} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("--help 文案缺 %q：%s", needle, text)
 		}
+	}
+	// 单端两枚 npm 键用的旗标必须能在 --help 面上抄到（照 `--help` 抄不到 = 能用但没人知道）
+	if !strings.Contains(text, "--only <live|console>") {
+		t.Errorf("--help 没写 --only 的取值集：%s", text)
 	}
 	for _, argv := range [][]string{
 		{"5174"},
@@ -209,6 +213,11 @@ func TestDevHelpAndRejections(t *testing.T) {
 		{"--console-port", "5173"},
 		{"--dev-port", "5310"},
 		{"--gateway-port", "5174"},
+		// --only 面：缺值 / 取值集 / 被排除那一端仍给端口旗标（别名同轴）
+		{"--only"},
+		{"--only", "overlay"},
+		{"--only", "live", "--console-port", "5176"},
+		{"--only", "console", "--port", "5176"},
 	} {
 		out.Reset()
 		rc := run(env.d, argv, &out)
@@ -464,6 +473,94 @@ func TestDevNoGatewaySkipsGatewayChild(t *testing.T) {
 		st.Procs[0].Kind != launch.KindOverlay || st.Procs[0].Port != 5198 ||
 		st.Procs[1].Kind != launch.KindConsole || st.Procs[1].Port != 5197 {
 		t.Errorf("--no-gateway 账本应记 overlay + console：%+v", st.Procs)
+	}
+}
+
+func TestDevOnlySingleApp(t *testing.T) {
+	// 把 console 的默认端口标成被占：整栈跑必须红，单端跑必须照起——这才证明 --only
+	// 真的把那枚进程从预检与 spawn 里拿掉了，而不是起了两枚只藏一行输出。
+	busyConsole := func(list []proc.Target) []proc.Check {
+		res := make([]proc.Check, len(list))
+		for i, target := range list {
+			res[i] = proc.Check{
+				Port: target.Port, Host: target.Host, Free: target.Port != contract.DefaultConsolePort,
+			}
+		}
+		return res
+	}
+	ctl := newFakeEnv(t, contract.DefaultDevServerPort, contract.DefaultGatewayPort, contract.DefaultConsolePort)
+	ctl.d.probe = busyConsole
+	var ctlOut bytes.Buffer
+	if rc := run(ctl.d, nil, &ctlOut); rc != 1 {
+		t.Fatalf("对照臂：console 端口被占时整栈应退 1，实得 %d：%s", rc, ctlOut.String())
+	}
+	if len(*ctl.reqs) != 0 {
+		t.Errorf("对照臂预检失败时不应 spawn：%+v", *ctl.reqs)
+	}
+	if !strings.Contains(ctlOut.String(), "console dev server") {
+		t.Errorf("对照臂应点名被占的是 console 那枚：%s", ctlOut.String())
+	}
+
+	env := newFakeEnv(t, contract.DefaultDevServerPort, contract.DefaultGatewayPort, contract.DefaultConsolePort)
+	env.d.probe = busyConsole
+	var out bytes.Buffer
+	if rc := run(env.d, []string{"--only", "live"}, &out); rc != 0 {
+		t.Fatalf("--only live 应退 0（未起那一端不参与预检），实得 %d：%s", rc, out.String())
+	}
+	if len(*env.reqs) != 2 ||
+		(*env.reqs)[0].kind != launch.KindGateway || (*env.reqs)[1].kind != launch.KindOverlay {
+		t.Fatalf("--only live 应只 spawn 网关 + live vite：%+v", *env.reqs)
+	}
+	if got := (*env.reqs)[1].cwd; !strings.HasSuffix(filepath.ToSlash(got), "/apps/live") {
+		t.Errorf("--only live 的 vite root 应是 apps/live，实得 %s", got)
+	}
+	text := out.String()
+	for _, needle := range []string{
+		"单端 vite 绑（--only live）127.0.0.1：live dev server :5173（2 枚入口）",
+		"✓ http://127.0.0.1:5173/index.html   观众可见层画面",
+		"dev 账本",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("输出缺 %q：%s", needle, text)
+		}
+	}
+	for _, absent := range []string{"两枚 vite 均绑", "5174/#/", "运营台（console #/ops）"} {
+		if strings.Contains(text, absent) {
+			t.Errorf("--only live 的面上不该出现 %q：%s", absent, text)
+		}
+	}
+	var st proc.State
+	if err := json.Unmarshal(*env.ledgerRaw, &st); err != nil {
+		t.Fatalf("账本 JSON 不可解：%v", err)
+	}
+	if len(st.Procs) != 2 || st.Procs[0].Kind != launch.KindGateway || st.Procs[1].Kind != launch.KindOverlay {
+		t.Errorf("--only live 的账本应只记网关 + overlay：%+v", st.Procs)
+	}
+
+	// 另一端 + --no-gateway：只剩一枚 vite，网关那行横幅与白名单播报都不该出现
+	env2 := newFakeEnv(t, contract.DefaultDevServerPort, contract.DefaultGatewayPort, contract.DefaultConsolePort)
+	var out2 bytes.Buffer
+	if rc := run(env2.d, []string{"--only", "console", "--no-gateway"}, &out2); rc != 0 {
+		t.Fatalf("--only console --no-gateway 应退 0，实得 %d：%s", rc, out2.String())
+	}
+	if len(*env2.reqs) != 1 || (*env2.reqs)[0].kind != launch.KindConsole {
+		t.Fatalf("--only console --no-gateway 应只 spawn console vite：%+v", *env2.reqs)
+	}
+	if got := (*env2.reqs)[0].cwd; !strings.HasSuffix(filepath.ToSlash(got), "/apps/console") {
+		t.Errorf("--only console 的 vite root 应是 apps/console，实得 %s", got)
+	}
+	text2 := out2.String()
+	for _, needle := range []string{
+		"单端 vite 绑（--only console）127.0.0.1：console dev server :5174（3 个路由，DEC-86）",
+		"✓ http://127.0.0.1:5174/#/ops   运营台（console #/ops）",
+		"网关未起（--no-gateway）",
+	} {
+		if !strings.Contains(text2, needle) {
+			t.Errorf("输出缺 %q：%s", needle, text2)
+		}
+	}
+	if strings.Contains(text2, "5173/") {
+		t.Errorf("--only console 的照抄区不该出现 live 那枚入口：%s", text2)
 	}
 }
 

@@ -14,6 +14,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/iMocking/live-layout-plugins/internal/contract"
+)
+
+// consoleDefault / gatewayDefault 取自唯一常量点 internal/contract（本文件不写端口字面量）。
+var (
+	consoleDefault = strconv.Itoa(contract.DefaultConsolePort)
+	gatewayDefault = strconv.Itoa(contract.DefaultGatewayPort)
 )
 
 type launchPack struct {
@@ -26,6 +34,7 @@ type launchPack struct {
 			Bool         []string          `json:"bool"`
 			PortAlias    map[string]string `json:"portAlias"`
 			SourceValues []string          `json:"sourceValues"`
+			AppValues    []string          `json:"appValues"`
 		} `json:"devFlags"`
 		StopFlags  []string `json:"stopFlags"`
 		Rejections []struct {
@@ -111,7 +120,7 @@ func TestSplitArgsRejectionsFromPack(t *testing.T) {
 
 func projectionOf(a *Args) map[string]any {
 	out := map[string]any{
-		"devPort": nil, "gatewayPort": nil, "consolePort": nil, "source": nil,
+		"devPort": nil, "gatewayPort": nil, "consolePort": nil, "source": nil, "only": nil,
 		"noGateway": a.NoGateway, "help": a.Help,
 	}
 	if a.DevPort != nil {
@@ -125,6 +134,9 @@ func projectionOf(a *Args) map[string]any {
 	}
 	if a.Source != nil {
 		out["source"] = *a.Source
+	}
+	if a.Only != nil {
+		out["only"] = *a.Only
 	}
 	return out
 }
@@ -163,6 +175,38 @@ func TestDevFlagTablesMatchPack(t *testing.T) {
 	}
 	if !reflect.DeepEqual(PortAlias, p.Launchers.DevFlags.PortAlias) {
 		t.Errorf("PortAlias = %v，件内 %v", PortAlias, p.Launchers.DevFlags.PortAlias)
+	}
+	// `--only` 的取值集：件里那份由生成器从 scripts/lib/dev.mjs 的 APP_KINDS 现算，这里比 Go 侧同名表
+	if !reflect.DeepEqual(AppKinds, p.Launchers.DevFlags.AppValues) {
+		t.Errorf("AppKinds = %v，件内 %v", AppKinds, p.Launchers.DevFlags.AppValues)
+	}
+	for _, app := range p.Launchers.DevFlags.AppValues {
+		if _, err := SplitArgs([]string{"--only", app}); err != nil {
+			t.Errorf("--only %s 应被接受：%v", app, err)
+		}
+		// StartsApp 的真值表：未给 --only 时两端都起，给了只起那一枚
+		if !StartsApp(nil, app) || !StartsApp(strPtr(app), app) {
+			t.Errorf("StartsApp 在 app=%s 上判错（nil / 同值都必须起）", app)
+		}
+		for _, other := range AppKinds {
+			if other != app && StartsApp(strPtr(app), other) {
+				t.Errorf("--only %s 下 %s 不该参与启动", app, other)
+			}
+		}
+	}
+	if _, err := SplitArgs([]string{"--only", "nope"}); err == nil {
+		t.Error("--only nope 应被拒")
+	}
+	// 被排除那一端的端口旗标必须拒（静默收下等于「以为换了端口」）
+	if _, err := SplitArgs([]string{"--only", "live", "--console-port", "5199"}); err == nil {
+		t.Error("--only live --console-port 应被拒")
+	}
+	// 未起的那端不再占端口：撞它的默认值不算撞；起着的两枚同值照拒
+	if _, err := SplitArgs([]string{"--only", "live", "--gateway-port", consoleDefault}); err != nil {
+		t.Errorf("--only live 时网关可以用 console 的默认端口（%s）：%v", consoleDefault, err)
+	}
+	if _, err := SplitArgs([]string{"--only", "live", "--dev-port", gatewayDefault}); err == nil {
+		t.Errorf("--only live 下 dev 与网关同值（%s）应被拒", gatewayDefault)
 	}
 	// 合法取值不在本包另写一份：SplitArgs 读的是 contract.SourceKinds
 	for _, s := range p.Launchers.DevFlags.SourceValues {
