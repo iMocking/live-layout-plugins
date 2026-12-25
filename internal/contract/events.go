@@ -1,6 +1,7 @@
 // 归一化事件、控制类消息与事件校验（对应 packages/shared/src/events.ts）
 //
-// 归属：两端各有一份需同源。上屏分档是**许可名单**（4 枚）；那份 6 项表只是 TS 契约测试
+// 归属：两端各有一份需同源。上屏分档是**许可名单**（5 枚，DEC-96 甲 之后含 chat.raw）；
+// 那份非上屏表只是 TS 契约测试
 // 的断言名单，二者之和 10 ≠ 11，差的是 `event.sc`（规格 §3.3 末）⇒ Go 侧不得把 6 项表
 // 当禁集反向使用，否则 `event.sc` 会静默进观众可见层。
 package contract
@@ -22,17 +23,19 @@ var EventTypes = []string{
 	"pin.ask",
 }
 
-// OverlayEventTypes 是观众可见层事件流允许的四类（REQ-10 / DEC-3）——唯一的上屏判据。
+// OverlayEventTypes 是观众可见层事件流允许的五类（REQ-10 / DEC-3 / DEC-96 甲）——唯一的上屏判据。
+// 第五枚 `chat.raw` 是 2026-12-25 的改判：增强链路要能把普通弹幕滚进观众画面，代价是上屏面
+// 自此承载未经人工审核的观众内容，REQ-17 的名单因此必须有真实强制点（DEC-96 §10.2 的 E0）。
 var OverlayEventTypes = []string{
 	"event.guard",
 	"event.gift",
 	"event.follow",
 	"pin.ask",
+	"chat.raw",
 }
 
-// NonOverlayEventTypes 是 TS 契约测试用作断言的六枚（**不是**运行期禁集，见文件头）。
+// NonOverlayEventTypes 是 TS 契约测试用作断言的五枚（**不是**运行期禁集，见文件头）。
 var NonOverlayEventTypes = []string{
-	"chat.raw",
 	"chat.cmd",
 	"enter.note",
 	"metric.like",
@@ -40,7 +43,7 @@ var NonOverlayEventTypes = []string{
 	"metric.extended",
 }
 
-// ControlTypes 是十三型控制类消息（docs/02 §3.1 + DEC-51 三型 + DEC-64 两型 + DEC-88 两型）。
+// ControlTypes 是十五型控制类消息（docs/02 §3.1 + DEC-51 三型 + DEC-64 两型 + DEC-88 两型 + DEC-95 两型）。
 var ControlTypes = []string{
 	"session.hello",
 	"session.snapshot",
@@ -55,9 +58,11 @@ var ControlTypes = []string{
 	"theme.state",
 	"storage.save",
 	"storage.state",
+	"secrets.set",
+	"secrets.state",
 }
 
-// WireTypes 是线上 type 全集（事件 + 控制 = 24）；未知 type 必须被静默忽略（REQ-13 / REQ-24）。
+// WireTypes 是线上 type 全集（事件 + 控制 = 26）；未知 type 必须被静默忽略（REQ-13 / REQ-24）。
 var WireTypes = append(append([]string{}, EventTypes...), ControlTypes...)
 
 // IsKnownWireType 判定 type 是否在线上全集内。

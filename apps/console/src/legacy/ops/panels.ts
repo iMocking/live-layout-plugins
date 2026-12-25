@@ -63,14 +63,23 @@ import {
 } from "./storage.ts";
 import {
   CONFIG_APPLY_TYPE,
+  CRED_FIELDS,
+  CRED_FIELD_LIST,
+  CRED_SEND_ACTION,
+  SECRETS_SET_TYPE,
   createSourceModel,
+  credCheckRows,
+  credPlanPayload,
   isSourceField,
+  renderCredCheckRead,
+  renderCredRead,
   renderSourceShell,
   renderSourceEffectRead,
   renderSourceLinkRead,
   renderSourceScopeRead,
   sourceControlPatches,
   SOURCE_FIELDS,
+  type CredField,
   type SourceField,
   type SourceModel,
 } from "./sources.ts";
@@ -103,6 +112,12 @@ export const PANEL_ANCHORS = Object.freeze({
   srcDirty: '[data-lh-ops-value="src-dirty"]',
   /** 四个热改控件：值写回与 change 分派共用这一枚选择器 */
   srcField: (key: string) => `[data-lh-ops-src="${key}"]`,
+  /** DEC-95 卡 A：凭据读数、五道自检、两枚真值控件、提交按钮 */
+  srcCred: '[data-lh-ops="src-cred"]',
+  srcCheck: '[data-lh-ops="src-check"]',
+  credSent: '[data-lh-ops-value="cred-sent"]',
+  credField: (key: string) => `[data-lh-ops-cred="${key}"]`,
+  credSend: `[data-lh-ops-act="${CRED_SEND_ACTION}"]`,
 });
 
 /** 滚动区「本来就在底部」的判定余量（亚像素与滚动条宽度不让它刚好等于 0） */
@@ -200,6 +215,9 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   const srcLink = pick(sourceMount, PANEL_ANCHORS.srcLink, "src-link");
   const srcScope = pick(sourceMount, PANEL_ANCHORS.srcScope, "src-scope");
   const srcDirty = pick(sourceMount, PANEL_ANCHORS.srcDirty, "src-dirty");
+  const srcCred = pick(sourceMount, PANEL_ANCHORS.srcCred, "src-cred");
+  const srcCheck = pick(sourceMount, PANEL_ANCHORS.srcCheck, "src-check");
+  const credSent = pick(sourceMount, PANEL_ANCHORS.credSent, "cred-sent");
 
   /** 顶栏 chip 的接线状态：missing 时在本面板读数里点名 */
   let chipMissing = false;
@@ -214,6 +232,14 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   let lastSrcSnapshots = -1;
   /** 正在键入的控件（focusin 记、change 清）：在途改动与键入中的值都不许被旧快照回写覆盖 */
   let srcEditing: SourceField | null = null;
+  /**
+   * 凭据写面的本地回执（DEC-95 卡 A）。这里**只允许出现键名与三态**：原文在 `onCredSend` 的
+   * 局部里活到 `send` 那一瞬，函数返回前控件已清空，所以本变量、模块级变量、内存态三处都拿不到它。
+   */
+  let credNotice = "";
+  /** 本机发出过几次 secrets.set（只数「发出去了」，不代表写盘成功——成功由 secrets.state 说话） */
+  let credSends = 0;
+  let lastCredStates = -1;
   /** 上一次重画时看到的链路相位：相位单独变化也要刷新读数，否则读数会停在旧相位 */
   let lastPhase = "";
 
@@ -310,7 +336,65 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     if (srcDirty !== null) srcDirty.textContent = `待对齐 ${String(src.heldPaths().length)}`;
     if (srcEffect !== null) srcEffect.innerHTML = renderSourceEffectRead(src, srcNotice);
     if (srcLink !== null) srcLink.innerHTML = renderSourceLinkRead(src.link());
+    /**
+     * 凭据两格的读数（回执 + 五道自检）。刻意**不**回写控件：`secrets.state` 只有三态与键名，
+     * 拿它往输入框里填就是拿脱敏值冒充原文，而清空后的控件本来就该是空的（DEC-95 §2.3）。
+     */
+    const secrets = collector.secrets();
+    if (credSent !== null) {
+      credSent.textContent =
+        credSends === 0 ? "未提交" : `本机已发 ${String(credSends)} 次 secrets.set`;
+    }
+    if (srcCred !== null) srcCred.innerHTML = renderCredRead(secrets, credNotice);
+    if (srcCheck !== null)
+      srcCheck.innerHTML = renderCredCheckRead(credCheckRows(cfg, src.link(), secrets));
     if (srcScope !== null) srcScope.innerHTML = renderSourceScopeRead();
+  }
+
+  /** 凭据控件本体（两格 + 提交按钮）；锚缺位时返回 null，由 `missing()` 那条路点名 */
+  function credBox(field: CredField): OpsField | null {
+    if (sourceMount === null) return null;
+    return sourceMount.querySelector(PANEL_ANCHORS.credField(field)) as OpsField | null;
+  }
+
+  /**
+   * 凭据提交（DEC-95 卡 A 的唯一写通道）：读两格 → **同一趟清空控件** → 现校 → 发一帧 `secrets.set`。
+   *
+   * 清控件先于发送是这条判据的全部：`send` 抛错、链路未就绪、被拒、未发送四种收场里，原文都不再
+   * 比局部变量活得更久。回执文本只念被改的**字段名**（`plan.keys`），绝不拼原文（DEC-95 §2.3）。
+   */
+  function onCredSend(): void {
+    const values: Record<CredField, string> = {
+      [CRED_FIELDS.room]: "",
+      [CRED_FIELDS.sessdata]: "",
+    };
+    for (const field of CRED_FIELD_LIST) {
+      const box = credBox(field);
+      if (box === null) continue;
+      values[field] = typeof box.value === "string" ? box.value : "";
+      box.value = "";
+    }
+    const plan = credPlanPayload(values[CRED_FIELDS.room], values[CRED_FIELDS.sessdata]);
+    if (!plan.ok) {
+      credNotice = plan.reason;
+      paintSource();
+      return;
+    }
+    if (opts.send(SECRETS_SET_TYPE, plan.payload)) {
+      credSends += 1;
+      credNotice = `已发出 secrets.set（本次改了 ${plan.keys.join(" / ")}），等 secrets.state 回执`;
+    } else {
+      credNotice = "未写出：链路未就绪（secrets.set 没发出去，本机文件未改动）";
+    }
+    paintSource();
+  }
+
+  /** 提交按钮的委托入口：只认 `data-lh-ops-act="cred-send"`，其余动作位一律不接 */
+  function onSourceClick(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    if (el.dataset.lhOpsAct !== CRED_SEND_ACTION) return;
+    onCredSend();
   }
 
   function onSourceFocus(event: OpsUIEvent): void {
@@ -481,6 +565,12 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       // 权威投影到了，本地回执就该让位给读数本身，不留旧的回执文本挡在中间
       srcNotice = "";
     }
+    // 新的 secrets.state 到了：本机那句「已发出」就让位给回执本身（同 storageNotice 的口径）
+    const credStates = collector.counters().secretsStates;
+    if (credStates !== lastCredStates) {
+      lastCredStates = credStates;
+      credNotice = "";
+    }
     paintSource();
     const storageStates = collector.counters().storageStates;
     if (storageStates !== lastStorageStates) {
@@ -520,6 +610,8 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   if (sourceMount !== null) {
     sourceMount.addEventListener("change", onSourceCommit);
     sourceMount.addEventListener("focusin", onSourceFocus);
+    // DEC-95 卡 A 的提交按钮：本机层唯一会把真值写出浏览器的动作，所以它单独一个入口、单独一条判据
+    sourceMount.addEventListener("click", onSourceClick);
   }
 
   const unsubscribe = collector.subscribe(syncFromCollector);
@@ -544,6 +636,7 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       if (sourceMount !== null) {
         sourceMount.removeEventListener("change", onSourceCommit);
         sourceMount.removeEventListener("focusin", onSourceFocus);
+        sourceMount.removeEventListener("click", onSourceClick);
       }
     },
     rundownModel: () => rd,

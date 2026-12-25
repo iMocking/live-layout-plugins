@@ -2,7 +2,8 @@
  * 落库禁用态黑盒（docs/design/react-split-persistence.md §7.3 / DEC-87 / REQ-56）。
  *
  * 真产物 `lh-gateway --serve` 在**仓库外的临时根**里起（临时根只铺 package.json 的
- * workspaces 标记 + 入库模板 config/config.yaml，因此不会读到本机 config.local.yaml）：
+ * workspaces 标记 + 入库模板 config/config.yaml）：隔离靠 `--config-dir` 显式钉住临时根的配置目录，
+ * **不靠 `cwd`**——目录解析锚在 exe 所在目录（DEC-90），只换 cwd 会照样读回本仓的 config.local.yaml：
  *   - 默认配置 `persist.enabled=false`：`/status.storage.state === "disabled"`；
  *   - `/api/events`、`/api/events/count`、`/api/sessions` 三路径 503 storage-disabled；
  *   - 不创建 `data/`、不落 sqlite 文件（禁用态零运行时开销的第一层外显）。
@@ -106,6 +107,11 @@ test("默认配置起真网关：/status.storage=disabled、/api/* 503、data/ �
     goArtifactPath("lh-gateway"),
     [
       "--serve",
+      // 目录锚在 **exe 所在目录**（DEC-90：发行件的配置跟着 exe 走），所以 `cwd: root` 定不了它——
+      // 不显式给 `--config-dir`，本用例会读到本机 `config/config.local.yaml`（主播把 persist 打开就红），
+      // 那测的是这台机器的状态而不是「默认配置」的语义。
+      "--config-dir",
+      join(root, "config"),
       "--source",
       "stub",
       "--host",

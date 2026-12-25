@@ -379,7 +379,7 @@ test("暂停冻结条数与视图：缓冲照滚、丢弃照涨、错过的条�
   assert.equal(h.feed.rows().at(-1).text, "第7条");
 });
 
-test("暂停期间上屏事件流条数不变（双投真 store + event.follow 对照臂）", () => {
+test("暂停只冻本机滚动区，不冻上屏事件流（chat.raw 是第五枚上屏类）", () => {
   const collector = createOpsCollector({ now: () => NOW_TS, window: 20 });
   const h = mountFeed({ collector });
   const store = storeMod.createStore({ giftCoin: 100, now: () => NOW_TS });
@@ -396,18 +396,18 @@ test("暂停期间上屏事件流条数不变（双投真 store + event.follow �
   };
   assert.equal(before.feed, 0);
   for (let i = 0; i < 5; i += 1) dual(chat(`暂停期第${String(i + 1)}条`, "open", "观众甲", i + 1));
+  // DEC-96 §7 Q3 裁甲：`chat.raw` 自本批起是第五枚上屏类，旧文断的「条数不变」方向是反的
+  // （规格 §10.4 点名这条要整条重写而不是加注）。现在钉的是增量与型别两轴，不是「不变」。
+  assert.equal(store.feed().length, before.feed + 5, "五条 chat.raw 没进上屏事件流（甲 未生效）");
+  assert.equal(store.counters().feedApplied, before.applied + 5, "上屏 feedApplied 没跟着弹幕走");
   dual(env("chat.cmd", { actor: { nickname: "观众乙", uid: "u-2" }, text: "命令弹幕" }, 6));
-  assert.equal(store.feed().length, before.feed, "本机层的弹幕与暂停动作影响了上屏事件流");
-  assert.equal(
-    store.counters().feedApplied,
-    before.applied,
-    "上屏 feedApplied 涨了（弹幕进了上屏面）",
-  );
+  assert.equal(store.feed().length, before.feed + 5, "非上屏类 chat.cmd 混进了上屏事件流");
+  assert.equal(store.counters().feedApplied, before.applied + 5, "chat.cmd 涨了上屏 feedApplied");
   assert.equal(h.feed.rows().length, before.ops, "暂停没冻住本机滚动区");
   assert.equal(h.feed.missed(), 6, "六个事件都没记成错过（暂停与内存态脱了节）");
-  // 对照臂：上屏面收得到可上屏的事件型，否则上面两个「不变」是探针坏了
+  // 对照臂：上屏面收得到另一枚可上屏事件型，否则上面的增量数不出「弹幕专属」那一档
   dual(env("event.follow", { actor: { nickname: "新观众", uid: "u-3" } }, 7));
-  assert.equal(store.feed().length, before.feed + 1, "对照臂没画上条目：本条用例的 0 命中无意义");
+  assert.equal(store.feed().length, before.feed + 6, "对照臂没画上条目：本条用例的增量无意义");
   assert.equal(h.feed.rows().length, before.ops, "可上屏事件混进了本机普通弹幕缓冲");
   // 源码面：本机层不调用上屏内存态
   const code = stripComments(readSrc("legacy/ops/feedlist.ts") + readSrc("legacy/ops/panels.ts"));

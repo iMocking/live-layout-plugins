@@ -23,6 +23,10 @@ type Source interface {
 	LastStatus() *contract.Object
 }
 
+// ImplNamed 是注入源自报实现名的窄可选接口（DEC-96 Q1 = A 档：注册表只认接缝，
+// 不认识 enhancer 是谁，因此实现名由注入方自己念出来给 `/status` 的 source.built 面）。
+type ImplNamed interface{ Implementation() string }
+
 // UnavailableSource 是占位源：available=false 是状态，不是错误（REQ-26 / T-3.6）。
 type UnavailableSource struct {
 	kind       string
@@ -140,6 +144,10 @@ type RegistryOptions struct {
 	Scheduler Scheduler
 	PaceScale *float64
 	Note      func(role string, fields *contract.Object)
+	// EnhancerFactory 造非官方增强通道的实例（DEC-96 Q1 = A 档：本包**不认识** enhancer 是谁，
+	// 只认这个接缝）。nil ⇒ enhancer 仍走占位源，于是删掉 internal/enhancer 后注册表照旧编译。
+	// 每次调用要返回同一实例（注册表按通道缓存），因此工厂本身应当是闭包持有的单例。
+	EnhancerFactory func() Source
 }
 
 // SourceRegistry 按通道惰性建实例，并保证阈值热改覆盖到已建实例。
@@ -217,6 +225,11 @@ func (r *SourceRegistry) Get(kind string) Source {
 			PaceScale: r.opts.PaceScale,
 			Note:      r.opts.Note,
 		})
+	} else if kind == "enhancer" && r.opts.EnhancerFactory != nil {
+		made = r.opts.EnhancerFactory()
+		if made == nil {
+			made = PlaceholderFor(kind)
+		}
 	} else {
 		made = PlaceholderFor(kind)
 	}
@@ -246,8 +259,17 @@ func (r *SourceRegistry) Built() []*contract.Object {
 	for _, kind := range r.order {
 		src := r.cache[kind]
 		impl := "UnavailableSource"
-		if _, ok := src.(*StubSource); ok {
+		switch src.(type) {
+		case *StubSource:
 			impl = "StubSource"
+		case *UnavailableSource:
+			impl = "UnavailableSource"
+		default:
+			if named, ok := src.(ImplNamed); ok {
+				impl = named.Implementation()
+			} else {
+				impl = "InjectedSource"
+			}
 		}
 		out = append(out, contract.ObjectOf(
 			"kind", src.Kind(),

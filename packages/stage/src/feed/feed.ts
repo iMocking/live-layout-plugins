@@ -2,12 +2,16 @@
  * T-1.5 / T-1.6 · 上屏事件流的模型与标记（纯函数，Node 侧可直接调用）
  *
  * 三条口径都在这里，不在 DOM 里：
- *  1. **四类**（REQ-10 / DEC-3）：判定复用共享包的 `isOverlayEventType`，本文件不再写一遍
- *     类型清单 —— 观众可见层允许什么事件，只有一个判定点。
+ *  1. **五类**（REQ-10 / DEC-3 / DEC-96 甲）：判定复用共享包的 `isOverlayEventType`，本文件不再写一遍
+ *     类型清单 —— 观众可见层允许什么事件，只有一个判定点。第五枚 `chat.raw`（普通弹幕）是
+ *     DEC-96 §7 Q3 裁甲 之后进来的；它承载未经人工审核的观众内容，因此 REQ-17 的名单强制点
+ *     是这条改判的前置（DEC-96 §10.2），上屏面自身不做任何名单判定。
  *  2. **阈值**（REQ-11）：复用同一条 `isGiftQualified`（网关计 `giftQualifiedCount` 用的也是
  *     它）。阈值取值走 `FeedPolicy.giftCoin` 注入，本文件不写 5000。
  *  3. **滚动窗口**（REQ-10 的容量面）：只留最后 N 条，超出丢最旧 —— 上限是节点数，
  *     不是计时器。这里没有「几秒后淡出」那类常驻调度（REQ-8 / AC-A-09）。
+ *     弹幕**与其余四类共用同一个窗口**（DEC-96 甲 的既定取舍，不单独开档、不做配额）：
+ *     代价是真房里高频率的弹幕会把上舰 / 关注挤出去，这是画面取舍而非缺陷。
  *
  * 输出是 markup 字符串（与 `hud/hud.ts` 的 `renderCells` 同一形制）：条目由 `link/bind.ts`
  * 一次性写进 `.lh-feed` 容器的 `innerHTML`，而槽位本身的几何始终来自 `--lh-slot-feed-*`。
@@ -27,15 +31,16 @@ import {
  */
 export const FEED_WINDOW = 8;
 
-/** 四类事件的展示档（类名与标签都挂在它上面，不给每种线上 type 单独开一档） */
-export type FeedKind = "guard" | "gift" | "follow" | "pin";
+/** 五类事件的展示档（类名与标签都挂在它上面，不给每种线上 type 单独开一档） */
+export type FeedKind = "guard" | "gift" | "follow" | "pin" | "chat";
 
-/** 线上 type → 展示档；判定与 `OVERLAY_EVENT_TYPES` 同源，四类之外的都拿不到档位 */
+/** 线上 type → 展示档；判定与 `OVERLAY_EVENT_TYPES` 同源，五类之外的都拿不到档位 */
 const FEED_KIND_BY_TYPE: Readonly<Record<string, FeedKind>> = Object.freeze({
   "event.guard": "guard",
   "event.gift": "gift",
   "event.follow": "follow",
   "pin.ask": "pin",
+  "chat.raw": "chat",
 });
 
 /** 展示标签（图形化留给后续皮肤；这里只有文本档，且不带任何色值） */
@@ -44,6 +49,7 @@ export const FEED_LABELS: Readonly<Record<FeedKind, string>> = Object.freeze({
   gift: "礼物",
   follow: "新关注",
   pin: "翻牌",
+  chat: "弹幕",
 });
 
 export interface FeedEntry {
@@ -76,7 +82,7 @@ function actorName(event: Normalized & { actor?: { nickname?: string } }): strin
   return name === "" ? EMPTY_VALUE_PLACEHOLDER : escapeText(name);
 }
 
-/** 展示档判定：非四类事件（普通弹幕、进场提示、Super Chat…）在这里就被挡掉 */
+/** 展示档判定：非五类事件（指令弹幕、进场提示、Super Chat…）在这里就被挡掉 */
 export function feedKindOf(type: string): FeedKind | null {
   if (!isOverlayEventType(type)) return null;
   return FEED_KIND_BY_TYPE[type] ?? null;
@@ -84,7 +90,7 @@ export function feedKindOf(type: string): FeedKind | null {
 
 /**
  * 一条归一化事件 → 事件流条目。返回 `null` 的三种情况都必须**静默**：
- * 非四类事件（REQ-10）、低于阈值的礼物（REQ-11）、拿不到阈值的礼物。
+ * 非五类事件（REQ-10）、低于阈值的礼物（REQ-11）、拿不到阈值的礼物。
  *
  * 阈值未知（`giftCoin: null`）时礼物条目一律不上屏：宁可少画一类，也不把未达标的礼物
  * 推到观众面前 —— REQ-11 是上屏面的收口判据，宽松回落会让它失效。
@@ -120,6 +126,11 @@ export function feedEntryFor(
   }
   if (event.t === "event.follow") {
     return { ...base, text: `${actorName(event)} 关注了直播间` };
+  }
+  // `origin`（open / unofficial）不进画面：观众不需要知道这条弹幕走的哪条链路，
+  // 该口径由网关侧与本机层承担（DEC-96 甲）
+  if (event.t === "chat.raw") {
+    return { ...base, text: `${actorName(event)}: ${escapeText(event.text)}` };
   }
   if (event.t === "pin.ask") {
     return { ...base, text: escapeText(event.text) };

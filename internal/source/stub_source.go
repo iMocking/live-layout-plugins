@@ -204,9 +204,15 @@ type handler struct {
 }
 
 // Context 是传给 Start 的上下文（只带引用名与开关，不带任何密钥原文，REQ-21）。
+//
+// RoomID / SessData 是**例外**：它们是 DEC-95 卡 A 写进本机 gitignored 文件的真值，
+// 只在进程内存里流到增强链路这一处消费者（桩源不看）。二者绝不允许进 envelope、快照、
+// `/status` 与日志——写盘的正是「真值不进任何外显面」这条纪律（REQ-34 / AC-A-34）。
 type Context struct {
 	RoomRef  string
 	CodeRef  string
+	RoomID   string
+	SessData string
 	Seed     float64
 	Enhancer struct {
 		Enabled bool

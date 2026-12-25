@@ -142,7 +142,7 @@ const { OPS_RUNDOWN_LIMITS, createRundownModel, renderRundownRows, renderRundown
   rundownMod;
 const { OPS_ANCHORS, dirtyChipPatch, syncDirtyChip } = domMod;
 const { PANEL_ANCHORS, RUNDOWN_SAVE_TYPE, mountOpsPanels } = panelsMod;
-const { SOURCE_FIELD_LIST, renderSourceShell } = sourcesMod;
+const { SOURCE_FIELD_LIST, CRED_FIELD_LIST, renderSourceShell } = sourcesMod;
 
 /* ------------------------------------------------------------------ *
  * 假根：解析真实 markup，支持 [attr="value"] / [attr] 查询
@@ -374,16 +374,23 @@ test("锚点表与壳字面对得上：顶栏两枚 chip、四块挂载点、面
     storageMod.renderStorageShell() +
     renderSourceShell() +
     shell;
-  // srcField 是函数形制（一枚选择器喂四个控件）：先展开成四枚再一起查落点，否则这一族漏检
-  const anchors = Object.entries(PANEL_ANCHORS).flatMap(([name, sel]) =>
-    typeof sel === "function"
-      ? SOURCE_FIELD_LIST.map((key) => [`${name}:${key}`, sel(key)])
-      : [[name, sel]],
+  // 函数形制的锚（一枚选择器喂一族控件）要按各自那族展开：srcField 吃热改四枚、
+  // credField 吃凭据两枚（DEC-95 卡 A）。漏展开等于漏检——选择器写错时这里不响就没人响。
+  const FUNCTION_ANCHOR_KEYS = { srcField: SOURCE_FIELD_LIST, credField: CRED_FIELD_LIST };
+  const anchors = Object.entries(PANEL_ANCHORS).flatMap(([name, sel]) => {
+    const keys = FUNCTION_ANCHOR_KEYS[name];
+    return keys === undefined
+      ? [[name, sel]]
+      : keys.map((key) => [`${name}:${key}`, sel(String(key))]);
+  });
+  const expanded = Object.values(FUNCTION_ANCHOR_KEYS).reduce(
+    (sum, keys) => sum + keys.length,
+    Object.keys(PANEL_ANCHORS).length - Object.keys(FUNCTION_ANCHOR_KEYS).length,
   );
   assert.equal(
     anchors.length,
-    Object.keys(PANEL_ANCHORS).length - 1 + SOURCE_FIELD_LIST.length,
-    "锚点展开数与 PANEL_ANCHORS / SOURCE_FIELD_LIST 不同源（漏一枚就是漏检）",
+    expanded,
+    "锚点展开数与 PANEL_ANCHORS / 两族控件清单不同源（漏一枚就是漏检）",
   );
   for (const [name, sel] of anchors) {
     const m = /^\[([\w:-]+)="([^"]*)"\]$/.exec(sel);

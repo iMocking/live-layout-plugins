@@ -427,6 +427,19 @@
   --lh-k-rgb: var(--lh-color-secondary-rgb);
 }
 
+/*
+ * 弹幕在这套皮肤里是**淡档**：这版只有 follow 单独上色，其余档走通用形态；弹幕比另外四类
+ * 更密、单条更轻，所以取 ink-dim 让 `--lh-k-rgb` 落到通用 `.lh-feed-item` 的描边与标签底色上
+ * （不写这一档时那两处在 `rgba(var(--lh-k-rgb), …)` 里失去替换值，描边回退成 currentColor）。
+ * 行高不另开：走 hud.css 的 nowrap + ellipsis 把长弹幕（B站上限 100 字符）**裁成一行**，不换行。
+ * 这套路数在这里量刚好：`side` 分区 656px（border-box）扣边距与头行、状态行后窗口约 494px，
+ * 一条 ≈53.5px + 8px 间距装 8 条要 484px —— HUD 那 384px 的槽位只装得下约 5 条，剩余从顶部裁掉。
+ */
+.lh-classic .lh-feed-item--chat {
+  --lh-k: var(--lh-color-ink-dim);
+  --lh-k-rgb: var(--lh-color-ink-dim-rgb);
+}
+
 .lh-classic .lh-feed-item--pin {
   background: var(--lh-color-surface-alt);
 }

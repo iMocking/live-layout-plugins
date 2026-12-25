@@ -45,27 +45,37 @@ function injectGatewayEndpoint(): Plugin {
 }
 
 /**
- * 观众可见层不消费落库控制帧：`storage.save` 只由 ops/editor 发出，`storage.state` 只单播给
- * 发过 hello 的 ops/editor 连接（DEC-88），overlay 连接永远不会收到这两型。共享的
- * `CONTROL_TYPES` 为线协议加入它们后会被 `classifyEnvelope` 带进 live 自有面（+31 B），
- * 越过 DEC-83 的播出面字节基线；这里在 live 构建时把两型从共享编译产物的事件表里剔掉。
- * 找不到预期字面就报错，避免共享产物形制变化后静默把两型带回 live 产物。
+ * 观众可见层不消费落库 / 凭据控制帧：`storage.save` 只由 ops/editor 发出，`storage.state` 只单播给
+ * 发过 hello 的 ops/editor 连接（DEC-88）；`secrets.set` 只由 ops 发出，`secrets.state` 只回给发起方
+ * 与握手过的 ops 连接且永不含原文（DEC-95 卡 A）。overlay 连接这四型一概收不到。共享的
+ * `CONTROL_TYPES` 为线协议加入它们后会被 `classifyEnvelope` 带进 live 自有面：编译产物里这四枚
+ * 字面量连逗号共 73 字节（minify 只吃掉换行与缩进，字面量本身原样进 bundle，57 字节），
+ * 越过 DEC-83 的播出面字节基线（自有面上限 40,960，现读余量 292 字节）；这里在 live 构建时
+ * 把两组帧名从共享编译产物的事件表里剔掉。
+ * 每一组 needle 都是**必需**的：找不到预期字面就报错，避免共享产物形制变化后静默把某一组带回 live 产物。
  */
 function excludeOpsOnlyControlFrames(): Plugin {
-  const NEEDLE = '"storage.save",\n    "storage.state",\n';
+  const NEEDLES = [
+    '"storage.save",\n    "storage.state",\n',
+    '"secrets.set",\n    "secrets.state",\n',
+  ];
   return {
     name: "lh-live-exclude-ops-control-frames",
     enforce: "pre",
     transform(code, id) {
       const normalized = id.split("\\").join("/");
       if (!normalized.endsWith("/packages/shared/dist/events.js")) return null;
-      const at = code.indexOf(NEEDLE);
-      if (at === -1) {
-        throw new Error(
-          "lh-live-exclude-ops-control-frames: shared events.js 未找到落库控制帧字面",
-        );
+      let stripped = code;
+      for (const needle of NEEDLES) {
+        const at = stripped.indexOf(needle);
+        if (at === -1) {
+          throw new Error(
+            `lh-live-exclude-ops-control-frames: shared events.js 未找到 ops 专用控制帧字面 ${needle.slice(0, 14)}`,
+          );
+        }
+        stripped = stripped.slice(0, at) + stripped.slice(at + needle.length);
       }
-      return { code: code.slice(0, at) + code.slice(at + NEEDLE.length), map: null };
+      return { code: stripped, map: null };
     },
   };
 }

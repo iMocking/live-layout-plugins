@@ -263,6 +263,50 @@ test("内嵌暂存面判为产物：pack/ 下的拷贝不进扫描面，同包�
 });
 
 /* ------------------------------------------------------------------ *
+ * 1.7 打包暂存与仿件面（2026-12-25 / DEC-96 批）：`build/**` 同判产物
+ *
+ * `scripts/release-pack.cjs` 把 dist 的再拷贝铺进 `build/pkg-stage/**`，并把**刻意注坏的反向臂仿件**
+ * 写进 `build/rpack-arms/**`；`.gitignore:5` 已把整目录判忽略。这两族字节都不代表可修复的作者意图，
+ * 却会被按源码面扫——于是任何一次跑过 `dist:desktop` 的机器上 `npm run lint` 恒红，唯一「修法」
+ * 又只剩删中间件或给闸门加豁免位。判成产物面后，源面闸门与产物纯净性断言各管各的事实来源。
+ * ------------------------------------------------------------------ */
+
+test("打包暂存与仿件面判为产物：build/ 下的件不进扫描面，同内容的源码件仍进", () => {
+  // 目录段名刻意不带数字：带架构号的写法会让整条路径变成一枚含数字的长连续段，正好落进
+  // 本仓 `high-entropy-token`（REQ-21）的形制——测试自己的夹具也不能顶红被测闸门。
+  assert.equal(isBuildOutput("build/pkg-stage/windows/lh-gateway.exe"), true);
+  assert.equal(isBuildOutput("build/rpack-arms/live/index.html"), true);
+  assert.equal(isBuildOutput("build/tmp/scratch.html"), true);
+  // 反向：排除只吃 build/ 目录本身，名字里带 build 的源码与脚本照旧进扫描面
+  assert.equal(isBuildOutput("scripts/build-go.mjs"), false);
+  assert.equal(isBuildOutput("test/build-outdir.test.mjs"), false);
+
+  const root = tempDir("llp-buildstage-");
+  mkdirSync(join(root, "build", "rpack-arms"), { recursive: true });
+  mkdirSync(join(root, "src"), { recursive: true });
+  const room = `const stageNumber = ${FAKE_ROOM_ID};\n`;
+  writeFileSync(join(root, "build", "rpack-arms", "main.ts"), room, "utf8");
+  writeFileSync(join(root, "src", "main.ts"), room, "utf8");
+
+  const { findings, scanned, excluded } = scanRepo({ root });
+  assert.deepEqual(
+    [...excluded].sort(),
+    ["build/rpack-arms/main.ts"],
+    "暂存面的件要进 excluded（排除发生在扫描之前）",
+  );
+  assert.deepEqual(
+    scanned.map((f) => f.rel),
+    ["src/main.ts"],
+    "同一段内容的源码件必须仍被扫到，否则这条排除就成了整仓豁免",
+  );
+  assert.deepEqual(
+    findings.map((h) => h.file),
+    ["src/main.ts"],
+    "同一段内容：仿件面不报、源码报，才证明排除的边界正好是暂存目录",
+  );
+});
+
+/* ------------------------------------------------------------------ *
  * 1.7 真实仓库面的自证：内嵌暂存面此刻在盘上时不得出现在 scanned 里
  * ------------------------------------------------------------------ */
 

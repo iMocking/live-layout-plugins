@@ -3,6 +3,7 @@ module github.com/iMocking/live-layout-plugins
 go 1.27
 
 require (
+	github.com/andybalholm/brotli v1.3.0
 	github.com/glebarez/sqlite v1.11.0
 	gopkg.in/yaml.v3 v3.0.1
 	gorm.io/driver/postgres v1.6.3

@@ -36,7 +36,10 @@ export const SKIP_FILES = new Set(["package-lock.json", "go.sum"]);
  *     该面的纯净性仍由 test/bundle-purity.test.mjs 读 `dist/` 原树把关，暂存面与源树的件数对账
  *     在 build-go.mjs 里（`packFileCount` vs `sourceFileCount`）。包自身的源码 `internal/webfs/*.go`
  *     不在此列，照旧进扫描面。）
- * 四条都是**排除**，加一条不减一条；判定函数 `isBuildOutput` 未改。
+ *   - `build/**`              （打包暂存与反向臂仿件：`scripts/release-pack.cjs` 的 `build/pkg-stage/**`
+ *     与 `build/rpack-arms/**`，`.gitignore:5` 整目录判忽略。前者是 dist 的再拷贝，后者是**刻意注坏的
+ *     仿件**——两者都不是可修复的作者意图，按源码面扫会让一次 `dist:desktop` 之后的 `npm run lint` 恒红。）
+ * 每一条都是**排除**，加一条不减一条；判定函数 `isBuildOutput` 未改。
  */
 const BUILD_OUTPUT_PATTERNS = [
   /^apps\/[^/]+\/dist\//,
@@ -44,6 +47,10 @@ const BUILD_OUTPUT_PATTERNS = [
   /^dist\//,
   /^node_modules\//,
   /^internal\/webfs\/pack\//,
+  // 打包暂存与反向臂仿件（`scripts/release-pack.cjs` 写 `build/pkg-stage/**`、`build/rpack-arms/**`）：
+  // `.gitignore:5` 已整目录判忽略，里面是 dist 的逐字节拷贝**与刻意注坏的仿件**——按源码面扫它，
+  // 一次 `dist:desktop` 之后 `npm run lint` 会恒红，而唯一「修法」是删掉打包中间件或给闸门加豁免位。
+  /^build\//,
 ];
 
 /** rel 为相对仓库根的正斜杠路径 */

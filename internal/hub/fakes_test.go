@@ -172,6 +172,8 @@ type fakeAPI struct {
 	saveThemeFn    func(theme *contract.Value) *contract.Object
 	storageStateFn func() *contract.Object
 	saveStorageFn  func(payload *contract.Value) *contract.Object
+	secretsStateFn func() *contract.Object
+	saveSecretsFn  func(payload *contract.Value) *contract.Object
 
 	// 锁纪律靶：现盘 api.applyConfig 会经 restartSource 回头调 hub，
 	// Go 侧若持锁调用 api 就是自锁死，这条回调把那个形状钉住。
@@ -266,7 +268,36 @@ func (f *fakeAPI) SaveStorage(payload *contract.Value) *contract.Object {
 	return contract.ObjectOf("ok", true, "state", storageStateFixture(true))
 }
 
+// SecretsState 默认 nil：握手不补 secrets.state，seq 断言才干净（与 StorageState 同口径）。
+func (f *fakeAPI) SecretsState() *contract.Object {
+	f.bump("secretsState")
+	if f.secretsStateFn == nil {
+		return nil
+	}
+	return f.secretsStateFn()
+}
+
+func (f *fakeAPI) SaveSecrets(payload *contract.Value) *contract.Object {
+	f.bump("saveSecrets")
+	if f.saveSecretsFn != nil {
+		return f.saveSecretsFn(payload)
+	}
+	return contract.ObjectOf("ok", true, "state", secretsStateFixture(false))
+}
+
 /* ---------------- 形状夹具 ---------------- */
+
+// secretsStateFixture 复刻 transport.SecretsState 的五键脱敏视图（键序 = TS
+// SecretsStatePayload 的声明序）；reloadUsed 只切换 reloadRequired 那一枚。
+func secretsStateFixture(reloadRequired bool) *contract.Object {
+	return contract.ObjectOf(
+		"idRef", "room:id",
+		"sessdataRef", "room:code",
+		"room", "1•••••3",
+		"sessdata", "S•••••••••••••••••••••••••",
+		"reloadRequired", reloadRequired,
+	)
+}
 
 // rundownDoc 用在盘清单文档（TS persist 的写盘键序 {rev, savedTs, items}，
 // 而 hub 单播的 rundown.state 载荷是 {rev, items, savedTs} —— 两个序都要钉住）。

@@ -1,10 +1,11 @@
 /**
- * DEC-91 P3 / DEC-94 · 「直播数据源」页（卡 A 四字段热改 + 链路只读读数）—— 纯模型 + markup，不碰 DOM
+ * DEC-91 P3 / DEC-94 / DEC-95 卡 A · 「直播数据源」页（四字段热改 + 凭据真写面 + 链路只读读数）—— 纯模型 + markup，不碰 DOM
  *
  * 这一页能诚实承诺的比样机少，少的那几项全部写在页面上，理由都是网关现读而不是推测：
  *
- *  - **热改不落盘**：`config.apply` 只动运行态，重启网关就回 `config.yaml` 的种子值。样机那枚
- *    「写盘」按钮属于 P4 的 YAML 帧面（DEC-92 同一件事），本批没有，所以也不许画出可点的写盘控件。
+ *  - **热改不落盘**：那四项的 `config.apply` 只动运行态，重启网关就回 `config.yaml` 的种子值。样机那枚
+ *    「写盘」按钮属于 P4 的 YAML 帧面（DEC-92 同一件事），本批那四项仍没有写盘控件；页面上唯一会落盘
+ *    的动作是下面凭据那一枚 `secrets.set`，它的落点与生效语义单列（见凭据段）。
  *  - **没有回执帧**：`internal/hub/inbound.go:166-203` 处理完 config.apply 只动计数——
  *    `OutcomeConfig` 在网关里没有下游消费者。于是「改了有没有生效」只能靠旁证，见 `heldPaths()`
  *    与 `outcomes()`；把「发出去了」写成「生效了」是这一页最容易犯的谎。
@@ -15,10 +16,17 @@
  *    `internal/contract/config.go:541`，热改路径不经过它），也不触发重启，只能等下一次
  *    `session.snapshot` 对齐。两枚只开一枚时网关**照收不报错**，所以这一页必须自己点名（DEC-11
  *    的双开关摩擦设计在热改面上是缺位的）。
- *  - **卡 B（房间号 / SESSDATA / codeRef / 落点文件）本批留位**：`runtimecfg.EffectiveView`
- *    （`internal/runtimecfg/runtimecfg.go:122-137`）只投影 source / thresholds / audio / feed 四段，
- *    凭据与配置文件路径根本不在 ops 这条 WS 上；而本机层的分区纪律是不 fetch /status、
- *    不建第二条连接（REQ-8 / AC-A-09）。所以那一格只说「为什么没有」，不画假读数。
+ *  - **凭据（房间号 / SESSDATA）自 DEC-95 卡 A 起是真写面**：走 `secrets.set` → `secrets.state`
+ *    这一对帧，落点是网关侧生效配置给出的键名（`secrets.rooms.<room.idRef>` 与
+ *    `secrets.credentials.<room.codeRef>.sessdata`），引用名由网关给、界面不让用户自由填
+ *    （填出一个没人引用的键等于配了个死值）。`EffectiveView` 仍只投影 source / thresholds /
+ *    audio / feed 四段，所以这三格靠回执而不是快照读数；`codeRef` 那一格（主播身份码）
+ *    <b>本批不给控件</b>——`secrets.codes.*` 在本仓还没有消费者。
+ *    本机层的分区纪律照旧：不 fetch /status、不建第二条连接（REQ-8 / AC-A-09），
+ *    落点文件路径与段数那一格仍是留位说明。
+ *  - **真值只在这一帧上出现一次**：输入框的值只活到 `secrets.set` 发出那一瞬，提交后控件立即清空，
+ *    原文不进面板状态、不进 `collect.ts`、不进任何日志；回执只念 `missing / placeholder /
+ *    set(len=N)` 三态与键名（`contract.maskSecret` 同形制，REQ-34）。
  *  - **样机链路读数里的 `available` 没有字段源**：占位源与桩源发的状态对象只有
  *    `kind/state/degraded/reasonCode/sinceTs`（`internal/source/sources.go:40-49`、
  *    `internal/source/stub_source.go:508`），`Available()` 是 Go 侧方法、不进帧。按
@@ -28,8 +36,11 @@
  * 没有这些键（DEC-35 / AC-A-52），形制变了要退化成空占位，而不是让一页面板炸掉。
  */
 import { EMPTY_VALUE_PLACEHOLDER, SOURCE_KINDS, isSourceKind } from "@soforge/live-layout-shared";
-import type { OpsCollector } from "./collect.ts";
+import type { OpsCollector, SecretsView } from "./collect.ts";
 import { clockSecondsText, escapeOpsText, readBlock } from "./dom.ts";
+
+/** 凭据写帧型（DEC-95 卡 A）：载荷只带被填过的那一格，见 `credPlanPayload` */
+export const SECRETS_SET_TYPE = "secrets.set";
 
 /** 热改帧型（DEC-21 的写通道之一）：载荷只有一个键的 patch，见 `buildSourcePatch` 的「一控件一帧」 */
 export const CONFIG_APPLY_TYPE = "config.apply";
@@ -70,9 +81,10 @@ export const SOURCE_KIND_LABELS: Readonly<Record<string, string>> = Object.freez
 });
 
 export const SOURCE_KIND_NOTICES: Readonly<Record<string, string>> = Object.freeze({
-  stub: "本机演示流，离线可跑；当前唯一真出事件的通道",
+  stub: "本机演示流，离线可跑；发的是脚本化事件序列，不是真弹幕",
   open: "本仓未接入（T-3.1～T-3.6 未落）：切过去会立刻变 unconfigured，普通弹幕停流",
-  enhancer: "本仓未接入且需 enhancer 双开关同真：切过去同样停流",
+  enhancer:
+    "非官方增强链路（DEC-96 已落码）：双开关同真且已填房间号才出事件，缺一即停流；观众可见层的普通弹幕来自这一路",
 });
 
 const STATE_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -507,10 +519,13 @@ export function renderSourceShell(): string {
     "</div>",
     '  <p class="lh-ops-note">',
     "    这四项是<b>热改</b>：走 <b>config.apply</b> 只动运行态、<b>不写盘</b>，重启网关就回",
-    "    config.yaml 的种子值。写盘与逐键还原归 DEC-92 的参数配置页。",
+    "    config.yaml 的种子值。逐键还原与落盘外显归 DEC-92 的参数配置页；下面凭据两格是<b>另一条写通道</b>（secrets.set），会真写本机文件。",
     "  </p>",
     '  <div class="lh-ops-read" data-lh-ops="src-effect"></div>',
     '  <div class="lh-ops-read" data-lh-ops="src-link"></div>',
+    credShell(),
+    '  <div class="lh-ops-read" data-lh-ops="src-cred"></div>',
+    '  <div class="lh-ops-read" data-lh-ops="src-check"></div>',
     '  <div class="lh-ops-read" data-lh-ops="src-scope"></div>',
   ].join("\n");
 }
@@ -585,17 +600,394 @@ export function renderSourceEffectRead(model: SourceModel, sendNotice: string): 
   return readBlock(rows);
 }
 
-/** 本批留位说明（卡 B + 写盘）：说清「为什么这一页没有」，而不是画一格假读数 */
+/** 本批留位说明（仍读不到的三项）：说清「为什么这一页没有」，而不是画一格假读数 */
 export function renderSourceScopeRead(): string {
   return readBlock([
-    linkRow(
-      "凭据（房间号 / SESSDATA / codeRef）",
-      "本页留位：EffectiveView 只投影 source / thresholds / audio / feed 四段，凭据不在 ops 这条 WS 上；写帧归 DEC-92 的 secrets.set（P4）",
-    ),
     linkRow(
       "落点文件 / 备份 / secrets 段数",
       "本页留位：这三项来自网关 /status，本机层不 fetch /status（REQ-8 / AC-A-09），只读外显归 T-2.7 的链路与诊断页",
     ),
-    linkRow("写盘", "本页无写盘控件：热改不落盘，避免画出按了没用的按钮"),
+    linkRow(
+      "写盘",
+      "上面四项热改不落盘（config.apply 只动运行态）；本页唯一会写本机文件的动作是凭据那枚 secrets.set，见上方回执",
+    ),
+  ]);
+}
+
+/* ------------------------------------------------------------------ *
+ * DEC-95 卡 A · 凭据真写面（房间号 / SESSDATA → secrets.set，回执 secrets.state）
+ * ------------------------------------------------------------------ */
+
+/** 两枚真值控件的锚名（`data-lh-ops-cred` 的取值；**不在** `SOURCE_FIELDS` 里——那四项走 config.apply） */
+export const CRED_FIELDS = Object.freeze({ room: "room", sessdata: "sessdata" } as const);
+export type CredField = keyof typeof CRED_FIELDS;
+export const CRED_FIELD_LIST = Object.freeze(Object.values(CRED_FIELDS));
+
+/** 提交按钮的动作锚（`data-lh-ops-act` 的取值，壳与接线共用） */
+export const CRED_SEND_ACTION = "cred-send";
+
+/** 房间号的形制门（客户端先校，省一次往返被网关拒）：1～12 位纯数字，不含 +/-/空格/科学计数 */
+export const ROOM_MIN_DIGITS = 1;
+export const ROOM_MAX_DIGITS = 12;
+const ROOM_PATTERN = /^[0-9]{1,12}$/;
+
+/** `data-lh-ops-cred` 的取值来自 DOM，先过这道门（两枚之外的名字一律不认） */
+export function isCredField(value: unknown): value is CredField {
+  return (CRED_FIELD_LIST as readonly string[]).includes(String(value));
+}
+
+/**
+ * 提交意图：两格都**空着 = 不改这一项**，载荷里只出现被填过的键。
+ *
+ * 三条纪律：
+ *  1. 不合法就**不发帧**，且 `reason` 里绝不带用户填的原文（只说形制，不说值）；
+ *  2. 返回值里的原文只活到 `send` 那一瞬——`panels.ts` 发完立即清空控件，不留副本；
+ *  3. 键序固定 `room` → `sessdata`：同一份输入在两处（帧与测试）逐字同形，网关侧解析好对表。
+ */
+export type CredPlan =
+  | { ok: true; payload: { room?: string; sessdata?: string }; keys: CredField[] }
+  | { ok: false; reason: string };
+
+export function credPlanPayload(roomRaw: string, sessdataRaw: string): CredPlan {
+  const room = typeof roomRaw === "string" ? roomRaw.trim() : "";
+  const sessdata = typeof sessdataRaw === "string" ? sessdataRaw.trim() : "";
+  if (room === "" && sessdata === "") {
+    return {
+      ok: false,
+      reason: "未发送：两格都空着＝这一项不改（本页没有「清空已写入的值」这个动作，要改就填新值）",
+    };
+  }
+  if (room !== "" && !ROOM_PATTERN.test(room)) {
+    return {
+      ok: false,
+      reason: `未发送：房间号只能是 ${String(ROOM_MIN_DIGITS)}～${String(ROOM_MAX_DIGITS)} 位数字（刚填的形制不符，请重填）`,
+    };
+  }
+  const keys: CredField[] = [];
+  const payload: { room?: string; sessdata?: string } = {};
+  if (room !== "") {
+    payload.room = room;
+    keys.push(CRED_FIELDS.room);
+  }
+  if (sessdata !== "") {
+    payload.sessdata = sessdata;
+    keys.push(CRED_FIELDS.sessdata);
+  }
+  return { ok: true, payload, keys };
+}
+
+/** `maskSecret` 的三态归类；**形制外一律归 unknown**，因为 unknown 的那一支负责「什么都不显示」 */
+export function credStateKind(value: string): "missing" | "placeholder" | "set" | "unknown" {
+  if (value === "missing") return "missing";
+  if (value === "placeholder") return "placeholder";
+  if (/^set\(len=\d+\)$/.test(value)) return "set";
+  return "unknown";
+}
+
+const CRED_STATE_TEXTS: Readonly<Record<"missing" | "placeholder" | "set", string>> = Object.freeze(
+  {
+    missing: "本机文件里没有这一项",
+    placeholder: "仍是模板占位值（等于没填）",
+    set: "已写入真值",
+  },
+);
+
+/**
+ * 三态外显：只念网关给的 `missing / placeholder / set(len=N)` 与它的中文读法。
+ * 形制外（含有人把原文塞进回执的坏实现）只说「读不出」，**一个字符都不回显**——
+ * 这一格是本页最容易漏的口子，所以判据在 `credStateKind` 而不是在调用方。
+ */
+function credStateHtml(value: string): string {
+  const kind = credStateKind(value);
+  if (kind === "unknown") {
+    return `${EMPTY_VALUE_PLACEHOLDER}（回执不是 missing / placeholder / set(len=N) 三态之一，本机不回显它）`;
+  }
+  return `<b>${escapeOpsText(value)}</b>（${escapeOpsText(CRED_STATE_TEXTS[kind])}）`;
+}
+
+/** 凭据控件区（只画控件与说明；读数在 `src-cred`，五道自检在 `src-check`） */
+function credShell(): string {
+  return [
+    '<div class="lh-ops-toolbar">',
+    '  <span class="lh-ops-lbl lh-ops-cred-title">直播间凭据</span>',
+    '  <label class="lh-ops-lbl" for="lh-ops-cred-room">房间号</label>',
+    `  <input class="lh-ops-inp lh-ops-inp--cred" id="lh-ops-cred-room" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="${String(ROOM_MAX_DIGITS)}" placeholder="只填数字" data-lh-ops-cred="room" />`,
+    '  <label class="lh-ops-lbl" for="lh-ops-cred-sessdata">SESSDATA</label>',
+    '  <input class="lh-ops-inp lh-ops-inp--cred" id="lh-ops-cred-sessdata" type="password" autocomplete="off" spellcheck="false" placeholder="留空则不改" data-lh-ops-cred="sessdata" />',
+    `  <button type="button" class="lh-ops-btn" data-lh-ops-act="${CRED_SEND_ACTION}">写入本机配置</button>`,
+    '  <span class="lh-ops-spacer"></span>',
+    '  <span class="lh-ops-lbl" data-lh-ops-value="cred-sent">未提交</span>',
+    "</div>",
+    '  <p class="lh-ops-note">',
+    "    <b>空着的那一格不改这一项</b>；按下后两格立即清空——值不回显、不进日志，回执只念键名与三态。",
+    "    <b>没有「主播身份码」那一格</b>：open 通道（T-3.2 / T-3.3）在本仓还没落码，<b>secrets.codes.*</b> 写进去没有消费者，画出来就是一格死值（DEC-95 §2.2 反对的那件事）。",
+    "    凭据写进的是<b>本机文件</b>，但要看到弹幕还差三步：① 把上面「当前通道」切到<b>非官方增强 enhancer</b>；② 同时打开<b>允许非官方连接</b>与<b>已确认存续与合规风险</b>（两枚缺一不连，REQ-19）；③ 房间号得是你自己直播间的房号，或你手上有的房号。",
+    "  </p>",
+  ].join("\n");
+}
+
+/** 被拒理由码 → 人话（只列网关写盘这条路上真会出现的码；认不出的一律原样念码名，不编解释） */
+const CRED_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  "invalid-payload": "载荷无效（两格都空、或形制不在网关接受范围）",
+  "config-invalid": "配置校验未过",
+  "dir-unavailable": "本机配置目录不可用",
+  "backup-failed": "写盘前的备份失败",
+  "replace-failed": "替换目标文件失败",
+  "placeholder-value": "填进去的值仍是占位形制",
+  "room-number-invalid": "房间号不是合法房号",
+});
+
+export function credReasonLabel(code: string): string {
+  return CRED_REASON_LABELS[code] ?? "";
+}
+
+/** 字段级原因（形制照 `storage.ts` 的 `issuesText`：最多念三条，剩下的点名条数） */
+function credIssuesText(issues: readonly { path: string; message: string }[] | undefined): string {
+  if (issues === undefined || issues.length === 0) return "";
+  const head = issues
+    .slice(0, 3)
+    .map((issue) => (issue.message === "" ? issue.path : `${issue.path}：${issue.message}`));
+  const extra =
+    issues.length > head.length ? `；另有 ${String(issues.length - head.length)} 项` : "";
+  return head.join(" / ") + extra;
+}
+
+/**
+ * 凭据读数（`secrets.state` 回执 + 本机操作结果）。
+ * 念的是**键名**与**三态**：`idRef` / `sessdataRef` 由网关生效配置给出，页面上要能核对「写去哪条」。
+ */
+export function renderCredRead(view: SecretsView | null, notice: string): string {
+  const rows: (readonly [string, string])[] = [];
+  if (view === null) {
+    rows.push(
+      linkRow(
+        "回执",
+        `${EMPTY_VALUE_PLACEHOLDER}（还没收到 secrets.state：网关在握手与每次写入后单播这一帧；本页仍会把值写出去）`,
+      ),
+    );
+    rows.push(linkRow("房间号", EMPTY_VALUE_PLACEHOLDER));
+    rows.push(linkRow("SESSDATA", EMPTY_VALUE_PLACEHOLDER));
+  } else {
+    rows.push(
+      linkRow(
+        "回执",
+        `secrets.state 单播 · 本机收到于 ${view.receivedTs === 0 ? EMPTY_VALUE_PLACEHOLDER : clockSecondsText(view.receivedTs)}`,
+      ),
+    );
+    rows.push(
+      linkRow(
+        "房间号键名",
+        view.idRef === ""
+          ? "回执没给 idRef（写去哪条无从核对）"
+          : `<b>${escapeOpsText(`secrets.rooms.${view.idRef}`)}</b>（引用名由网关生效配置给出，界面不填）`,
+      ),
+    );
+    rows.push(
+      linkRow(
+        "SESSDATA 键名",
+        view.sessdataRef === ""
+          ? "回执没给 codeRef（落点固定为 secrets.credentials.&lt;room.codeRef&gt;.sessdata）"
+          : `<b>${escapeOpsText(`secrets.credentials.${view.sessdataRef}.sessdata`)}</b>`,
+      ),
+    );
+    rows.push(linkRow("房间号", credStateHtml(view.room)));
+    rows.push(linkRow("SESSDATA", credStateHtml(view.sessdata)));
+    rows.push(
+      linkRow(
+        "生效",
+        view.reloadRequired
+          ? "<b>本次进程尚未用上这枚新值</b>：无 SIGHUP，要重启网关（DEC-95 §2.4）"
+          : "本进程已装载这枚值（无需重启）",
+      ),
+    );
+    if (view.reasonCode !== undefined) {
+      const label = credReasonLabel(view.reasonCode);
+      const detail = credIssuesText(view.issues);
+      rows.push(
+        linkRow(
+          "上次写入",
+          `被拒：<b>${escapeOpsText(view.reasonCode)}</b>${label === "" ? "" : `（${escapeOpsText(label)}）`}${
+            detail === "" ? "" : `（字段级：${escapeOpsText(detail)}）`
+          }`,
+        ),
+      );
+    }
+  }
+  if (notice !== "") rows.push(linkRow("操作结果", escapeOpsText(notice)));
+  return readBlock(rows);
+}
+
+/* ------------------------------------------------------------------ *
+ * DEC-96 §11 · 「配置完成」的五道必要条件（只读自检，不改任何状态）
+ * ------------------------------------------------------------------ */
+
+/** 一行自检的结论：`none` 是「这条 WS 读不到」，与 `bad`（读到了、不满足）必须分档——混了就等于凑绿色 */
+export interface CredCheckRow {
+  id: string;
+  title: string;
+  tone: "ok" | "bad" | "none";
+  detail: string;
+}
+
+const VERDICT_TEXTS: Readonly<Record<CredCheckRow["tone"], string>> = Object.freeze({
+  ok: "满足",
+  bad: "不满足",
+  none: "未接入",
+});
+
+/**
+ * 五道条件的现读判据。能读到就念读数，读不到就写「未接入」+ 为什么读不到：
+ * 这一块存在的唯一理由是让用户一眼看出卡在哪一道，所以**任何一格都不许用推测填成绿色**。
+ *
+ * - C1 房间号真被记进配置：来自本页的 `secrets.state` 回执（`room` 三态）。
+ * - C2 网关有能连 B站的代码：这条 WS 没有「通道是否落码」的字段源，只有链路自报的理由码这一读数——
+ *   DEC-96 落码后 `enhancer-*` 这族只由那条源发得出，故读到它就判满足；`source-not-ready` 是注册表
+ *   占位源给的，判不满足；其余（stub 的理由码、还没收到任何链路读数）都不足以判这一道，归未接入。
+ * - C3 通道切到 enhancer 且双开关同真：来自 `session.snapshot` 的 `config.source` 段（三枚都读得到）。
+ * - C4 弹幕被允许上屏：本机层没有字段源——放行表在观众可见层的渲染侧（REQ-10 / DEC-96 甲），
+ *   ops 这条 WS 不播报它。本页滚动区收得到每一条事件，与画面放不放行是两件事，所以只能标未接入。
+ * - C5 名单不拦：名单条数与命中数只在网关 /status，本机层不 fetch（REQ-8 / AC-A-09）。
+ */
+export function credCheckRows(
+  cfg: SourceConfigView,
+  link: LinkRead,
+  view: SecretsView | null,
+): CredCheckRow[] {
+  /* C1 */
+  let c1: CredCheckRow;
+  if (view === null) {
+    c1 = {
+      id: "C1",
+      title: "房间号已记进本机配置",
+      tone: "none",
+      detail: "未接入：还没收到 secrets.state 回执，本机读不到这一项（填一次凭据或等握手补发）",
+    };
+  } else {
+    const kind = credStateKind(view.room);
+    c1 =
+      kind === "set"
+        ? {
+            id: "C1",
+            title: "房间号已记进本机配置",
+            tone: "ok",
+            detail: `回执 room=${view.room}（键名 secrets.rooms.${view.idRef || "未给"}）`,
+          }
+        : kind === "unknown"
+          ? {
+              id: "C1",
+              title: "房间号已记进本机配置",
+              tone: "none",
+              detail: "未接入：回执的 room 不是三态形制，这一格读不出（本机不回显它）",
+            }
+          : {
+              id: "C1",
+              title: "房间号已记进本机配置",
+              tone: "bad",
+              detail:
+                kind === "placeholder"
+                  ? "回执 room=placeholder：盘上仍是模板占位值，等于没填"
+                  : "回执 room=missing：本机文件里还没有这一项",
+            };
+  }
+
+  /* C2 */
+  const notReady = link.reasonCode === "source-not-ready";
+  /* `enhancer-` 这族理由码只有 `internal/enhancer` 会发（`source-not-ready` 来自注册表的占位源），
+   * 所以读到其中任何一枚就是「这块代码在跑」的读数本身，不是本页对落码状态的推断。 */
+  const enhancerCode = (link.reasonCode ?? "").startsWith("enhancer-");
+  const c2: CredCheckRow = notReady
+    ? {
+        id: "C2",
+        title: "网关有能连 B站的代码",
+        tone: "bad",
+        detail:
+          "link.status 给了 source-not-ready（该通道尚未实现，占位源不发事件）——真实拉流还没落码",
+      }
+    : enhancerCode
+      ? {
+          id: "C2",
+          title: "网关有能连 B站的代码",
+          tone: "ok",
+          detail: `已落码（DEC-96）：链路自报 reasonCode=${link.reasonCode} · state=${
+            STATE_LABELS[link.state] ?? link.state
+          }——这族理由码只有 enhancer 那条源发得出，占位源只会给 source-not-ready`,
+        }
+      : {
+          id: "C2",
+          title: "网关有能连 B站的代码",
+          tone: "none",
+          detail: `未接入：这条 WS 不播报「通道是否落码」；当前链路 reasonCode=${
+            link.reasonCode === null ? "无" : link.reasonCode
+          }，读不出这一道`,
+        };
+
+  /* C3 */
+  let c3: CredCheckRow;
+  if (!cfg.ready) {
+    c3 = {
+      id: "C3",
+      title: "通道切到 enhancer 且双开关同真",
+      tone: "none",
+      detail: "未接入：还没收到 session.snapshot，三枚读数都没有",
+    };
+  } else {
+    const misses: string[] = [];
+    if (cfg.active !== "enhancer") {
+      misses.push(
+        `当前通道=${cfg.active || "空"}（${SOURCE_KIND_LABELS[cfg.active] ?? "未知通道"}）`,
+      );
+    }
+    if (!cfg.enhancerEnabled) misses.push("enhancer.enabled=false");
+    if (!cfg.enhancerAckRisk) misses.push("ackRisk=false");
+    c3 =
+      misses.length === 0
+        ? {
+            id: "C3",
+            title: "通道切到 enhancer 且双开关同真",
+            tone: "ok",
+            detail:
+              "active=enhancer · enabled=true · ackRisk=true（这三枚仍是热改，不会新建连接，见 C2）",
+          }
+        : {
+            id: "C3",
+            title: "通道切到 enhancer 且双开关同真",
+            tone: "bad",
+            detail: `差：${misses.join(" · ")}（两枚开关缺一不连，REQ-19）`,
+          };
+  }
+
+  /* C4 / C5：现盘事实——本机层没有这两道的字段源，直说不接入 */
+  const c4: CredCheckRow = {
+    id: "C4",
+    title: "弹幕被允许上屏",
+    tone: "none",
+    detail:
+      "未接入：上屏放行表在观众可见层的渲染侧（REQ-10 / DEC-96 甲），ops 这条 WS 不播报它——本页滚动区收得到每一条，不等于画面放得行",
+  };
+  const c5: CredCheckRow = {
+    id: "C5",
+    title: "发送者不在不上屏名单里",
+    tone: "none",
+    detail: "未接入：名单条数与命中数只在网关 /status，本机层不 fetch /status（REQ-8 / AC-A-09）",
+  };
+  return [c1, c2, c3, c4, c5];
+}
+
+/** 五道自检（只读）：一行一道，念「满足 / 不满足 / 未接入」+ 现读判据 */
+export function renderCredCheckRead(rows: readonly CredCheckRow[]): string {
+  const bad = rows.filter((row) => row.tone === "bad").map((row) => row.id);
+  const none = rows.filter((row) => row.tone === "none").map((row) => row.id);
+  const head =
+    bad.length === 0 && none.length === 0
+      ? "五道都满足——这条链在本机层看不到缺项"
+      : `缺项：${[...bad.map((id) => `${id}（不满足）`), ...none.map((id) => `${id}（未接入）`)].join("、")}`;
+  return readBlock([
+    linkRow("还缺哪道", escapeOpsText(head)),
+    ...rows.map((row) =>
+      linkRow(
+        row.id,
+        `<b class="lh-ops-check--${row.tone}">${escapeOpsText(VERDICT_TEXTS[row.tone])}</b> ${escapeOpsText(row.title)}：${escapeOpsText(row.detail)}`,
+      ),
+    ),
   ]);
 }

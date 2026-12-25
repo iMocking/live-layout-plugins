@@ -141,7 +141,7 @@ export const OPS_PAGES: readonly OpsPageDef[] = Object.freeze([
     title: "直播数据源（本机层热改）",
     owner: "DEC-91",
     landed: true,
-    note: "卡 A 四字段走 config.apply：只动运行态、不写盘，重启网关回 config.yaml 的种子值。凭据与落点文件在 ops 这条 WS 上没有字段源，页内只留位并点名原因（DEC-92 的 secrets.set 归 P4）。",
+    note: "卡 A 四字段走 config.apply：只动运行态、不写盘，重启网关回 config.yaml 的种子值。房间号 / SESSDATA 走 secrets.set：真写本机文件的 secrets 段，回执只念键名与三态（DEC-95 卡 A）；落点文件与段数仍无字段源，页内留位（DEC-96 §11 的五道条件同页自检）。",
   },
 ]);
 

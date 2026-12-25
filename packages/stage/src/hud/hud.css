@@ -616,7 +616,7 @@
 }
 
 /*
- * 四类的强调色（REQ-10）：一律取生成的令牌，不在这里引入第二处色值来源（REQ-4）。
+ * 五类的强调色（REQ-10 / DEC-96 甲）：一律取生成的令牌，不在这里引入第二处色值来源（REQ-4）。
  * 自定义属性 `--lh-k` 同时喂左描线与标签胶囊（pill 的色由父级继承下来）。
  * 翻牌借 degraded 那一档橙 —— 它是「等主持人处理」的语义，与链路降级共用色值而不共用含义，
  * 代价按实登记：皮肤若把 degraded 改成别的色，翻牌行会跟着走（后续若需独立档，应在
@@ -641,6 +641,19 @@
   --lh-k: var(--lh-color-degraded);
   --lh-k-rgb: var(--lh-color-degraded-rgb);
   background: linear-gradient(90deg, rgba(var(--lh-color-alert-rgb), 0.26), var(--lh-surface-alt-fill) 70%);
+}
+
+/*
+ * 弹幕档取尚且空闲的 secondary：另外四档已经吃掉 primary / alert / glow / degraded，
+ * 而弹幕是这一窗口里频率最高、单条信息量最低的一档，不该再占一枚带告警语义的色。
+ * 几何一律不另开：行高仍由上面 `.lh-feed-item` 的 padding 与 `.lh-feed-text` 的单行行高定死
+ * （≈48.5px），长弹幕（B站上限 100 字符）沿 `.lh-feed-text` 既有的 nowrap + ellipsis **裁成一行**
+ * ——不是压扁，因为条目是 `flex: 0 0 auto`；撑破的总是 `.lh-feed` 顶部那道 overflow: hidden
+ * （384px 的槽位装得下约 5 条，窗口里的第 6～8 条按 flex-end 从顶部被裁掉，最旧先走）。
+ */
+.lh-feed-item--chat {
+  --lh-k: var(--lh-color-secondary);
+  --lh-k-rgb: var(--lh-color-secondary-rgb);
 }
 
 .lh-feed-label {

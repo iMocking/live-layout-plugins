@@ -7,6 +7,7 @@
 package hub
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/iMocking/live-layout-plugins/internal/contract"
@@ -1188,9 +1189,11 @@ func TestStatusProjectionsKeyOrder(t *testing.T) {
 		"filterAppended,filterRejected,filterRejectedOrigin,"+
 		"themeSaved,themeRejected,themeRejectedOrigin,themeStatesSent,"+
 		"storageSaved,storageRejected,storageRejectedOrigin,storageStatesSent,"+
+		"secretsSaved,secretsRejected,secretsRejectedOrigin,secretsStatesSent,"+
+		"overlaySuppressed,"+
 		"pinsApplied,pinsUnknownRef,heartbeatsSent,statusMessages")
-	if fx.hub.CountersView().Len() != 36 {
-		t.Fatalf("counters 键数 = %d, want 36", fx.hub.CountersView().Len())
+	if fx.hub.CountersView().Len() != 41 {
+		t.Fatalf("counters 键数 = %d, want 41", fx.hub.CountersView().Len())
 	}
 	events := fx.hub.CountersView().Get("eventsByType").Obj
 	wantKeys(t, events, "chat.cmd,link.status")
@@ -1367,5 +1370,178 @@ func TestConcurrentBroadcastIsRaceFree(t *testing.T) {
 		if seq != i+1 {
 			t.Fatalf("第 %d 帧 seq = %d", i+1, seq)
 		}
+	}
+}
+
+/* ===================== 本机凭据帧（DEC-95 卡 A / DEC-96 E1） ===================== */
+
+// secrets.set：成功与被拒都只单播回发起方；ops/editor 握手补 secrets.state，overlay/preview 不补。
+// 另钉一条 REQ-34：api 若误把原文键塞进返回值，白名单投影必须在出网前把它丢掉。
+func TestSecretsSetUnicastAndHelloPush(t *testing.T) {
+	fx := newFixture(t)
+	room := ""
+	fx.api.secretsStateFn = func() *contract.Object {
+		state := secretsStateFixture(false)
+		state.Set("sessdataPlain", contract.Str("漏了就该红的原文"))
+		state.Set("roomPlain", contract.Str(room))
+		return state
+	}
+	fx.api.saveSecretsFn = func(payload *contract.Value) *contract.Object {
+		if !payload.Get("room").IsString() {
+			return contract.ObjectOf("ok", false, "reasonCode", "invalid-payload",
+				"issues", contract.Array(contract.ObjectValue(contract.ObjectOf(
+					"path", "room", "message", "房间号只能是 1～15 位数字"))))
+		}
+		room = payload.Get("room").Str
+		return contract.ObjectOf("ok", true, "state", secretsStateFixture(false))
+	}
+	fx.add(1, "")
+	fx.hello(1, "ops", nil)
+	fx.add(2, "")
+	fx.hello(2, "editor", nil)
+	fx.add(3, "")
+	fx.hello(3, "overlay", nil)
+	fx.add(4, "")
+	fx.hello(4, "preview", nil)
+
+	opsFrame := fx.senders[1].last("secrets.state")
+	if opsFrame == nil || fx.senders[2].last("secrets.state") == nil {
+		t.Fatal("ops/editor 握手缺 secrets.state")
+	}
+	wantKeys(t, opsFrame.Get("payload").Obj,
+		"idRef,sessdataRef,room,sessdata,reloadRequired")
+	if fx.senders[3].countOf("secrets.state") != 0 || fx.senders[4].countOf("secrets.state") != 0 {
+		t.Fatal("overlay/preview 握手不该收到 secrets.state")
+	}
+	if got := fx.hub.CountersView().Get("secretsStatesSent").Num; got != 2 {
+		t.Fatalf("secretsStatesSent = %v, want 2", got)
+	}
+	buffered := fx.hub.Buffered()
+
+	out := fx.send(1, "secrets.set", contract.ObjectOf("room", "8642"))
+	if !out.OK {
+		t.Fatalf("凭据保存结局 = %+v", out)
+	}
+	counters := fx.hub.CountersView()
+	if counters.Get("secretsSaved").Num != 1 || counters.Get("secretsStatesSent").Num != 3 {
+		t.Fatalf("secrets 计数 = saved %v sent %v",
+			counters.Get("secretsSaved").Num, counters.Get("secretsStatesSent").Num)
+	}
+	if fx.hub.Buffered() != buffered {
+		t.Fatalf("secrets.state 单播不该进环形缓冲: %d -> %d", buffered, fx.hub.Buffered())
+	}
+	if fx.senders[1].countOf("secrets.state") != 2 {
+		t.Fatal("发起方没收到 secrets.state 回执")
+	}
+	if fx.senders[2].countOf("secrets.state") != 1 || fx.senders[3].countOf("secrets.state") != 0 {
+		t.Fatal("凭据回执串到了别的连接")
+	}
+	// REQ-34 的白名单锁：上面 wantKeys 钉的是「恰好这五枚」，api 多给的 sessdataPlain /
+	// roomPlain 两键若漏到线上，键集断言当场就红——这里再念一次原文不外泄的下限。
+	ack := fx.senders[1].last("secrets.state").Get("payload").Obj
+	if strings.Contains(contract.Encode(ack), "漏了就该红的原文") {
+		t.Fatalf("secrets.state 漏出凭据原文：%s", contract.Encode(ack))
+	}
+
+	// 被拒：只单播回发起方，带 reasonCode + issues，并计 secretsRejected
+	out = fx.send(1, "secrets.set", contract.ObjectOf("room", true))
+	if out.OK || out.ReasonCode != "invalid-payload" {
+		t.Fatalf("被拒结局 = %+v", out)
+	}
+	counters = fx.hub.CountersView()
+	if counters.Get("secretsRejected").Num != 1 || counters.Get("secretsStatesSent").Num != 4 {
+		t.Fatalf("被拒计数 = rejected %v sent %v",
+			counters.Get("secretsRejected").Num, counters.Get("secretsStatesSent").Num)
+	}
+	if fx.hub.Buffered() != buffered {
+		t.Fatal("被拒回执不该进环")
+	}
+	rejectAck := fx.senders[1].last("secrets.state").Get("payload").Obj
+	wantKeys(t, rejectAck, "idRef,sessdataRef,room,sessdata,reloadRequired,reasonCode,issues")
+	issue := rejectAck.Get("issues").Arr[0].Obj
+	wantKeys(t, issue, "path,message")
+	if err := fx.hub.LastError(); err.Get("code").Str != "secrets-invalid-payload" ||
+		err.Get("detail").Str != "room" {
+		t.Fatalf("lastError = %s, want code=secrets-invalid-payload detail=room", contract.Encode(err))
+	}
+}
+
+// secrets.set 未接线 api：计 secretsRejected + secrets-api-missing，不发回执帧。
+func TestSecretsSetAPIMissing(t *testing.T) {
+	fx := newFixture(t)
+	fx.add(1, "")
+	fx.hub.opts.API = nil
+	out := fx.send(1, "secrets.set", contract.ObjectOf("room", "8642"))
+	if out.OK || out.ReasonCode != "api-missing" {
+		t.Fatalf("结局 = %+v", out)
+	}
+	if fx.hub.CountersView().Get("secretsRejected").Num != 1 {
+		t.Fatal("api 未接线未计 secretsRejected")
+	}
+	if fx.senders[1].countOf("secrets.state") != 0 {
+		t.Fatal("api 未接线却发了回执帧")
+	}
+	if err := fx.hub.LastError(); err.Get("code").Str != "secrets-api-missing" {
+		t.Fatalf("lastError.code = %s", err.Get("code").Str)
+	}
+}
+
+/* ===================== 不上屏名单的强制点（REQ-17 / DEC-96 E0） ===================== */
+
+// 名单命中只剪观众可见层：overlay 收不到、ops 照收，且 overlaySuppressed 只在广播腿计一次。
+// 这条是 REQ-25 的具名例外（同一事实、两种视图），判据必须两侧并测——只断 overlay 收不到
+// 无法区分「裁剪生效」与「事件根本没广播」。
+func TestOverlayPruneKeepsLocalView(t *testing.T) {
+	fx := newFixtureWith(t, Options{OverlayTextBlocked: func(sub OverlaySubject) bool {
+		if sub.Type != "chat.raw" {
+			return false
+		}
+		return sub.Text == "含关键词的正文" || sub.OpenID == "stub-openid-blocked"
+	}})
+	fx.add(1, "")
+	fx.hello(1, "overlay", nil)
+	fx.add(2, "")
+	fx.hello(2, "ops", nil)
+
+	fx.hub.BroadcastEvent(sourceFrame(chatRawMessage("含关键词的正文", "stub-openid-1"), "enhancer"))
+	fx.hub.BroadcastEvent(sourceFrame(chatRawMessage("普通正文", "stub-openid-blocked"), "enhancer"))
+	fx.hub.BroadcastEvent(sourceFrame(chatRawMessage("要上屏的正文", "stub-openid-3"), "enhancer"))
+
+	if got := fx.senders[1].countOf("chat.raw"); got != 1 {
+		t.Fatalf("overlay 收到 %v 条 chat.raw, want 1", got)
+	}
+	if got := fx.senders[2].countOf("chat.raw"); got != 3 {
+		t.Fatalf("ops 收到 %v 条 chat.raw, want 3（本机层必须是全量）", got)
+	}
+	if got := fx.hub.CountersView().Get("overlaySuppressed").Num; got != 2 {
+		t.Fatalf("overlaySuppressed = %v, want 2", got)
+	}
+	// 环形缓冲仍是全量（本机层的历史查询不吃裁剪）
+	if got := fx.hub.Buffered(); got != 3 {
+		t.Fatalf("缓冲条数 = %v, want 3", got)
+	}
+
+	// 快照重放：同一份环，overlay 连接少两条，ops 连接全量；重放不重复计数
+	overlaySnap := fx.hub.SnapshotPayloadFor(1, 0).Get("events").Arr
+	opsSnap := fx.hub.SnapshotPayloadFor(2, 0).Get("events").Arr
+	if len(overlaySnap) != 1 || len(opsSnap) != 3 {
+		t.Fatalf("快照事件数 overlay/ops = %d/%d, want 1/3", len(overlaySnap), len(opsSnap))
+	}
+	if got := fx.hub.CountersView().Get("overlaySuppressed").Num; got != 2 {
+		t.Fatalf("快照重放不该重复计数：overlaySuppressed = %v, want 2", got)
+	}
+}
+
+// 谓词未接线 = 完全不裁（零名单不变量：判定失败绝不能变成「什么都不上屏」）。
+func TestOverlayPruneWithoutPredicate(t *testing.T) {
+	fx := newFixture(t)
+	fx.add(1, "")
+	fx.hello(1, "overlay", nil)
+	fx.hub.BroadcastEvent(sourceFrame(chatRawMessage("含关键词的正文", "stub-openid-1"), "enhancer"))
+	if got := fx.senders[1].countOf("chat.raw"); got != 1 {
+		t.Fatalf("未接谓词时 overlay 收到 %v 条, want 1", got)
+	}
+	if got := fx.hub.CountersView().Get("overlaySuppressed").Num; got != 0 {
+		t.Fatalf("未接谓词仍计数：overlaySuppressed = %v", got)
 	}
 }

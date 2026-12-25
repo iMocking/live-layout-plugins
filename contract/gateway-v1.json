@@ -342,7 +342,9 @@
       "theme.save",
       "theme.state",
       "storage.save",
-      "storage.state"
+      "storage.state",
+      "secrets.set",
+      "secrets.state"
     ]
   },
   "events": {
@@ -372,7 +374,9 @@
       "theme.save",
       "theme.state",
       "storage.save",
-      "storage.state"
+      "storage.state",
+      "secrets.set",
+      "secrets.state"
     ],
     "wireTypes": [
       "event.guard",
@@ -398,16 +402,18 @@
       "theme.save",
       "theme.state",
       "storage.save",
-      "storage.state"
+      "storage.state",
+      "secrets.set",
+      "secrets.state"
     ],
     "overlayEventTypes": [
       "event.guard",
       "event.gift",
       "event.follow",
-      "pin.ask"
+      "pin.ask",
+      "chat.raw"
     ],
     "nonOverlayEventTypes": [
-      "chat.raw",
       "chat.cmd",
       "enter.note",
       "metric.like",

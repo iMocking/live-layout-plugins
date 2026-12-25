@@ -17,6 +17,8 @@
  *     这里就是它的唯一落点；`reasonCode` 只在被拒那一次出现（不新增状态键）。
  *  4. **`link.status` 留最近一份读数**（DEC-94）：`config.apply` 既无回执帧也不广播，通道热改后
  *     本机层能看到的只有这条源状态广播，所以它不能只计数不存值（见 `LinkStatusView` 的理由段）。
+ *  5. **`secrets.state` 只留三态与键名**（DEC-95 卡 A）：这一帧是本机凭据的**脱敏**回执，
+ *     写帧 `secrets.set` 的原文只在本机控件里活到发出去那一瞬，绝不落进这份内存态（见 `SecretsView`）。
  *
  * 顶栏两枚 chip 一枚接了、一枚仍空：脏计数（`data-lh-ops="dirty"`）由 T-2.2 的面板在每次重画
  * 时经 `panels.ts` 的 `syncDirtyChip` 写，读数是 rundown 草稿与在盘基线的差异数 —— **它不经过
@@ -106,6 +108,30 @@ export interface StorageView {
 }
 
 /**
+ * `secrets.state` 的投影（DEC-95 卡 A / DEC-96 C1）：**只装三态脱敏读数，原值根本不进这一层**。
+ *
+ * 载荷形制由 `packages/shared/src/events.ts` 的 `SecretsStatePayload` 钉住：`room` / `sessdata`
+ * 取值是 `missing | placeholder | set(len=N)`（`maskSecret` 同形制），`idRef` / `sessdataRef`
+ * 是网关生效配置给出的**键名**（不是键的值）。这里刻意不校验、不解释、不拼接任何原文，
+ * 也不把它并进事件缓冲——收帧侧一旦留了第二个形制，脱敏面就要在两处守。
+ */
+export interface SecretsView {
+  /** 房间号写进的键名（生效配置 `room.idRef`） */
+  idRef: string;
+  /** SESSDATA 挂在哪条通道凭据下（生效配置 `room.codeRef`，非用户填写） */
+  sessdataRef: string;
+  /** 三态读数（形制外原样留着，由面板按「读不出」处理，不回显、不夹回三档之一） */
+  room: string;
+  sessdata: string;
+  /** true = 值已在盘上但本进程还没用上（要重启网关）；区别于失败 */
+  reloadRequired: boolean;
+  /** 仅本次 secrets.set 被拒时出现 */
+  reasonCode?: string;
+  issues?: { path: string; message: string }[];
+  receivedTs: number;
+}
+
+/**
  * 最近一次 `link.status` 的链路读数（网关 `hub.PublishStatus` 的形制：顶层 `degraded` /
  * `reasonCode` + 内层 `status{kind,state,sinceTs,lastEventTs}`，DEC-94）。
  *
@@ -133,6 +159,8 @@ export interface OpsCounters {
   dropped: number;
   rundownStates: number;
   storageStates: number;
+  /** 收到的 `secrets.state` 回执数（只数回执，不代表写盘成功——被拒那次同样计） */
+  secretsStates: number;
   linkStatuses: number;
   sessionEnds: number;
   /** 已接受但本机这层没动作的帧（config.apply 的回显由 T-2.4 消费） */
@@ -164,6 +192,7 @@ export interface OpsCollector {
   extensions(): SnapshotExtensions | null;
   rundown(): RundownView | null;
   storage(): StorageView | null;
+  secrets(): SecretsView | null;
   linkStatus(): LinkStatusView | null;
   counters(): OpsCounters;
   windowState(): OpsWindowState;
@@ -194,6 +223,7 @@ const CONTROL_FRAME_TYPES: readonly string[] = Object.freeze([
   "filter.append",
   "storage.save",
   "storage.state",
+  "secrets.state",
 ]);
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -202,6 +232,26 @@ function asRecord(value: unknown): Record<string, unknown> {
 
 function numericOrZero(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/** 一条字符串字段：缺项 / 非字符串一律给空串（外部数据不担保形状，也不替它编一个值） */
+function textOrEmpty(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * 回执里的字段级问题清单（`secrets.state` 用；`storage.state` 那一份本来就在原分支里内联，
+ * 刻意不动它——重构那份分发会把「哪一帧改了哪一段」这件事混进本批的写面改动里）。
+ * 没有 `path` 的条目当噪声丢掉：面板要指得出「哪一格有问题」，指不出的条目不如不显示。
+ */
+function issuesFrom(value: unknown): { path: string; message: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const rec = asRecord(item);
+    const path = textOrEmpty(rec["path"]);
+    if (path === "") return [];
+    return [{ path, message: textOrEmpty(rec["message"]) }];
+  });
 }
 
 /**
@@ -261,6 +311,7 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
   let extensions: SnapshotExtensions | null = null;
   let rundown: RundownView | null = null;
   let storage: StorageView | null = null;
+  let secrets: SecretsView | null = null;
   let linkStatus: LinkStatusView | null = null;
   let phase: LinkState = "unconfigured";
   const counters: OpsCounters = {
@@ -270,6 +321,7 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
     dropped: 0,
     rundownStates: 0,
     storageStates: 0,
+    secretsStates: 0,
     linkStatuses: 0,
     sessionEnds: 0,
     unhandled: 0,
@@ -421,6 +473,30 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
         return;
       }
 
+      /**
+       * `secrets.state`：本机凭据的三态脱敏回执（DEC-95 卡 A / DEC-96 C1）。
+       * 形制照 `storage.state` 那一条：单播、留最近一份、被拒时带 `reasonCode` + `issues`。
+       * 这里只投影 `maskSecret` 三态与**键名**，任何原文都不进这份内存态，也不进事件缓冲
+       * （不 early-return 的话它会落到下面的事件分支，把凭据读数画成一行弹幕）。
+       */
+      if (envelope.type === "secrets.state") {
+        counters.secretsStates += 1;
+        const issues = issuesFrom(payload["issues"]);
+        const reason = payload["reasonCode"];
+        secrets = {
+          idRef: textOrEmpty(payload["idRef"]),
+          sessdataRef: textOrEmpty(payload["sessdataRef"]),
+          room: textOrEmpty(payload["room"]),
+          sessdata: textOrEmpty(payload["sessdata"]),
+          reloadRequired: payload["reloadRequired"] === true,
+          ...(typeof reason === "string" && reason !== "" ? { reasonCode: reason } : {}),
+          ...(issues.length > 0 ? { issues } : {}),
+          receivedTs: now(),
+        };
+        touch();
+        return;
+      }
+
       if (envelope.type === "link.status") {
         counters.linkStatuses += 1;
         linkStatus = linkStatusViewFrom(payload, now());
@@ -472,6 +548,13 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
         ...storage,
         storage: { ...storage.storage },
         ...(storage.issues ? { issues: storage.issues.map((issue) => ({ ...issue })) } : {}),
+      };
+    },
+    secrets() {
+      if (secrets === null) return null;
+      return {
+        ...secrets,
+        ...(secrets.issues ? { issues: secrets.issues.map((issue) => ({ ...issue })) } : {}),
       };
     },
     linkStatus() {

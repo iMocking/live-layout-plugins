@@ -1,0 +1,897 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>样机 · 弹幕台账（12）与直播间凭据写面（20 卡 B）· DEC-95 待签核</title>
+    <link rel="stylesheet" href="../../../packages/stage/src/tokens/tokens.css" />
+    <link rel="stylesheet" href="../../../apps/console/src/legacy/ops/ops.css" />
+    <style>
+      /*
+       * 形制来源：左栏照已落码的 apps/console/src/layouts/console.css（DEC-91 P1，提交 c8016b0），
+       * 页面体直接 import 已落码的 legacy/ops/ops.css——样机不重抄一遍面板样式，避免「样机好看看码两样」。
+       * 唯一刻意偏离：.lh-rail-caption 取 DEC-95 卡 D 的拟值（10px / 500 / 0.08em / α0.55），
+       * 现盘值是 11px / 600 / 0.14em / α0.72，对照菜单项 12.5px / α0.92。色值一律走令牌 rgb 变量。
+       */
+      :root {
+        --ed-line: rgba(var(--lh-color-ink-dim-rgb), 0.2);
+        --ed-line-soft: rgba(var(--lh-color-ink-dim-rgb), 0.11);
+        --ed-dim: rgba(var(--lh-color-ink-dim-rgb), 0.92);
+        --ed-faint: rgba(var(--lh-color-ink-dim-rgb), 0.62);
+        --ed-mono: ui-monospace, "Cascadia Mono", "Consolas", "Courier New", monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: var(--lh-color-surface);
+        color: var(--lh-ink-fill);
+        font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input,
+      select {
+        font-family: inherit;
+        color: inherit;
+      }
+      .lh-console {
+        display: flex;
+        flex-direction: row;
+        height: 100vh;
+        min-height: 100vh;
+      }
+
+      /* ===== 左栏（console.css 已落码形制） ===== */
+      .lh-rail {
+        flex: 0 0 208px;
+        width: 208px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 10px 8px 8px;
+        background: var(--lh-surface-alt-fill);
+        border-right: 1px solid var(--lh-hairline-stroke);
+        overflow-y: auto;
+      }
+      .lh-rail-caption {
+        padding: 12px 9px 4px;
+        font-size: 10px; /* DEC-95 卡 D 拟值（现盘 11px） */
+        font-weight: 500; /* 现盘 600 */
+        letter-spacing: 0.08em; /* 现盘 0.14em */
+        color: rgba(var(--lh-color-ink-dim-rgb), 0.55); /* 现盘 0.72，菜单项 0.92 */
+        user-select: none;
+      }
+      .lh-rail-group:first-child .lh-rail-caption {
+        padding-top: 2px;
+      }
+      .lh-rail-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 34px;
+        padding: 0 8px 0 9px;
+        border-radius: 8px;
+        color: var(--ed-dim);
+        font-size: 12.5px;
+        text-decoration: none;
+        white-space: nowrap;
+        flex: 0 0 auto;
+        border: 0;
+        background: none;
+        text-align: left;
+        cursor: pointer;
+      }
+      .lh-rail-item:hover {
+        background: rgba(var(--lh-color-primary-rgb), 0.07);
+        color: var(--lh-color-ink);
+      }
+      .lh-rail-item.is-on {
+        background: rgba(var(--lh-color-primary-rgb), 0.13);
+        color: var(--lh-color-ink);
+        box-shadow: inset 2px 0 0 var(--lh-color-primary);
+      }
+      .lh-rail-item[disabled] {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .rail-num {
+        flex: 0 0 auto;
+        width: 18px;
+        font: 600 10px/1 var(--ed-mono);
+        color: var(--ed-faint);
+      }
+      .lh-rail-item.is-on .rail-num {
+        color: var(--lh-color-primary);
+      }
+      .rail-label {
+        flex: 1 1 auto;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .rail-tag {
+        flex: 0 0 auto;
+        font-size: 9.5px;
+        line-height: 1;
+        padding: 2px 5px;
+        border-radius: 4px;
+        border: 1px solid var(--lh-hairline-stroke);
+        color: var(--ed-faint);
+      }
+      .lh-rail-note {
+        padding: 6px 9px 0;
+        font-size: 10.5px;
+        color: var(--ed-faint);
+      }
+      .lh-console-outlet {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow-y: auto;
+      }
+
+      /* ===== 本批新增的三小块（只用令牌） ===== */
+      .lh-ops-ledger-wrap {
+        overflow-x: auto;
+      }
+      .lh-ops-table td.lh-ops-td-txt {
+        max-width: 42ch;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .lh-ops-td-2l {
+        display: grid;
+        gap: 1px;
+      }
+      .lh-ops-td-2l em {
+        font: 500 var(--lh-ops-fs-0)/1.3 var(--ed-mono);
+        font-style: normal;
+        color: var(--lh-ink-dim-fill);
+      }
+      .lh-ops-mono {
+        font: 500 var(--lh-ops-fs-0)/1.3 var(--ed-mono);
+      }
+      .lh-ops-id {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--lh-ops-gap);
+      }
+      .lh-ops-copy {
+        border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+        border-radius: var(--lh-radius-sm);
+        background: none;
+        font-size: var(--lh-ops-fs-0);
+        line-height: 1;
+        padding: 2px 4px;
+        cursor: pointer;
+        color: var(--lh-ink-dim-fill);
+      }
+      .lh-ops-pager {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--lh-ops-gap) var(--lh-ops-gap-2);
+        border-top: var(--lh-line-hairline) solid var(--lh-ops-edge);
+        padding-top: var(--lh-ops-gap);
+        font-size: var(--lh-ops-fs-0);
+        color: var(--lh-ink-dim-fill);
+      }
+      .lh-ops-pager b {
+        color: var(--lh-ink-fill);
+        font-weight: 600;
+      }
+      .lh-ops-foot {
+        display: grid;
+        gap: 2px;
+        border-top: var(--lh-line-hairline) solid var(--lh-ops-edge);
+        margin-top: var(--lh-ops-gap-2);
+        padding-top: var(--lh-ops-gap);
+        font-size: var(--lh-ops-fs-0);
+        color: var(--lh-ink-dim-fill);
+      }
+      .lh-ops-state {
+        font: 500 var(--lh-ops-fs-0)/1.4 var(--ed-mono);
+        padding: 1px 5px;
+        border-radius: var(--lh-radius-sm);
+        border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+        color: var(--lh-ink-dim-fill);
+      }
+      .lh-ops-state--set {
+        border-color: var(--lh-frame-stroke);
+        color: var(--lh-color-primary);
+      }
+      .lh-ops-state--ph {
+        border-color: var(--lh-degraded-fill);
+        color: var(--lh-color-degraded);
+      }
+      .lh-ops-state--miss {
+        border-style: dashed;
+      }
+      .lh-ops-seg {
+        display: inline-flex;
+        border: var(--lh-line-hairline) solid var(--lh-ops-edge);
+        border-radius: var(--lh-radius-sm);
+        overflow: hidden;
+      }
+      .lh-ops-seg button {
+        border: 0;
+        background: none;
+        padding: 3px 9px;
+        font-size: var(--lh-ops-fs-0);
+        cursor: pointer;
+        color: var(--lh-ink-dim-fill);
+      }
+      .lh-ops-seg button.is-on {
+        background: var(--lh-ops-active-bg);
+        color: var(--lh-ink-fill);
+        font-weight: 600;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="lh-console">
+      <!-- ===== 左栏：分组标题取卡 D 拟值；12 / 20 两枚是本批改的两页 ===== -->
+      <nav class="lh-rail">
+        <div class="lh-rail-group">
+          <div class="lh-rail-caption">主题</div>
+          <button class="lh-rail-item" type="button">
+            <span class="rail-num">00</span><span class="rail-label">总览</span>
+          </button>
+          <button class="lh-rail-item" type="button">
+            <span class="rail-num">01</span><span class="rail-label">画面排版</span>
+          </button>
+          <button class="lh-rail-item" type="button">
+            <span class="rail-num">04</span><span class="rail-label">事件与名单</span>
+          </button>
+          <button class="lh-rail-item" type="button">
+            <span class="rail-num">08</span><span class="rail-label">主题预设</span>
+          </button>
+        </div>
+        <div class="lh-rail-group">
+          <div class="lh-rail-caption">运营</div>
+          <button class="lh-rail-item" type="button">
+            <span class="rail-num">10</span><span class="rail-label">当日计划</span>
+          </button>
+          <button class="lh-rail-item" type="button" title="T-2.4 的界面层未落码，本页只有挂载点与说明">
+            <span class="rail-num">11</span><span class="rail-label">不上屏名单</span
+            ><span class="rail-tag">未落码</span>
+          </button>
+          <button class="lh-rail-item is-on" type="button" data-view="ledger">
+            <span class="rail-num">12</span><span class="rail-label">弹幕台账</span>
+          </button>
+          <button class="lh-rail-item" type="button">
+            <span class="rail-num">17</span><span class="rail-label">数据落库</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-view="source">
+            <span class="rail-num">20</span><span class="rail-label">直播数据源</span>
+          </button>
+          <div class="lh-rail-note">
+            12 就地改造（id 仍为 feed，URL 不变）；「普通弹幕（本机滚动）」的滚动带按 §3.6 从本页移除。
+          </div>
+        </div>
+      </nav>
+
+      <main class="lh-console-outlet">
+        <div class="lh-ops">
+          <div class="lh-ops-top">
+            <span class="lh-ops-name">本机层 · 工作台</span>
+            <span class="lh-ops-chip">视图 <b>ops</b></span>
+            <span class="lh-ops-chip">通道 <b>stub</b></span>
+            <span class="lh-ops-chip">链路 <b>已连</b></span>
+            <span class="lh-ops-chip">落库 <b>sqlite · 开</b></span>
+            <span class="lh-ops-spacer"></span>
+            <div class="lh-ops-seg" role="group" aria-label="样机视图切换">
+              <button type="button" class="is-on" data-seg="ledger">12 弹幕台账</button>
+              <button type="button" data-seg="source">20 卡 B 凭据</button>
+            </div>
+          </div>
+
+          <div class="lh-ops-main">
+            <!-- ================= 12 · 弹幕台账 ================= -->
+            <section class="lh-ops-page" data-page="ledger">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">12</span>
+                <h3 class="lh-ops-page-title">弹幕台账（落库归档）</h3>
+                <span class="lh-ops-sub">#/ops/feed · 读 /api/events，与观众端滚动条无关</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-chip"
+                  >本筛选 <b id="ledger-total">12,486</b> 条</span
+                >
+                <span class="lh-ops-chip">当前页 <b id="ledger-depth">1</b></span>
+              </header>
+
+              <div class="lh-ops-toolbar">
+                <label class="lh-ops-lbl"
+                  >开播账号（房间号）
+                  <select class="lh-ops-inp lh-ops-inp--select" id="f-room">
+                    <option value="">全部账号</option>
+                    <option value="23661001">23661001（primary）</option>
+                    <option value="23661002">23661002（host）</option>
+                  </select>
+                </label>
+                <label class="lh-ops-lbl"
+                  >场次
+                  <select class="lh-ops-inp lh-ops-inp--select" id="f-session">
+                    <option value="">全部场次</option>
+                    <option value="01JZJH8Q3Z…" data-room="23661001">01JZJH8Q3Z… · 2026-12-25 21:02 起 · stub</option>
+                    <option value="01JZJ9WV2K…" data-room="23661001">01JZJ9WV2K… · 2026-12-25 19:41 起 · stub</option>
+                    <option value="01JZGZC55T…" data-room="23661002">01JZGZC55T… · 2026-12-25 12:08 起 · stub</option>
+                  </select>
+                </label>
+                <label class="lh-ops-lbl"
+                  >帧型
+                  <select class="lh-ops-inp lh-ops-inp--select" id="f-type">
+                    <option value="" selected>全部帧型</option>
+                    <option value="chat.raw">chat.raw</option>
+                    <option value="chat.cmd">chat.cmd</option>
+                    <option value="event.gift">event.gift</option>
+                    <option value="event.sc">event.sc</option>
+                  </select>
+                </label>
+                <label class="lh-ops-lbl"
+                  >发送者 openId
+                  <input class="lh-ops-inp" id="f-actor" placeholder="等值匹配，非模糊" />
+                </label>
+                <label class="lh-ops-lbl"
+                  >起
+                  <input class="lh-ops-inp lh-ops-inp--time" id="f-since" type="datetime-local" />
+                </label>
+                <label class="lh-ops-lbl"
+                  >止
+                  <input class="lh-ops-inp lh-ops-inp--time" id="f-until" type="datetime-local" />
+                </label>
+                <label class="lh-ops-lbl"
+                  >每页
+                  <select class="lh-ops-inp lh-ops-inp--select" id="f-limit">
+                    <option>50</option>
+                    <option selected>100</option>
+                    <option>200</option>
+                  </select>
+                </label>
+                <button class="lh-ops-btn" type="button" data-act="apply">应用</button>
+                <button class="lh-ops-btn" type="button" data-act="reload">刷新</button>
+                <button class="lh-ops-btn" type="button" data-act="reset">重置</button>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-sub">样机口径：计数只随账号 / 场次 / 帧型联动，时间窗与 openId 只展示形制</span>
+              </div>
+
+              <div class="lh-ops-ledger-wrap">
+                <table class="lh-ops-table" id="ledger-table">
+                  <thead>
+                    <tr>
+                      <th>时刻</th>
+                      <th>到库</th>
+                      <th>帧型</th>
+                      <th>正文</th>
+                      <th>发送者</th>
+                      <th>UID</th>
+                      <th>标注</th>
+                      <th>场次 / 房间号</th>
+                      <th>ID（ULID）</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="lh-ops-mono">2026-12-25 21:41:07</td>
+                      <td class="lh-ops-mono">21:41:08</td>
+                      <td><span class="lh-ops-tag">chat.raw</span></td>
+                      <td class="lh-ops-td-txt">这个排版的边框是自带的还是插件画的</td>
+                      <td>
+                        <div class="lh-ops-td-2l">
+                          <span>夜航西飞</span><em>2f1c…9ab4</em>
+                        </div>
+                      </td>
+                      <td class="lh-ops-mono">1842330771</td>
+                      <td><span class="lh-ops-dm-src lh-ops-dm-src--open">open</span></td>
+                      <td>
+                        <div class="lh-ops-td-2l"><span class="lh-ops-mono">01JZJH8Q</span><em>23661001</em></div>
+                      </td>
+                      <td>
+                        <span class="lh-ops-id"
+                          ><span class="lh-ops-mono" title="01JZJHC4M7KQ2V8T3NWPE5RDA9">01JZJHC4…</span
+                          ><button class="lh-ops-copy" type="button" title="复制全串">⧉</button></span
+                        >
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="lh-ops-mono">2026-12-25 21:40:52</td>
+                      <td class="lh-ops-mono">21:40:52</td>
+                      <td><span class="lh-ops-tag">chat.raw</span></td>
+                      <td class="lh-ops-td-txt">前面那段重讲一遍，刚进来</td>
+                      <td>
+                        <div class="lh-ops-td-2l">
+                          <span>阿柚不困</span><em>7d40…1c02</em>
+                        </div>
+                      </td>
+                      <td class="lh-ops-mono">447902116</td>
+                      <td><span class="lh-ops-dm-src lh-ops-dm-src--open">open</span></td>
+                      <td>
+                        <div class="lh-ops-td-2l"><span class="lh-ops-mono">01JZJH8Q</span><em>23661001</em></div>
+                      </td>
+                      <td>
+                        <span class="lh-ops-id"
+                          ><span class="lh-ops-mono" title="01JZJHBZ60FDRMVWQK8ST3JGE7">01JZJHBZ…</span
+                          ><button class="lh-ops-copy" type="button" title="复制全串">⧉</button></span
+                        >
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="lh-ops-mono">2026-12-25 21:40:31</td>
+                      <td class="lh-ops-mono">21:40:33</td>
+                      <td><span class="lh-ops-tag">chat.cmd</span></td>
+                      <td class="lh-ops-td-txt">＋ 关注</td>
+                      <td>
+                        <div class="lh-ops-td-2l">
+                          <span>（无昵称）</span><em>0a99…b7e1</em>
+                        </div>
+                      </td>
+                      <td class="lh-ops-mono">—</td>
+                      <td><span class="lh-ops-tag">chat.cmd</span></td>
+                      <td>
+                        <div class="lh-ops-td-2l"><span class="lh-ops-mono">01JZJH8Q</span><em>23661001</em></div>
+                      </td>
+                      <td>
+                        <span class="lh-ops-id"
+                          ><span class="lh-ops-mono" title="01JZJHA9XJQW4RS5VTMKN6C8F2">01JZJHA9…</span
+                          ><button class="lh-ops-copy" type="button" title="复制全串">⧉</button></span
+                        >
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="lh-ops-mono">2026-12-25 21:39:58</td>
+                      <td class="lh-ops-mono">21:39:58</td>
+                      <td><span class="lh-ops-tag">event.gift</span></td>
+                      <td class="lh-ops-td-txt">小电视 ×1（阈值以下，未上屏）</td>
+                      <td>
+                        <div class="lh-ops-td-2l">
+                          <span>白噪声制造机</span><em>c18e…4d07</em>
+                        </div>
+                      </td>
+                      <td class="lh-ops-mono">2310884550</td>
+                      <td><span class="lh-ops-dm-src lh-ops-dm-src--unofficial">unofficial</span></td>
+                      <td>
+                        <div class="lh-ops-td-2l"><span class="lh-ops-mono">01JZJH8Q</span><em>23661001</em></div>
+                      </td>
+                      <td>
+                        <span class="lh-ops-id"
+                          ><span class="lh-ops-mono" title="01JZJH8Q3Z7V2BMKXN4TFRSQPD">01JZJH8Q…</span
+                          ><button class="lh-ops-copy" type="button" title="复制全串">⧉</button></span
+                        >
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="lh-ops-mono">2026-12-25 19:41:12</td>
+                      <td class="lh-ops-mono">19:41:14</td>
+                      <td><span class="lh-ops-tag">chat.raw</span></td>
+                      <td class="lh-ops-td-txt">上一场也有这句，哈哈</td>
+                      <td>
+                        <div class="lh-ops-td-2l">
+                          <span>夜航西飞</span><em>2f1c…9ab4</em>
+                        </div>
+                      </td>
+                      <td class="lh-ops-mono">1842330771</td>
+                      <td><span class="lh-ops-dm-src lh-ops-dm-src--open">open</span></td>
+                      <td>
+                        <div class="lh-ops-td-2l"><span class="lh-ops-mono">01JZJ9WV</span><em>23661001</em></div>
+                      </td>
+                      <td>
+                        <span class="lh-ops-id"
+                          ><span class="lh-ops-mono" title="01JZJ9ZM5T8KB3RQVX7NWE2CH6">01JZJ9ZM…</span
+                          ><button class="lh-ops-copy" type="button" title="复制全串">⧉</button></span
+                        >
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="lh-ops-mono">2026-12-25 12:20:44</td>
+                      <td class="lh-ops-mono">12:20:44</td>
+                      <td><span class="lh-ops-tag">chat.raw</span></td>
+                      <td class="lh-ops-td-txt">host 账号那一场的第一条</td>
+                      <td>
+                        <div class="lh-ops-td-2l">
+                          <span>测试夹具甲</span><em>5b2a…e9f0</em>
+                        </div>
+                      </td>
+                      <td class="lh-ops-mono">77004218</td>
+                      <td><span class="lh-ops-dm-src lh-ops-dm-src--open">open</span></td>
+                      <td>
+                        <div class="lh-ops-td-2l"><span class="lh-ops-mono">01JZGZC5</span><em>23661002</em></div>
+                      </td>
+                      <td>
+                        <span class="lh-ops-id"
+                          ><span class="lh-ops-mono" title="01JZGZFP2Y4VDRM8KQ3TWNBX5S">01JZGZFP…</span
+                          ><button class="lh-ops-copy" type="button" title="复制全串">⧉</button></span
+                        >
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="lh-ops-mono">2026-12-24 22:58:03</td>
+                      <td class="lh-ops-mono">22:58:05</td>
+                      <td><span class="lh-ops-tag">chat.raw</span></td>
+                      <td class="lh-ops-td-txt">迁移前的历史行：没有 ULID，游标 id 仍可用</td>
+                      <td>
+                        <div class="lh-ops-td-2l">
+                          <span>旧场次观众</span><em>93ff…0a17</em>
+                        </div>
+                      </td>
+                      <td class="lh-ops-mono">618220945</td>
+                      <td><span class="lh-ops-dm-src lh-ops-dm-src--open">open</span></td>
+                      <td>
+                        <div class="lh-ops-td-2l"><span class="lh-ops-mono">—</span><em>房号未知</em></div>
+                      </td>
+                      <td>
+                        <span class="lh-ops-id"
+                          ><span class="lh-ops-mono">（无 ULID）</span
+                          ><span class="lh-ops-mono" title="游标 id">id 3391</span></span
+                        >
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="lh-ops-pager">
+                <button class="lh-ops-btn lh-ops-btn--sm" type="button" id="pg-first" disabled>« 首页</button>
+                <button class="lh-ops-btn lh-ops-btn--sm" type="button" id="pg-prev" disabled>‹ 上一页</button>
+                <span>第 <b id="pg-page">1</b> / <b id="pg-pages">32</b> 页 · 每页 <b id="pg-size">100</b></span>
+                <button class="lh-ops-btn lh-ops-btn--sm" type="button" id="pg-next">下一页 ›</button>
+                <button class="lh-ops-btn lh-ops-btn--sm" type="button" id="pg-last">尾页 »</button>
+                <label class="lh-ops-lbl"
+                  >跳至
+                  <input class="lh-ops-inp lh-ops-inp--num" id="pg-jump" type="number" min="1" value="1"
+                /></label>
+                <button class="lh-ops-btn lh-ops-btn--sm" type="button" id="pg-go">去</button>
+                <span class="lh-ops-chip" id="pg-msg" hidden></span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-chip lh-ops-chip--warn"
+                  >窗口守卫 <span class="lh-ops-mono">offset + limit ≤ 5000</span>，越界
+                  <span class="lh-ops-mono">bad-params</span> → 提示收窄时间范围</span
+                >
+              </div>
+
+              <div class="lh-ops-foot">
+                <span
+                  >本机缓冲：内存 200 条上限 / 已用 <b id="buf-used">137</b> / 溢出丢弃 <b id="buf-drop">0</b>
+                  ——缓冲是最近窗口，台账是库里全量，两个数不该相等。</span
+                >
+                <span
+                  >落库（旁路，先上屏后写）：批 <b>64</b> 行或 <b>500ms</b> 一 flush · 队列 <b>1024</b> ·
+                  满即丢并计数，写库失败与延迟不影响观众端（sink 永不阻塞）。</span
+                >
+                <span>本页做不到的：全文检索（无 LIKE / FTS）、删除、导出 CSV、按 ULID 查询（索引已建，无消费方）。</span>
+              </div>
+            </section>
+
+            <!-- ================= 20 · 卡 B 凭据写面 ================= -->
+            <section class="lh-ops-page" data-page="source" hidden>
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">20</span>
+                <h3 class="lh-ops-page-title">直播数据源 · 卡 B 直播间凭据（新增写面）</h3>
+                <span class="lh-ops-sub">生效引用名来自 config.yaml 的 room.idRef / room.codeRef</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-chip">房间号键名 <b>primary</b></span>
+                <span class="lh-ops-chip">身份码键名 <b>host</b></span>
+                <span class="lh-ops-chip">落点 <b>config/config.local.yaml</b></span>
+              </header>
+
+              <div class="lh-ops-toolbar">
+                <label class="lh-ops-lbl"
+                  >SESSDATA 条目名
+                  <select class="lh-ops-inp lh-ops-inp--select" id="c-name">
+                    <option value="primary" selected>primary</option>
+                    <option value="host">host</option>
+                    <option value="stub-local">stub-local</option>
+                  </select>
+                </label>
+                <label class="lh-ops-lbl"
+                  >房间号
+                  <input class="lh-ops-inp lh-ops-inp--num" id="c-room" type="password" autocomplete="off" data-cell="rooms" placeholder="数字房号，写入后清空" />
+                </label>
+                <label class="lh-ops-lbl"
+                  >主播身份码
+                  <input class="lh-ops-inp" id="c-code" type="password" autocomplete="off" data-cell="codes" placeholder="写入后清空，不回显" />
+                </label>
+                <label class="lh-ops-lbl"
+                  >SESSDATA
+                  <input class="lh-ops-inp" id="c-sess" type="password" autocomplete="off" data-cell="cred" placeholder="写入后清空，不回显" />
+                </label>
+                <button class="lh-ops-btn" type="button" data-act="secrets-save">写入本机文件</button>
+                <button class="lh-ops-btn lh-ops-btn--danger" type="button" data-act="secrets-clear">清除该条</button>
+              </div>
+
+              <div class="lh-ops-read" data-lh-ops="secrets-state">
+                <div class="lh-ops-read-r">
+                  <span class="lh-ops-read-k">secrets.rooms.primary</span
+                  ><span class="lh-ops-read-v"><span class="lh-ops-state lh-ops-state--miss" data-cell="rooms" id="rooms-state">missing</span></span>
+                </div>
+                <div class="lh-ops-read-r">
+                  <span class="lh-ops-read-k">secrets.codes.host</span
+                  ><span class="lh-ops-read-v"
+                    ><span class="lh-ops-state lh-ops-state--ph" data-cell="codes" id="codes-state">placeholder</span> 模板里的
+                    <code class="lh-ops-mono">&lt;room-code&gt;</code> 形制，未替换</span
+                  >
+                </div>
+                <div class="lh-ops-read-r">
+                  <span class="lh-ops-read-k" id="cred-key">secrets.credentials.primary.sessdata</span
+                  ><span class="lh-ops-read-v"
+                    ><span class="lh-ops-state lh-ops-state--miss" data-cell="cred" id="cred-state">missing</span>
+                    三态回执只给长度，永不回显原文</span
+                  >
+                </div>
+                <div class="lh-ops-read-r">
+                  <span class="lh-ops-read-k">写盘</span
+                  ><span class="lh-ops-read-v"
+                    >只写本机 gitignored 的 config.local.yaml · 保留注释与键序 · 备份 config.local.bak ·
+                    <b>需重启网关才生效</b>（无 SIGHUP，Effective 里没有房间字段）</span
+                  >
+                </div>
+                <div class="lh-ops-read-r">
+                  <span class="lh-ops-read-k">回执</span
+                  ><span class="lh-ops-read-v"
+                    ><span class="lh-ops-mono">saved | rejected(origin) | rejected(payload) | unchanged</span>
+                    · 样机活体：<span class="lh-ops-state lh-ops-state--ph" id="secrets-receipt">idle · 尚未提交</span></span
+                  >
+                </div>
+              </div>
+
+              <div class="lh-ops-band" style="margin-top: var(--lh-ops-gap-2)">
+                <h4 class="lh-ops-band-title">配好也不会出弹幕（前置说明，本批必印）</h4>
+                <p class="lh-ops-note">
+                  真实拉流通道 <code class="lh-ops-mono">open</code> / <code class="lh-ops-mono">enhancer</code>
+                  在当前代码里是占位源（<code class="lh-ops-mono">internal/source/sources.go:53</code>，
+                  Available() 恒 false）：官方通道归 T-3.2 / T-3.3（需已审核项目的 access_key / secret），
+                  <b>弹幕这条实际要的是 T-3.7 非官方增强链路</b>，两条都未落。本卡只证「配置写得进、读得回三态」。
+                </p>
+                <p class="lh-ops-note">
+                  按本批已裁口径：<b>数字房号会落进 <code class="lh-ops-mono">sessions.room_number</code> 并在台账与
+                  <code class="lh-ops-mono">/api/events</code> 可见</b>（该面不经脱敏），而 SESSDATA
+                  与主播身份码只进本机文件，不进 sqlite、<code class="lh-ops-mono">/status</code>、日志与广播。
+                  buvid3 / buvid4 不进界面。
+                </p>
+              </div>
+            </section>
+
+            <!-- 说明：卡 A 的四枚热改（阈值 / 音量 / 缓冲 / 通道）已随 DEC-94 落码，本样机不重复画 -->
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <script>
+      // 样机只做两件事：切视图、让筛选/翻页控件有可见反馈。数据是夹具，不代表任何真库读数。
+      (function () {
+        var pages = {
+          ledger: document.querySelector('[data-page="ledger"]'),
+          source: document.querySelector('[data-page="source"]'),
+        };
+        var railItems = Array.prototype.slice.call(document.querySelectorAll(".lh-rail-item[data-view]"));
+        var segs = Array.prototype.slice.call(document.querySelectorAll(".lh-ops-seg button"));
+
+        function show(view) {
+          if (!pages[view]) return;
+          pages.ledger.hidden = view !== "ledger";
+          pages.source.hidden = view !== "source";
+          railItems.forEach(function (el) {
+            el.classList.toggle("is-on", el.getAttribute("data-view") === view);
+          });
+          segs.forEach(function (el) {
+            el.classList.toggle("is-on", el.getAttribute("data-seg") === view);
+          });
+        }
+
+        railItems.forEach(function (el) {
+          el.addEventListener("click", function () {
+            show(el.getAttribute("data-view"));
+          });
+        });
+        segs.forEach(function (el) {
+          el.addEventListener("click", function () {
+            show(el.getAttribute("data-seg"));
+          });
+        });
+
+        // 分页：本批服务端补 offset 与 total，所以「第 X / Y 页」与跳页都能真做（§3.3）
+        var WINDOW = 5000; // 窗口守卫：offset + limit ≤ WINDOW，越界即 bad-params
+        var state = { page: 1, size: 100, total: 12486 };
+        var btns = {
+          first: document.getElementById("pg-first"),
+          prev: document.getElementById("pg-prev"),
+          next: document.getElementById("pg-next"),
+          last: document.getElementById("pg-last"),
+        };
+        var msg = document.getElementById("pg-msg");
+
+        function pageCount() {
+          return Math.max(1, Math.ceil(state.total / state.size));
+        }
+        function say(text) {
+          msg.textContent = text;
+          msg.hidden = text === "";
+        }
+        function repaint() {
+          var last = pageCount();
+          if (state.page > last) state.page = last;
+          document.getElementById("pg-page").textContent = String(state.page);
+          document.getElementById("pg-pages").textContent = String(last);
+          document.getElementById("pg-size").textContent = String(state.size);
+          document.getElementById("pg-jump").value = String(state.page);
+          document.getElementById("pg-jump").max = String(last);
+          document.getElementById("ledger-total").textContent = state.total.toLocaleString("en-US");
+          document.getElementById("ledger-depth").textContent = String(state.page);
+          btns.first.disabled = btns.prev.disabled = state.page <= 1;
+          btns.next.disabled = btns.last.disabled = state.page >= last;
+        }
+        function goto(page) {
+          var last = pageCount();
+          if (page > last) {
+            say("本筛选只有 " + last + " 页（共 " + state.total.toLocaleString("en-US") + " 条）");
+            return;
+          }
+          if (page * state.size > WINDOW) {
+            say(
+              "第 " + page + " 页要读到第 " + page * state.size + " 条，超窗口 " + WINDOW + "：请收窄时间范围",
+            );
+            return;
+          }
+          say("");
+          state.page = Math.min(Math.max(1, page), last);
+          repaint();
+        }
+        btns.first.addEventListener("click", function () {
+          goto(1);
+        });
+        btns.prev.addEventListener("click", function () {
+          goto(state.page - 1);
+        });
+        btns.next.addEventListener("click", function () {
+          goto(state.page + 1);
+        });
+        btns.last.addEventListener("click", function () {
+          goto(pageCount());
+        });
+        document.getElementById("pg-go").addEventListener("click", function () {
+          var raw = Number(document.getElementById("pg-jump").value);
+          if (!isFinite(raw) || Math.floor(raw) !== raw || raw < 1) {
+            say("页码必须是 ≥ 1 的整数");
+            return;
+          }
+          goto(raw);
+        });
+
+        // 应用筛选：总数与页集合同源（/api/events 与 /api/events/count 吃同一套过滤条件）
+        // 可验算夹具：12,486 = 11,784(23661001) + 702(23661002) = 9,528 + 2,256(01JZJH8Q3Z/01JZJ9WV2K) + 702(01JZGZC55T)；
+        // 帧型轴 10,861 raw + 1,294 cmd + 323 gift + 8 sc = 12,486，且每个账号 / 场次内的四值同样闭合到其总数。
+        // 场次唯一归属一个账号（联动已锁），所以选了场次就以场次为主体键、否则以账号为主体键。
+        var totals = {
+          "|": 12486,
+          "|chat.raw": 10861,
+          "|chat.cmd": 1294,
+          "|event.gift": 323,
+          "|event.sc": 8,
+          "23661001|": 11784,
+          "23661001|chat.raw": 10210,
+          "23661001|chat.cmd": 1253,
+          "23661001|event.gift": 313,
+          "23661001|event.sc": 8,
+          "23661002|": 702,
+          "23661002|chat.raw": 651,
+          "23661002|chat.cmd": 41,
+          "23661002|event.gift": 10,
+          "23661002|event.sc": 0,
+          "01JZJH8Q3Z|": 9528,
+          "01JZJH8Q3Z|chat.raw": 8214,
+          "01JZJH8Q3Z|chat.cmd": 1072,
+          "01JZJH8Q3Z|event.gift": 234,
+          "01JZJH8Q3Z|event.sc": 8,
+          "01JZJ9WV2K|": 2256,
+          "01JZJ9WV2K|chat.raw": 1996,
+          "01JZJ9WV2K|chat.cmd": 181,
+          "01JZJ9WV2K|event.gift": 79,
+          "01JZJ9WV2K|event.sc": 0,
+          "01JZGZC55T|": 702,
+          "01JZGZC55T|chat.raw": 651,
+          "01JZGZC55T|chat.cmd": 41,
+          "01JZGZC55T|event.gift": 10,
+          "01JZGZC55T|event.sc": 0,
+        };
+        function applyFilters() {
+          var room = document.getElementById("f-room").value;
+          var session = document.getElementById("f-session").value;
+          var type = document.getElementById("f-type").value;
+          var main = session ? session.slice(0, 10) : room;
+          var key = main + "|" + type;
+          state.total = totals[key] !== undefined ? totals[key] : 0;
+          state.size = Number(document.getElementById("f-limit").value);
+          goto(1);
+        }
+        document.querySelector('[data-act="apply"]').addEventListener("click", applyFilters);
+        document.getElementById("f-limit").addEventListener("change", applyFilters);
+
+        // 账号与场次联动：换账号就把不属于它的场次藏掉，并清掉不匹配的那一项选择
+        var roomSel = document.getElementById("f-room");
+        var sessSel = document.getElementById("f-session");
+        function syncSessionOptions() {
+          var room = roomSel.value;
+          Array.prototype.forEach.call(sessSel.options, function (opt) {
+            var owner = opt.getAttribute("data-room");
+            opt.hidden = room !== "" && owner !== null && owner !== room;
+          });
+          if (sessSel.selectedOptions.length && sessSel.selectedOptions[0].hidden) sessSel.value = '';
+        }
+        roomSel.addEventListener("change", syncSessionOptions);
+        syncSessionOptions();
+        document.querySelector('[data-act="reset"]').addEventListener("click", function () {
+          document.getElementById("f-room").value = "";
+          document.getElementById("f-session").value = "";
+          document.getElementById("f-type").value = "";
+          document.getElementById("f-actor").value = "";
+          document.getElementById("f-since").value = "";
+          document.getElementById("f-until").value = "";
+          document.getElementById("f-limit").value = "100";
+          syncSessionOptions();
+          state.size = 100;
+          state.total = 12486;
+          goto(1);
+        });
+        repaint();
+
+        // 凭据卡：样机只演示「按格子写对应键 + 只给长度的三态回执 + 提交即清空」，不模拟真值
+        var credFixture = { primary: "missing", host: "placeholder", "stub-local": "set(len=164)" };
+        var nameSel = document.getElementById("c-name");
+        var receipt = document.getElementById("secrets-receipt");
+        function stateCell(kind) {
+          return document.querySelector('[data-page="source"] .lh-ops-state[data-cell="' + kind + '"]');
+        }
+        function flip(cell, text) {
+          if (!cell) return;
+          var kind = text.indexOf("set(") === 0 ? "set" : text === "placeholder" ? "ph" : "miss";
+          cell.className = "lh-ops-state lh-ops-state--" + kind;
+          cell.textContent = text;
+        }
+        function sayReceipt(kind, text) {
+          receipt.className = "lh-ops-state lh-ops-state--" + kind;
+          receipt.textContent = text;
+        }
+        function syncCredKey() {
+          document.getElementById("cred-key").textContent = "secrets.credentials." + nameSel.value + ".sessdata";
+          flip(document.getElementById("cred-state"), credFixture[nameSel.value]);
+        }
+        nameSel.addEventListener("change", syncCredKey);
+        syncCredKey();
+        document.querySelector('[data-act="secrets-save"]').addEventListener("click", function () {
+          var wrote = 0;
+          Array.prototype.forEach.call(document.querySelectorAll('[data-page="source"] input[data-cell]'), function (el) {
+            if (!el.value) return;
+            wrote += 1;
+            flip(stateCell(el.dataset.cell), "set(len=" + el.value.length + ")");
+          });
+          Array.prototype.forEach.call(document.querySelectorAll('[data-page="source"] input'), function (el) {
+            el.value = "";
+          });
+          sayReceipt(
+            wrote ? "set" : "miss",
+            wrote
+              ? "saved · " + wrote + " 键已写 config.local.yaml（本进程未生效，需重启网关）"
+              : "rejected(payload) · 三个输入都是空，未写盘",
+          );
+        });
+        document.querySelector('[data-act="secrets-clear"]').addEventListener("click", function () {
+          flip(stateCell("rooms"), "missing");
+          flip(stateCell("codes"), "missing");
+          flip(stateCell("cred"), "missing");
+          credFixture[nameSel.value] = "missing";
+          Array.prototype.forEach.call(document.querySelectorAll('[data-page="source"] input'), function (el) {
+            el.value = "";
+          });
+          sayReceipt("ph", "saved · 该条已从本机文件移除（本进程仍持旧值，需重启网关）");
+        });
+      })();
+    </script>
+  </body>
+</html>

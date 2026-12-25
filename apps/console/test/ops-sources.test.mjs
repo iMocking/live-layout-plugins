@@ -253,11 +253,18 @@ test("壳：四个控件位、三块读数容器、且明写「热改不写盘�
   );
   assert.equal(Number(seedField.max), SOURCE_SEED_MAX, "页面常数与契约上限不同源");
   assert.equal(Number(seedField.min), SOURCE_SEED_MIN, "页面常数与契约下限不同源");
-  // 反向锁：本批没有写盘帧面（DEC-92 归 P4），所以不许出现可点的写盘按钮
+  // 反向锁：本页只有**一枚**动作位，且它就是凭据提交（DEC-95 卡 A 把留位翻成真写面那一枚）。
+  // 多一枚就是没有接线的死按钮——`panels.ts` 只认 CRED_SEND_ACTION 这一个 act 值。
+  const acts = [...html.matchAll(/data-lh-ops-act="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    acts,
+    [sourcesMod.CRED_SEND_ACTION],
+    `动作位与凭据提交按钮不同源（要么多画了死控件，要么写面按钮换了名）：${JSON.stringify(acts)}`,
+  );
   assert.equal(
-    /data-lh-ops-act="[^"]*(save|write|disk)/.test(html),
+    new RegExp(`data-lh-ops-act="(?!${sourcesMod.CRED_SEND_ACTION}")`).test(html),
     false,
-    "画出了按了没用的写盘控件（secrets/save 帧面尚未存在）",
+    "出现了没接线的动作位",
   );
   // 反证（收集器不恒真）：把 seed 锚抄掉，键集要报缺
   const stripped = html.replace('data-lh-ops-src="seed"', 'data-lh-ops-x="seed"');
@@ -363,6 +370,68 @@ test("链路读数：广播优先于快照，且说不出出处就不外显", ()
   const probe = renderSourceLinkRead({ ...live, kind: "open" });
   assert.equal(probe.includes("available"), false, "available 的收集器恒真（上面那条空转）");
   assert.match(renderSourceLinkRead(linkReadOf(createOpsCollector())), /还没收到 link\.status/);
+});
+
+/* ------------------------------------------------------------------ *
+ * DEC-96 · 五道自检的 C2 档（2026-12-25 落码轮）
+ *
+ * 落码前这一道只有「占位源旁证 → 不满足」和「读不到 → 未接入」两档，因为本机层确实没有字段源。
+ * enhancer 落码后多了一枚**读数**：`enhancer-*` 这族理由码只由 `internal/enhancer` 发（现读：
+ * `reasonDisabled` / `reasonRoomUnset` / `reasonLinkUp` / `reasonEgressDenied`），注册表占位源给的
+ * 是 `source-not-ready`（`internal/source/sources.go:130`）。所以这一道现在能判绿，但**只能按前缀判**——
+ * 放宽成「任何非空理由码」就把 stub 的读数也算成落码，那是把绿写成假绿。
+ * ------------------------------------------------------------------ */
+
+test("C2 三档：占位源判不满足、enhancer 族理由码判满足、其余判读不出", () => {
+  const cfg = {
+    ready: true,
+    active: "enhancer",
+    seed: 0,
+    seedText: "0",
+    enhancerEnabled: true,
+    enhancerAckRisk: true,
+  };
+  const view = {
+    idRef: "primary",
+    sessdataRef: "enhancer",
+    room: "set(len=8)",
+    sessdata: "missing",
+    reloadRequired: false,
+  };
+  const base = {
+    kind: "enhancer",
+    state: "connected",
+    degraded: false,
+    sinceTs: null,
+    from: "snapshot",
+    receivedTs: NOW_TS,
+  };
+  const c2 = (over) =>
+    sourcesMod.credCheckRows(cfg, { ...base, ...over }, view).find((row) => row.id === "C2");
+
+  const notReady = c2({ reasonCode: "source-not-ready", kind: "open", state: "unconfigured" });
+  assert.equal(notReady.tone, "bad", "占位源的旁证没被判成不满足");
+  assert.match(notReady.detail, /source-not-ready/, "不满足的理由没带上那枚理由码");
+
+  const up = c2({ reasonCode: "enhancer-link-up" });
+  assert.equal(up.tone, "ok", "enhancer 落码后这一道仍判读不出");
+  assert.match(up.detail, /enhancer-link-up/, "满足的判据没说出是哪枚理由码给的");
+  // 双开关缺一仍是「代码在跑」，缺的那道由 C3 点名——这一格不许替 C3 说差项
+  const disabled = c2({ reasonCode: "enhancer-disabled", state: "unconfigured" });
+  assert.equal(disabled.tone, "ok");
+  assert.match(disabled.detail, /enhancer-disabled/);
+
+  assert.equal(
+    c2({ reasonCode: "stub-seed", kind: "stub" }).tone,
+    "none",
+    "非本族的理由码被判成了落码",
+  );
+  assert.equal(c2({ reasonCode: "link-up" }).tone, "none", "前缀判据被放宽成了「任何非空理由码」");
+  assert.equal(
+    c2({ reasonCode: null, kind: "", state: "" }).tone,
+    "none",
+    "没有任何链路读数时被当成了有读数",
+  );
 });
 
 /* ------------------------------------------------------------------ *
@@ -524,17 +593,50 @@ test("seed：改动会让网关重启数据源，link.status 到达即算旁证�
  * 5. 留位与跨页一致性
  * ------------------------------------------------------------------ */
 
-test("留位：卡 B 与本机配置面只说「为什么没有」，不画假读数", () => {
-  const html = renderSourceScopeRead();
-  assert.match(html, /留位/);
-  assert.match(html, /EffectiveView/, "没点名凭据为什么读不到（不是省事，是投影里没有这一段）");
-  assert.match(html, /不 fetch \/status/);
-  // 反向锁：这一页没有真值输入框（secrets 写帧面尚未存在，画了就是死控件）
+test("留位：只剩「确实读不到的两项」留位，凭据那一格已翻成真写面", () => {
+  const scope = renderSourceScopeRead();
+  assert.match(scope, /留位/);
+  assert.match(scope, /不 fetch \/status/);
+  // DEC-95 卡 A 落地后，这一格再说「凭据不在 ops 这条 WS 上」就是假话：那句留在位说明已退场
   assert.equal(
-    /<input[^>]*(password|secret|sessdata)/i.test(html) || /<input[^>]*type="text"/.test(html),
+    scope.includes("EffectiveView 只投影"),
     false,
-    "留位格里混进了不可用的输入控件",
+    "留位格仍宣称凭据没有写帧面（secrets.set 已落，读着像还没做）",
   );
+  // 反向锁：仍留位的两项之外不许混进没接线的输入控件——真值输入只在 shell 里，且只两枚
+  assert.equal(/<input/.test(scope), false, "留位格里画了控件（那里的读数根本没有字段源）");
+  const shell = renderSourceShell();
+  const credInputs = [...shell.matchAll(/<input[^>]*data-lh-ops-cred="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    credInputs,
+    [sourcesMod.CRED_FIELDS.room, sourcesMod.CRED_FIELDS.sessdata],
+    `凭据控件与 CRED_FIELDS 不同源：${JSON.stringify(credInputs)}`,
+  );
+  // 真值纪律的控件侧：SESSDATA 必须是密码框且关掉自动填/拼写检查；房间号只收数字
+  const sessdata = shell.match(/<input[^>]*data-lh-ops-cred="sessdata"[^>]*>/)?.[0] ?? "";
+  assert.equal(
+    `${/type="password"/.test(sessdata)}|${sessdata.includes('autocomplete="off"')}|${sessdata.includes("spellcheck=")}`,
+    "true|true|true",
+    `SESSDATA 控件缺三项之一（明文字符 / 浏览器自动填 / 拼写检查都会把凭据留在别处）：${sessdata}`,
+  );
+  const room = shell.match(/<input[^>]*data-lh-ops-cred="room"[^>]*>/)?.[0] ?? "";
+  assert.equal(
+    `${room.includes('inputmode="numeric"')}|${room.includes(
+      `maxlength="${String(sourcesMod.ROOM_MAX_DIGITS)}"`,
+    )}`,
+    "true|true",
+    `房间号控件缺 inputmode / maxlength：${room}`,
+  );
+  // 页面上必须印出「还差三步」的动作口径（DEC-96 §11 的直接产物），且不再留旧稿那句假话
+  assert.match(shell, /还差三步/);
+  assert.match(shell, /ackRisk|已确认存续与合规风险/);
+  assert.equal(
+    shell.includes("两条通道都没落码"),
+    false,
+    "仍写着「两条通道都没落码」——本轮增强链路正在落码，这句已是假话",
+  );
+  // 不给身份码那一格：页面上要说出为什么不给（secrets.codes.* 无消费者）
+  assert.match(shell, /secrets\.codes/);
 });
 
 test("跨页：弹幕页把「帧标注」与「当前通道」分成两行，旧口径的字面已退场", () => {

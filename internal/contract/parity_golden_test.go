@@ -88,7 +88,7 @@ var parseGolden = []string{
 
 // overlayGolden 是 isOverlayEventType 的 12 条读数（上屏判据是**许可名单**，不是排除名单）。
 var overlayGolden = []string{
-	"OV chat.raw false",
+	"OV chat.raw true",
 	"OV chat.cmd false",
 	"OV event.guard true",
 	"OV event.sc false",

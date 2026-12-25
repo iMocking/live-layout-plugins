@@ -76,6 +76,8 @@ const DOC_CONTROL_TYPES = [
   "theme.state",
   "storage.save",
   "storage.state",
+  "secrets.set",
+  "secrets.state",
 ];
 
 function envelope(over = {}) {
@@ -205,6 +207,7 @@ test("控制类消息走同一连接但不属于事件（docs/02 §3.1）", () =
     assert.equal(isOverlayEventType(type), false, `${type} 不是上屏事件`);
   }
   assert.deepEqual([...OVERLAY_EVENT_TYPES].sort(), [
+    "chat.raw",
     "event.follow",
     "event.gift",
     "event.guard",

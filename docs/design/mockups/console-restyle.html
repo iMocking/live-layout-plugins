@@ -1,0 +1,2442 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>样机 · console 美术风格「暗 · 操作台」· DEC-98 待签核</title>
+    <link rel="stylesheet" href="../../../packages/stage/src/tokens/tokens.css" />
+    <style>
+      /*
+       * DEC-98 · 控制台美术层样机（待签核，未落码）。
+       *
+       * - 本批深度只给三页：12 弹幕台账 / 17 数据落库 / 20 直播数据源（用户裁决）。这三页既改样式也改结构
+       *   （台账从 .lh-ops-dm 网格行换成带粘表头的真表格）；其余运营页沿用已落码的 DOM 与类名，
+       *   只换声明值做排版与美术收敛，主题组 01～09 整体退出本批（现盘已满足需求，见 theme-untouched 占位页）。
+       * - 本文件**不复用** ops.css 的样式表：沿用旧表就画不出新风格，且「样机一张图、落码另一张图」
+       *   的对照责任改由 docs/design/console-restyle.md 的「现 → 拟」逐属性对照表承担（每行带 ops.css 行号）。
+       * - 颜色一律来自生成的 tokens.css 的 `--lh-*` 令牌与其 `-rgb` 通道：本文件零色值字面量，
+       *   也不新增色源（color-single-source 扫到 docs/**.html，见 scripts/lint.mjs 的 colorFindings）。
+       *   全部色相仍是生成的那十枚色道（tokens.css:5-24：primary / secondary / glow / ink / ink-dim /
+       *   surface / surface-alt / degraded / alert / probe-border），本稿一枚都不新增，
+       *   变的只有**谁在什么时候出现**与**叠多少**。
+       * - 零位图、零外部字体、零 CDN、零 color-mix（DEC-68）、零 transition / animation / @keyframes
+       *   （三枚现盘样机合计 0 命中；动效档位见规格稿 §11 Q5）。
+       */
+
+      /* ===== 0) 别名层：沿用已落码的 --ed-* 族，本稿新增的语义档位另起 --cn-* ===== */
+      :root {
+        --ed-bg: var(--lh-color-surface);
+        --ed-mono: ui-monospace, "Cascadia Mono", "Consolas", "Courier New", monospace;
+
+        /* 尺度：字号阶梯见规格稿 §5.1 —— 本机层不再从画布令牌 --lh-font-xs(18px) 折算 */
+        --cn-fs-micro: 10px;
+        --cn-fs-cap: 11px;
+        --cn-fs-ui: 12.5px;
+        --cn-fs-num: 13px;
+        --cn-fs-title: 15px;
+        --cn-lh: 1.45;
+
+        --cn-g1: 4px;
+        --cn-g2: 8px;
+        --cn-g3: 12px;
+        --cn-g4: 16px;
+        --cn-ctl-h: 24px;
+        --cn-row-h: 26px;
+        --cn-r-chip: calc(var(--lh-radius-sm) - 2px); /* 4px：控件、chip、角标 */
+        --cn-r-ctl: var(--lh-radius-sm); /* 6px：输入与按钮 */
+        --cn-r-panel: var(--lh-radius-md); /* 12px：页面与说明带 */
+        /* 218px：栏内「序号 + 标签 + 角标/未落码标签」一行放得下 7 字标签的最窄值（214 时差 1px，
+           「翻牌候选与上屏」「操作与状态日志」会被省略号吃掉末字） */
+        --rail-w: 218px;
+
+        /* 表面阶梯：四级，全部由 ink 通道叠加在近黑底上；field 反用 surface 通道读作内凹 */
+        --cn-base: var(--lh-color-surface);
+        --cn-panel: rgba(var(--lh-color-ink-rgb), 0.022);
+        --cn-raised: rgba(var(--lh-color-ink-rgb), 0.045);
+        --cn-sunk-fill: rgba(var(--lh-color-ink-rgb), 0.075);
+        --cn-well: var(--lh-color-surface);
+        --cn-bevel: inset 0 1px 0 rgba(var(--lh-color-ink-rgb), 0.05);
+
+        /* 结构线：从现盘的紫描边（--lh-hairline-stroke = violet α0.85）退到中性细线 */
+        --cn-hair: rgba(var(--lh-color-ink-dim-rgb), 0.12);
+        --cn-line: rgba(var(--lh-color-ink-dim-rgb), 0.2);
+        --cn-line-strong: rgba(var(--lh-color-ink-dim-rgb), 0.34);
+
+        /* 文字四档：判据是 WCAG 2.1 相对亮度式，且 α 先与所在底逐级合成再算——不合成会虚高约 2.6 档。
+           ink / dim / faint 三档在本文件每一种实际底上（含多层叠加）都 ≥4.5:1：faint 的下界是
+           虚线说明位 .lh-ops-drop 的 4.65:1（α 由 0.72 提到 0.76 前只有 4.33:1，10px 小字不过线；
+           同一次提档让页头 chip 4.61→4.97、按钮 4.49→4.84、页面底 4.92→5.34、井位 5.06→5.51）；
+           mute 只对装饰字符与禁用件，两者按 1.4.11 / 1.4.3 豁免 */
+        --cn-ink: var(--lh-color-ink);
+        --cn-dim: rgba(var(--lh-color-ink-dim-rgb), 0.9);
+        --cn-faint: rgba(var(--lh-color-ink-dim-rgb), 0.76);
+        --cn-mute: rgba(var(--lh-color-ink-dim-rgb), 0.62);
+
+        /* 强调与状态：cyan 只作「当前位 / 链路」，violet 收归「非官方来源」，amber 只作降级，pink 只作被拒 */
+        --cn-accent: var(--lh-color-primary);
+        --cn-accent-soft: rgba(var(--lh-color-primary-rgb), 0.07);
+        --cn-accent-edge: rgba(var(--lh-color-primary-rgb), 0.5);
+        --cn-glow: var(--lh-color-glow);
+        --cn-enh: var(--lh-color-secondary);
+        --cn-enh-soft: rgba(var(--lh-color-secondary-rgb), 0.1);
+        --cn-enh-edge: rgba(var(--lh-color-secondary-rgb), 0.45);
+        --cn-warn: var(--lh-color-degraded);
+        --cn-warn-soft: rgba(var(--lh-color-degraded-rgb), 0.1);
+        --cn-warn-edge: rgba(var(--lh-color-degraded-rgb), 0.5);
+        --cn-bad: var(--lh-color-alert);
+        /* 软底上限 α 0.07：同一枚「被拒」chip 的 11px 文字，α 0.12 实测 4.89:1、α 0.07 实测 5.20:1；
+           另一枚 chip--bad 在页头底上是 4.67:1。0.12 并非不达标，取 0.07 是让淡底只做「这一块有拒绝」
+           的强化，字色自己扛对比度——淡底越重，同底上其它态色的余量越少 */
+        --cn-bad-soft: rgba(var(--lh-color-alert-rgb), 0.07);
+        --cn-bad-edge: rgba(var(--lh-color-alert-rgb), 0.5);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: var(--cn-base);
+        color: var(--cn-ink);
+        font-family: var(--lh-font-body);
+        font-size: var(--cn-fs-ui);
+        line-height: var(--cn-lh);
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+      }
+      button {
+        font-family: inherit;
+      }
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: rgba(var(--lh-color-ink-dim-rgb), 0.26) transparent;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      /* 数字一律等宽：读数错位是操作台最扎眼的破绽 */
+      .lh-ops-mono,
+      .rail-num,
+      .lh-ops-chip b {
+        font-variant-numeric: tabular-nums;
+      }
+      .lh-ops-mono,
+      code {
+        font-family: var(--ed-mono);
+      }
+
+      /* ===== 1) 外壳与左栏 ===== */
+      .lh-console {
+        display: flex;
+        height: 100vh;
+        background: var(--cn-base);
+      }
+
+      /* 顶部光谱条：本机层唯一的装饰件，静态渐变、只引用令牌通道 */
+      .lh-console-outlet::before {
+        content: "";
+        display: block;
+        flex: 0 0 2px;
+        height: 2px;
+        background: linear-gradient(
+          90deg,
+          rgba(var(--lh-color-primary-rgb), 0.62),
+          rgba(var(--lh-color-glow-rgb), 0.14) 26%,
+          transparent 58%
+        );
+      }
+
+      .lh-rail {
+        flex: 0 0 var(--rail-w);
+        width: var(--rail-w);
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        padding: 0 0 var(--cn-g2);
+        background: var(--cn-panel);
+        border-right: 1px solid var(--cn-hair);
+        overflow-y: auto;
+      }
+
+      /* 拟新增：栏首品牌块（替代已被删掉的本机层页头，不是顶栏；见规格稿 §5.3） */
+      .lh-rail-head {
+        display: flex;
+        align-items: center;
+        gap: var(--cn-g2);
+        padding: var(--cn-g3) var(--cn-g3) var(--cn-g2);
+        border-bottom: 1px solid var(--cn-hair);
+        margin-bottom: var(--cn-g1);
+      }
+      .lh-rail-head svg {
+        flex: 0 0 auto;
+      }
+      .lh-rail-word {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .lh-rail-word b {
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-cap);
+        font-weight: 600;
+        letter-spacing: 0.16em;
+        color: var(--cn-ink);
+      }
+      .lh-rail-word span {
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        color: var(--cn-faint);
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .lh-rail-group {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        padding: 0 var(--cn-g2);
+      }
+
+      /* 分组小字：10px / 600 / 0.12em + 尾随细线（现盘 11px / 600 / 0.14em / α0.72 无尾线） */
+      .lh-rail-caption {
+        display: flex;
+        align-items: center;
+        gap: var(--cn-g2);
+        padding: var(--cn-g2) var(--cn-g1) 2px;
+        font-size: var(--cn-fs-micro);
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        color: var(--cn-faint);
+        user-select: none;
+      }
+      .lh-rail-caption::after {
+        content: "";
+        flex: 1 1 auto;
+        height: 1px;
+        background: var(--cn-hair);
+      }
+      .lh-rail-caption .cnt {
+        font-family: var(--ed-mono);
+        letter-spacing: 0;
+        color: var(--cn-faint);
+      }
+
+      .lh-rail-item {
+        display: flex;
+        align-items: center;
+        gap: var(--cn-g2);
+        width: 100%;
+        height: 26px;
+        padding: 0 var(--cn-g2) 0 7px;
+        border: 0;
+        border-radius: var(--cn-r-chip);
+        background: none;
+        color: var(--cn-dim);
+        font-size: var(--cn-fs-ui);
+        text-align: left;
+        text-decoration: none;
+        white-space: nowrap;
+        flex: 0 0 auto;
+        cursor: pointer;
+      }
+      .lh-rail-item:hover {
+        background: var(--cn-raised);
+        color: var(--cn-ink);
+      }
+      /* 当前位：α0.07 淡底 + 2px 内轨（现盘 α0.13 淡底 + inset 2px），是 cyan 在本机的第一优先权 */
+      .lh-rail-item.is-on {
+        background: var(--cn-accent-soft);
+        color: var(--cn-ink);
+        box-shadow: inset 2px 0 0 var(--cn-accent);
+      }
+      .lh-rail-item:focus-visible {
+        outline: 2px solid var(--cn-accent);
+        outline-offset: 1px;
+      }
+
+      /* 序号槽：右对齐等宽，形成一个可见的数字列 */
+      .rail-num {
+        flex: 0 0 20px;
+        text-align: right;
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        font-weight: 600;
+        color: var(--cn-faint);
+      }
+      .lh-rail-item.is-on .rail-num {
+        color: var(--cn-accent);
+      }
+      .rail-label {
+        flex: 1 1 auto;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      /* 小标：去边框，改成同色淡底 + 前置一个字符道（非色道，见规格稿 §8） */
+      .rail-tag {
+        flex: 0 0 auto;
+        font-size: var(--cn-fs-micro);
+        line-height: 1;
+        padding: 3px 4px;
+        border-radius: 3px;
+        background: var(--cn-raised);
+        /* 10px 的状态标：faint 在这块三层底（raised 叠 rail 的 panel 叠 base）实测 4.97:1——过 AA
+           但没余量，且它是「这页还没落码」的唯一外显，提到 dim 后 6.39:1（与页头角标同档） */
+        color: var(--cn-dim);
+      }
+      .rail-tag::before {
+        content: "○ ";
+        letter-spacing: 0;
+      }
+      .rail-badge {
+        flex: 0 0 auto;
+        min-width: 17px;
+        height: 17px;
+        padding: 0 4px;
+        border-radius: var(--cn-r-chip);
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        line-height: 17px;
+        text-align: center;
+        background: var(--cn-warn-soft);
+        color: var(--cn-warn);
+      }
+      .rail-badge--err {
+        background: var(--cn-bad-soft);
+        color: var(--cn-bad);
+      }
+      .rail-badge[hidden] {
+        display: none;
+      }
+
+      .lh-rail-foot {
+        margin-top: auto;
+        padding: var(--cn-g2) var(--cn-g3) 0;
+        border-top: 1px solid var(--cn-hair);
+        font-size: var(--cn-fs-micro);
+        line-height: 1.55;
+        color: var(--cn-faint);
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+      .lh-rail-foot span {
+        white-space: nowrap;
+      }
+      .lh-rail-foot span.lh-rail-note {
+        white-space: normal;
+        margin-top: var(--cn-g1);
+        color: var(--cn-faint);
+        line-height: 1.6;
+      }
+      .lh-rail-foot kbd {
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        line-height: 1;
+        padding: 2px 4px;
+        border-radius: 3px;
+        background: var(--cn-raised);
+        box-shadow: var(--cn-bevel);
+        color: var(--cn-dim);
+        white-space: nowrap;
+      }
+      .lh-rail-dot {
+        display: inline-block;
+        width: 5px;
+        height: 5px;
+        border-radius: 999px;
+        background: var(--cn-enh);
+        vertical-align: middle;
+        margin-right: 3px;
+      }
+
+      .lh-console-outlet {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-width: 0;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      /* ===== 2) 链路条（本机层页头带）与页头 ===== */
+      .lh-ops {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        min-height: 0;
+        color: var(--cn-ink);
+        font-family: var(--lh-font-body);
+        font-size: var(--cn-fs-ui);
+        line-height: var(--cn-lh);
+        overflow: auto;
+      }
+      .lh-ops-top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cn-g2);
+        padding: var(--cn-g2) var(--cn-g3);
+        border-bottom: 1px solid var(--cn-hair);
+        background: var(--cn-panel);
+      }
+      .lh-ops-name {
+        font-size: var(--cn-fs-ui);
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .lh-ops-sub {
+        color: var(--cn-faint);
+        font-size: var(--cn-fs-cap);
+      }
+      .lh-ops-spacer {
+        flex: 1 1 auto;
+      }
+
+      /* chip：状态件形制统一为「前置色道 + 微档标签 + 等宽值」，去掉现盘的四边框 */
+      .lh-ops-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 22px;
+        padding: 0 var(--cn-g2);
+        border-radius: var(--cn-r-chip);
+        background: var(--cn-raised);
+        box-shadow: var(--cn-bevel);
+        color: var(--cn-faint);
+        font-size: var(--cn-fs-cap);
+      }
+      .lh-ops-chip::before {
+        content: "";
+        flex: 0 0 2px;
+        height: 11px;
+        border-radius: 1px;
+        background: var(--cn-line-strong);
+      }
+      .lh-ops-chip b {
+        font-family: var(--ed-mono);
+        font-weight: 600;
+        font-size: var(--cn-fs-num);
+        color: var(--cn-ink);
+      }
+      /* 态：只改前置道与文字色，字符道（●▲✕◌）由 .lh-ops-state 一类承担 */
+      .lh-ops-chip--ok::before {
+        background: var(--cn-accent);
+      }
+      .lh-ops-chip--warn {
+        background: var(--cn-warn-soft);
+        box-shadow: none;
+        color: var(--cn-warn);
+      }
+      .lh-ops-chip--warn::before {
+        background: var(--cn-warn);
+      }
+      .lh-ops-chip--warn b {
+        color: var(--cn-warn);
+      }
+      .lh-ops-chip--bad {
+        background: var(--cn-bad-soft);
+        box-shadow: none;
+        color: var(--cn-bad);
+      }
+      .lh-ops-chip--bad::before {
+        background: var(--cn-bad);
+      }
+
+      /* 分段切换：与 chip 同轨，靠淡底槽 + 当前块凸起 */
+      .lh-ops-seg {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 2px;
+        border-radius: var(--cn-r-ctl);
+        background: var(--cn-raised);
+      }
+      .lh-ops-seg button {
+        border: 0;
+        border-radius: var(--cn-r-chip);
+        background: none;
+        color: var(--cn-faint);
+        font: inherit;
+        font-size: var(--cn-fs-cap);
+        padding: 3px var(--cn-g2);
+        cursor: pointer;
+      }
+      .lh-ops-seg button.is-on {
+        background: var(--cn-base);
+        box-shadow: var(--cn-bevel), 0 0 0 1px var(--cn-line);
+        color: var(--cn-ink);
+      }
+      .lh-ops-seg button:focus-visible {
+        outline: 2px solid var(--cn-accent);
+        outline-offset: 1px;
+      }
+
+      .lh-ops-main {
+        display: flex;
+        flex-direction: column;
+        gap: var(--cn-g3);
+        padding: var(--cn-g3);
+        align-content: start;
+      }
+      .lh-ops-page {
+        border: 1px solid var(--cn-hair);
+        border-radius: var(--cn-r-panel);
+        background: var(--cn-panel);
+        overflow: hidden;
+      }
+      .lh-ops-page-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cn-g2);
+        padding: var(--cn-g2) var(--cn-g3);
+        border-bottom: 1px solid var(--cn-hair);
+        background: var(--cn-raised);
+      }
+      /* 页号：等宽方槽，与左栏同一枚号（截图/口述指认用） */
+      .lh-ops-page-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 24px;
+        height: 24px;
+        border-radius: var(--cn-r-chip);
+        background: var(--cn-base);
+        box-shadow: var(--cn-bevel), 0 0 0 1px var(--cn-line);
+        color: var(--cn-faint);
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-cap);
+        font-weight: 600;
+      }
+      .lh-ops-page[data-state="degraded"] .lh-ops-page-num,
+      .lh-ops-page[data-state="refused"] .lh-ops-page-num {
+        box-shadow: var(--cn-bevel), inset 0 -2px 0 var(--cn-warn);
+      }
+      .lh-ops-page-title {
+        margin: 0;
+        font-size: var(--cn-fs-title);
+        font-weight: 600;
+        letter-spacing: 0.01em;
+      }
+      .lh-ops-page-route {
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-cap);
+        color: var(--cn-faint);
+      }
+
+      /* 说明带：去边框去盒子，只留一条左轨 + 标题（现盘是一整块圆角盒） */
+      .lh-ops-band {
+        border-left: 2px solid var(--cn-line-strong);
+        border-radius: 0 var(--cn-r-chip) var(--cn-r-chip) 0;
+        background: var(--cn-panel);
+        padding: var(--cn-g2) var(--cn-g3);
+        display: grid;
+        grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+        gap: var(--cn-g1) var(--cn-g3);
+        align-items: baseline;
+      }
+      .lh-ops-band--warn {
+        border-left-color: var(--cn-warn);
+      }
+      .lh-ops-band-title {
+        grid-column: 1 / -1;
+        margin: 0;
+        font-size: var(--cn-fs-cap);
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        color: var(--cn-dim);
+      }
+      .lh-ops-note {
+        margin: 0;
+        overflow-wrap: anywhere;
+        color: var(--cn-faint);
+        font-size: var(--cn-fs-cap);
+      }
+      .lh-ops-note b {
+        color: var(--cn-ink);
+        font-weight: 600;
+      }
+
+      /* ===== 3) 控件语汇 ===== */
+      .lh-ops-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--cn-g2);
+        padding: var(--cn-g3);
+      }
+      .lh-ops-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: var(--cn-g2) var(--cn-g3);
+      }
+      /* 字段名上到控件头顶（微档小字），控件本身吃满宽度：一排能塞更多条件，
+         且标签不再与值抢同一基线 */
+      .lh-ops-lbl {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        color: var(--cn-faint);
+        font-size: var(--cn-fs-micro);
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        min-width: 0;
+      }
+
+      /* 与文案并排的复选框行（enhancer 双开关、安全区 / 分区框）：ops.css:329-334 同名档，
+         这里把竖排的列标签改成横排并把字色提回正文档——勾选框的说明不是小标题 */
+      .lh-ops-lbl--inline {
+        display: inline-flex;
+        flex-direction: row;
+        align-items: center;
+        gap: var(--cn-g2);
+        color: var(--cn-ink);
+        font-size: var(--cn-fs-cap);
+        font-weight: 400;
+        letter-spacing: 0;
+      }
+
+      .lh-ops-inp {
+        border: 1px solid var(--cn-line);
+        border-radius: var(--cn-r-ctl);
+        background: var(--cn-well);
+        color: var(--cn-ink);
+        font: inherit;
+        font-size: var(--cn-fs-ui);
+        padding: 0 7px;
+        height: var(--cn-ctl-h);
+        min-width: 0;
+        width: 100%;
+        box-shadow: inset 0 1px 0 rgba(var(--lh-color-ink-rgb), 0.03);
+      }
+      .lh-ops-inp::placeholder {
+        color: var(--cn-faint);
+      }
+      .lh-ops-inp--select {
+        width: auto;
+        min-width: 108px;
+      }
+      /* HH:MM 一档：与 ops.css 的 calc(--lh-font-xs * 4) 同宽（现盘 72px），10 页时间列只有 80px */
+      .lh-ops-inp--time {
+        width: 72px;
+        font-family: var(--ed-mono);
+      }
+      /* datetime-local 一档：浏览器自带「年/月/日 时:分」占位，压到 72px 只剩一枚箭头（样机实测） */
+      .lh-ops-inp--dt {
+        width: 168px;
+        font-family: var(--ed-mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .lh-ops-inp--num {
+        width: 84px;
+        font-family: var(--ed-mono);
+      }
+      .lh-ops-inp[type="checkbox"] {
+        width: 14px;
+        height: 14px;
+        accent-color: var(--cn-accent);
+      }
+      .lh-ops-inp:focus-visible,
+      .lh-ops-btn:focus-visible {
+        outline: 2px solid var(--cn-accent);
+        outline-offset: 1px;
+      }
+      .lh-ops-inp:disabled {
+        color: var(--cn-mute);
+        background: var(--cn-panel);
+        cursor: not-allowed;
+      }
+
+      /* 按钮：内容宽、无边框、靠阶梯分层；主操作才带 cyan */
+      .lh-ops-btn {
+        border: 1px solid transparent;
+        border-radius: var(--cn-r-ctl);
+        background: var(--cn-raised);
+        box-shadow: var(--cn-bevel);
+        color: var(--cn-dim);
+        font: inherit;
+        font-size: var(--cn-fs-cap);
+        font-weight: 600;
+        padding: 0 var(--cn-g2);
+        height: var(--cn-ctl-h);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .lh-ops-btn:hover {
+        background: var(--cn-sunk-fill);
+        color: var(--cn-ink);
+      }
+      .lh-ops-btn:disabled {
+        color: var(--cn-mute);
+        background: var(--cn-panel);
+        box-shadow: none;
+        cursor: not-allowed;
+      }
+      .lh-ops-btn--primary {
+        background: var(--cn-accent-soft);
+        border-color: var(--cn-accent-edge);
+        color: var(--cn-accent);
+      }
+      .lh-ops-btn--primary:hover {
+        background: rgba(var(--lh-color-primary-rgb), 0.13);
+        color: var(--cn-glow);
+      }
+      .lh-ops-btn--sm {
+        height: 22px;
+        font-size: var(--cn-fs-micro);
+        padding: 0 6px;
+        border-radius: var(--cn-r-chip);
+      }
+      .lh-ops-btn kbd {
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        opacity: 0.7;
+        margin-left: 4px;
+      }
+
+      /* 标注 / tag：去边框，改淡底 + 等宽，形制与 chip 同族 */
+      .lh-ops-tag {
+        display: inline-block;
+        border-radius: 3px;
+        padding: 1px 5px;
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        background: var(--cn-raised);
+        color: var(--cn-dim);
+        white-space: nowrap;
+      }
+      .lh-ops-tag--todo {
+        background: var(--cn-warn-soft);
+        color: var(--cn-warn);
+      }
+      .lh-ops-tag--todo::before {
+        content: "○ ";
+      }
+
+      /* 未落码页的挂载点：形制逐字照 ops.css:193-197（内距 + 弱色 + 一档字号），本批只把三枚值换到 --cn-* 阶梯 */
+      .lh-ops-slot {
+        padding: var(--cn-g3);
+        color: var(--cn-dim);
+        font-size: var(--cn-fs-ui);
+      }
+
+      /* 来源标注：violet 收归「非官方来源」，amber 从此只表示状态降级（现盘两者撞色） */
+      .lh-ops-dm-src {
+        display: inline-block;
+        border-radius: 3px;
+        padding: 1px 5px;
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        background: var(--cn-raised);
+        color: var(--cn-dim);
+        white-space: nowrap;
+      }
+      .lh-ops-dm-src--open {
+        background: var(--cn-accent-soft);
+        color: var(--cn-accent);
+      }
+      /* violet 做正文只有 4.32:1（现通道里最高的橙/青/粉都达标，紫不达标）：字改 ink，紫留给底纹与内描边 */
+      .lh-ops-dm-src--unofficial {
+        background: var(--cn-enh-soft);
+        box-shadow: inset 0 0 0 1px var(--cn-enh-edge);
+        color: var(--cn-ink);
+      }
+      .lh-ops-dm-src--cmd {
+        background: none;
+        box-shadow: inset 0 0 0 1px var(--cn-line);
+        color: var(--cn-faint);
+      }
+
+      /* 三态回执 / 状态串：色 + 字符道 + 等宽，永不只靠色 */
+      .lh-ops-state {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        padding: 1px 5px;
+        border-radius: 3px;
+      }
+      .lh-ops-state--set {
+        background: var(--cn-accent-soft);
+        color: var(--cn-ink);
+      }
+      .lh-ops-state--set::before {
+        content: "●";
+        color: var(--cn-accent);
+      }
+      .lh-ops-state--miss {
+        background: var(--cn-bad-soft);
+        color: var(--cn-ink);
+      }
+      .lh-ops-state--miss::before {
+        content: "✕";
+        color: var(--cn-bad);
+      }
+      .lh-ops-state--ph {
+        background: var(--cn-warn-soft);
+        color: var(--cn-ink);
+      }
+      .lh-ops-state--ph::before {
+        content: "◌";
+        color: var(--cn-warn);
+      }
+
+      /* ===== 4) 表与翻页 ===== */
+      .lh-ops-toolbar--filters {
+        padding-bottom: var(--cn-g2);
+        border-bottom: 1px solid var(--cn-hair);
+      }
+
+      /* 被拒回执条：一次查询失败是一行说明，不是弹窗；左轨 pink + rejected 字符道 + 恢复路径 */
+      .lh-ops-refusal {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px var(--cn-g2);
+        border-left: 2px solid var(--cn-bad);
+        border-radius: 0 var(--cn-r-chip) var(--cn-r-chip) 0;
+        background: var(--cn-bad-soft);
+        padding: 6px var(--cn-g2);
+        font-size: var(--cn-fs-cap);
+        color: var(--cn-dim);
+      }
+      .lh-ops-refusal code {
+        font-size: var(--cn-fs-micro);
+        color: var(--cn-ink);
+      }
+
+      /* 九列台账的列宽下限＝各列实测所需宽度之和（见 DEC-98 §5.6）：不给下限的话 table-layout:fixed
+         会把「正文」压到 0 宽，正文整列看不见——窄出口里宁可横向滚动，不可折叠内容列。 */
+      #ledger-table {
+        min-width: 1210px;
+      }
+      .lh-ops-ledger-wrap {
+        overflow: auto;
+        max-height: 56vh;
+        border: 1px solid var(--cn-hair);
+        border-radius: var(--cn-r-ctl);
+        background: var(--cn-base);
+      }
+      .lh-ops-table {
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+        table-layout: fixed;
+        font-size: var(--cn-fs-ui);
+      }
+      .lh-ops-table thead th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--cn-raised);
+        border-bottom: 1px solid var(--cn-line);
+        box-shadow: inset 0 -1px 0 rgba(var(--lh-color-ink-rgb), 0.04),
+          inset 0 1px 0 rgba(var(--lh-color-ink-rgb), 0.05);
+        color: var(--cn-faint);
+        font-size: var(--cn-fs-micro);
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-align: left;
+        padding: 6px var(--cn-g2);
+        white-space: nowrap;
+      }
+      .lh-ops-table th.is-num,
+      .lh-ops-table td.is-num {
+        text-align: right;
+      }
+      .lh-ops-table td {
+        border-bottom: 1px solid var(--cn-hair);
+        padding: 0 var(--cn-g2);
+        height: var(--cn-row-h);
+        vertical-align: middle;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .lh-ops-table tbody tr:hover td {
+        background: var(--cn-panel);
+      }
+      /* 到库新鲜行：2px 左轨 + 淡底，撤掉轨道即回到普通行（非色道 = 那条轨） */
+      .lh-ops-table tr.is-live td {
+        background: var(--cn-accent-soft);
+      }
+      .lh-ops-table tr.is-live td:first-child {
+        box-shadow: inset 2px 0 0 var(--cn-accent);
+      }
+      /* 未上屏行（被名单挡下 / 阈值以下）：只降墨度 + 前置 ⊘，不借被拒通道 */
+      .lh-ops-table tr.is-off .lh-ops-td-txt {
+        color: var(--cn-faint);
+      }
+      .lh-ops-table tr.is-off .lh-ops-td-txt::before {
+        content: "⊘ ";
+        color: var(--cn-mute);
+      }
+      .lh-ops-table code {
+        overflow-wrap: anywhere;
+      }
+      .lh-ops-mono {
+        font-size: var(--cn-fs-cap);
+        color: var(--cn-dim);
+      }
+      .lh-ops-td-txt {
+        color: var(--cn-ink);
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .lh-ops-td-2l {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.25;
+        min-width: 0;
+      }
+      .lh-ops-td-2l > span {
+        color: var(--cn-ink);
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .lh-ops-td-2l > em {
+        font-family: var(--ed-mono);
+        font-style: normal;
+        font-size: var(--cn-fs-micro);
+        color: var(--cn-faint);
+      }
+      .lh-ops-id {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .lh-ops-id > .lh-ops-mono {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .lh-ops-id > .lh-ops-copy {
+        flex: 0 0 auto;
+      }
+      .lh-ops-copy {
+        border: 0;
+        border-radius: 3px;
+        background: var(--cn-raised);
+        color: var(--cn-dim);
+        font-size: var(--cn-fs-micro);
+        line-height: 1;
+        padding: 3px 5px;
+        cursor: pointer;
+      }
+      .lh-ops-copy:hover {
+        background: var(--cn-sunk-fill);
+        color: var(--cn-ink);
+      }
+
+      .lh-ops-pager {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--cn-g2);
+        font-size: var(--cn-fs-cap);
+        color: var(--cn-faint);
+      }
+      .lh-ops-pager > span {
+        font-family: var(--ed-mono);
+      }
+      .lh-ops-pager b {
+        color: var(--cn-ink);
+        font-weight: 600;
+      }
+      .lh-ops-pager .lh-ops-lbl {
+        flex-direction: row;
+        align-items: center;
+        gap: 6px;
+        letter-spacing: 0;
+        font-weight: 400;
+        font-size: var(--cn-fs-cap);
+      }
+
+      .lh-ops-foot {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding-top: var(--cn-g2);
+        border-top: 1px solid var(--cn-hair);
+        color: var(--cn-faint);
+        font-size: var(--cn-fs-cap);
+      }
+      .lh-ops-foot b {
+        font-family: var(--ed-mono);
+        color: var(--cn-dim);
+      }
+      .lh-ops-foot span::before {
+        content: "▸ ";
+        color: var(--cn-mute);
+      }
+
+      /* 读数区：键列微档小字、值列等宽右对齐，形制同 ledger */
+
+      /* 空态：一条虚线内凹槽，不给插画（零位图纪律） */
+      .lh-ops-blank {
+        border: 1px dashed var(--cn-line-strong);
+        border-radius: var(--cn-r-ctl);
+        background: var(--cn-well);
+        color: var(--cn-faint);
+        font-size: var(--cn-fs-cap);
+        padding: var(--cn-g4);
+        text-align: center;
+      }
+      .lh-ops-blank b {
+        display: block;
+        font-size: var(--cn-fs-ui);
+        color: var(--cn-dim);
+        margin-bottom: var(--cn-g1);
+      }
+
+      /* ===== 5) 本稿新增的两块演示件（不属于落码面） ===== */
+      .cn-demo {
+        border: 1px solid var(--cn-hair);
+        border-radius: var(--cn-r-panel);
+        background: var(--cn-panel);
+        padding: var(--cn-g3);
+        display: flex;
+        flex-direction: column;
+        gap: var(--cn-g3);
+      }
+      .cn-demo-title {
+        display: flex;
+        align-items: center;
+        gap: var(--cn-g2);
+        margin: 0;
+        font-size: var(--cn-fs-cap);
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        color: var(--cn-dim);
+      }
+      .cn-demo-title::after {
+        content: "";
+        flex: 1 1 auto;
+        height: 1px;
+        background: var(--cn-hair);
+      }
+      .cn-legend {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: var(--cn-g2);
+      }
+      .cn-legend-i {
+        display: grid;
+        grid-template-columns: 12px minmax(0, 1fr);
+        gap: var(--cn-g2);
+        align-items: start;
+        padding: var(--cn-g2);
+        border-radius: var(--cn-r-ctl);
+        background: var(--cn-base);
+        box-shadow: var(--cn-bevel);
+      }
+      .cn-sw {
+        width: 12px;
+        height: 26px;
+        border-radius: 3px;
+        box-shadow: inset 0 0 0 1px var(--cn-line);
+      }
+      .cn-sw--base {
+        background: var(--cn-base);
+      }
+      .cn-sw--panel {
+        background: var(--cn-panel);
+      }
+      .cn-sw--raised {
+        background: var(--cn-raised);
+      }
+      .cn-sw--sunk {
+        background: var(--cn-sunk-fill);
+      }
+      .cn-sw--accent {
+        background: var(--cn-accent);
+      }
+      .cn-sw--enh {
+        background: var(--cn-enh);
+      }
+      .cn-sw--warn {
+        background: var(--cn-warn);
+      }
+      .cn-sw--bad {
+        background: var(--cn-bad);
+      }
+      .cn-legend-t {
+        min-width: 0;
+      }
+      .cn-legend-t b {
+        display: block;
+        font-size: var(--cn-fs-ui);
+        font-weight: 600;
+      }
+      .cn-legend-t span {
+        display: block;
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        color: var(--cn-faint);
+        overflow-wrap: anywhere;
+      }
+      .cn-legend-t em {
+        display: block;
+        font-style: normal;
+        font-size: var(--cn-fs-cap);
+        color: var(--cn-faint);
+        margin-top: 2px;
+      }
+      .cn-scale {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--cn-g3);
+        align-items: baseline;
+      }
+      .cn-scale span {
+        font-family: var(--ed-mono);
+        color: var(--cn-dim);
+      }
+      .cn-scale i {
+        font-style: normal;
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        color: var(--cn-faint);
+        margin-right: 4px;
+      }
+      .cn-states {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+        gap: var(--cn-g2);
+      }
+      .cn-state {
+        border: 1px solid var(--cn-hair);
+        border-radius: var(--cn-r-ctl);
+        background: var(--cn-base);
+        padding: var(--cn-g2);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .cn-state > i {
+        font-style: normal;
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        letter-spacing: 0.08em;
+        color: var(--cn-faint);
+      }
+
+      .mockflag {
+        margin: var(--cn-g2) var(--cn-g3) 0;
+        pointer-events: none;
+        border-radius: var(--cn-r-chip);
+        background: var(--cn-raised);
+        box-shadow: var(--cn-bevel), 0 0 0 1px var(--cn-line);
+        color: var(--cn-faint);
+        font-family: var(--ed-mono);
+        font-size: var(--cn-fs-micro);
+        line-height: 1.5;
+        padding: 4px 7px;
+      }
+
+      /* ===== 5b) 运营组共用的件：起止成对 / 读数行 / 小节题 / 上传位 / 危险钮 ===== */
+
+      /* 起 / 止 成对换行：不打包的话「止」会被挤到下一排最左，与「起」分栏（渲染时实测到） */
+      .lh-ops-pair {
+        display: flex;
+        align-items: flex-end;
+        gap: var(--cn-g2);
+      }
+      .lh-ops-pair .lh-ops-lbl {
+        flex: 0 0 auto;
+      }
+
+      /* 读数区：字段名定宽列 + 值列吃剩余宽度，与 ops.css 的 .lh-ops-read-* 同名同形制 */
+      .lh-ops-read {
+        display: grid;
+        gap: 2px;
+        border-top: 1px solid var(--cn-hair);
+        padding-top: var(--cn-g2);
+        font-size: var(--cn-fs-ui);
+      }
+      .lh-ops-read-r {
+        display: grid;
+        grid-template-columns: minmax(0, 132px) minmax(0, 1fr);
+        gap: var(--cn-g2);
+        align-items: baseline;
+        min-height: var(--cn-row-h);
+      }
+      .lh-ops-read-k {
+        color: var(--cn-faint);
+        font-size: var(--cn-fs-micro);
+        font-weight: 600;
+        letter-spacing: 0.08em;
+      }
+      .lh-ops-read-v {
+        color: var(--cn-ink);
+        font-family: var(--ed-mono);
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+      .lh-ops-read-v b {
+        font-weight: 600;
+        color: var(--cn-ink);
+      }
+      /* 自检结论三档（20 数据源页）：与 ops.css 的 .lh-ops-check--* 同名同义，色只作强化——
+         每行字面已写「满足 / 不满足 / 未接入」，灰度下同样读得出。「未接入」取弱态：
+         它是本机层没有字段源，不是失败，画成红会把缺口说成故障 */
+      .lh-ops-read-v b.lh-ops-check--ok {
+        color: var(--cn-accent);
+      }
+      .lh-ops-read-v b.lh-ops-check--bad {
+        color: var(--cn-bad);
+      }
+      .lh-ops-read-v b.lh-ops-check--none {
+        color: var(--cn-warn);
+      }
+
+      /* 页内小节题：比页头低两档，只靠字重与小字距分层，不另起盒子 */
+      .lh-ops-sec {
+        margin: var(--cn-g2) 0 0;
+        font-size: var(--cn-fs-cap);
+        font-weight: 600;
+        letter-spacing: 0.1em;
+        color: var(--cn-dim);
+        display: flex;
+        align-items: baseline;
+        gap: var(--cn-g2);
+      }
+      .lh-ops-sec span {
+        font-weight: 400;
+        letter-spacing: 0;
+        color: var(--cn-faint);
+        font-size: var(--cn-fs-micro);
+      }
+
+
+
+      /* 上传位 / 空槽：虚线内凹，无插画无位图（与空态同一套形制） */
+      .lh-ops-drop {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        border: 1px dashed var(--cn-line-strong);
+        border-radius: var(--cn-r-ctl);
+        background: var(--cn-sunk-fill);
+        padding: var(--cn-g3);
+        color: var(--cn-faint);
+        font-size: var(--cn-fs-cap);
+        text-align: center;
+      }
+      .lh-ops-drop b {
+        color: var(--cn-dim);
+        font-weight: 600;
+      }
+
+      /* 危险动作：与 ops.css 的 .lh-ops-btn--danger 同名——只染文字，并退掉 .lh-ops-btn 的凸起底。
+         退底不是对比度问题（留在凸起底上实测 5.02:1，退掉后 5.56:1），是形制问题：危险键与常规键
+         同宽同底同边时，误点只靠 10px 的字色区分 */
+      .lh-ops-btn--danger {
+        background: none;
+        box-shadow: none;
+        color: var(--cn-bad);
+        border-color: var(--cn-bad-edge);
+      }
+      .lh-ops-btn--danger:hover {
+        background: var(--cn-bad-soft);
+      }
+
+      /* 页内两列：左控件列 + 右说明列（本稿只有 20 直播数据源用；窄窗改整幅堆叠） */
+      .lh-ops-cols {
+        display: grid;
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+        gap: var(--cn-g3);
+        align-items: start;
+      }
+      .lh-ops-col {
+        display: flex;
+        flex-direction: column;
+        gap: var(--cn-g2);
+        min-width: 0;
+      }
+      .lh-ops-inp[type="range"] {
+        width: 100%;
+        height: 14px;
+        padding: 0;
+        border: 0;
+        background: none;
+        box-shadow: none;
+        accent-color: var(--cn-accent);
+      }
+      .lh-ops-inp--num2 {
+        width: 62px;
+        flex: 0 0 auto;
+        font-family: var(--ed-mono);
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* ===== 5c) 页面壳与表单控件行：pagerow 壳 / 两列 / 控件行 / 滑器 / 窄数字框 ===== */
+
+      /* 单列整幅壳：运营组十一页都装在这一层里，页与页之间靠 hidden 切换（形制同 ops.ts 的 page()） */
+      .lh-ops-pagerow {
+        display: flex;
+        flex-direction: column;
+        gap: var(--cn-g3);
+      }
+      .lh-ops-pagerow > .lh-ops-page {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
+      /* ===== 6) 窄窗（叠在直播姬窗口旁边用） ===== */
+      @media (max-width: 900px) {
+        :root {
+          --rail-w: 178px;
+        }
+        .lh-ops-band {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .lh-ops-inp--dt {
+          width: 140px;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="lh-console">
+      <!-- ===== 左栏：分组与序号沿用已落码形制；新增栏首品牌块 ===== -->
+      <nav class="lh-rail">
+        <div class="lh-rail-head">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2.5" y="4.5" width="19" height="15" rx="3" stroke="var(--cn-accent)" stroke-width="1.6" />
+            <path d="M2.5 8.5h19" stroke="var(--cn-accent-edge)" stroke-width="1.4" />
+            <circle cx="5.6" cy="6.5" r="1" fill="var(--cn-accent)" />
+            <rect x="6" y="11.5" width="6.5" height="5" rx="1.4" fill="var(--cn-enh)" />
+            <path d="M14.5 12h5M14.5 14.6h5M14.5 17.2h3" stroke="var(--cn-line-strong)" stroke-width="1.4" />
+          </svg>
+          <span class="lh-rail-word">
+            <b>LIVEHQ · OPS</b>
+            <span>本机 127.0.0.1 · 网关 v0.1</span>
+          </span>
+        </div>
+
+        <div class="lh-rail-group">
+          <div class="lh-rail-caption" title="主题组九页现盘已落码且已满足需求：本批不重画面板体，点开任意一条看共用件适用范围">
+            主题<span class="cnt">9</span><span class="rail-tag">本批不改</span>
+          </div>
+          <button class="lh-rail-item" type="button" data-goto="template">
+            <span class="rail-num">01</span><span class="rail-label">版式模板</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="preset">
+            <span class="rail-num">02</span><span class="rail-label">风格预设</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="colors">
+            <span class="rail-num">03</span><span class="rail-label">色彩</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="metrics">
+            <span class="rail-num">04</span><span class="rail-label">圆角与线宽</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="alpha">
+            <span class="rail-num">05</span><span class="rail-label">透明度</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="fonts">
+            <span class="rail-num">06</span><span class="rail-label">字体</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="media">
+            <span class="rail-num">07</span><span class="rail-label">背景与立绘</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="content">
+            <span class="rail-num">08</span><span class="rail-label">文案与列表</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="regions" title="仅经典分区模板生效（sections.ts 的 templateOnly）">
+            <span class="rail-num">09</span><span class="rail-label">分区显示</span><span class="rail-tag">经典</span>
+          </button>
+        </div>
+
+        <div class="lh-rail-group">
+          <div class="lh-rail-caption">运营<span class="cnt">11</span></div>
+          <button class="lh-rail-item" type="button" data-goto="rundown">
+            <span class="rail-num">10</span><span class="rail-label">当日计划</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="filterlist" title="T-2.4 的界面层未落码，本页只有挂载点与说明">
+            <span class="rail-num">11</span><span class="rail-label">不上屏名单</span><span class="rail-tag">未落码</span>
+          </button>
+          <button class="lh-rail-item is-on" type="button" data-goto="feed">
+            <span class="rail-num">12</span><span class="rail-label">普通弹幕</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="audio" title="T-2.6 的界面层未落码，本页只有挂载点与说明">
+            <span class="rail-num">13</span><span class="rail-label">提示音与阈值</span><span class="rail-tag">未落码</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="pin" title="T-2.5 的界面层未落码，本页只有挂载点与说明">
+            <span class="rail-num">14</span><span class="rail-label">翻牌候选与上屏</span><span class="rail-tag">未落码</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="diag" title="T-2.7 的界面层未落码，本页只有挂载点与说明">
+            <span class="rail-num">15</span><span class="rail-label">链路与诊断</span><span class="rail-tag">未落码</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="recovery" title="T-2.8 的界面层未落码，本页只有挂载点与说明">
+            <span class="rail-num">16</span><span class="rail-label">持久化与恢复</span><span class="rail-tag">未落码</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="storage">
+            <span class="rail-num">17</span><span class="rail-label">数据落库</span><span class="rail-badge">2</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="control" title="REQ-29 的界面层未落码，且受 G2 闸门约束：未达门槛前只读">
+            <span class="rail-num">18</span><span class="rail-label">链路控制</span><span class="rail-tag">未落码</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="log" title="19 是本机层操作与状态日志，不是网关日志">
+            <span class="rail-num">19</span><span class="rail-label">操作与状态日志</span><span class="rail-tag">未落码</span>
+          </button>
+          <button class="lh-rail-item" type="button" data-goto="source">
+            <span class="rail-num">20</span><span class="rail-label">直播数据源</span><span class="rail-badge rail-badge--err">1</span>
+          </button>
+        </div>
+
+        <div class="lh-rail-foot">
+          <b>快捷键</b>
+          <span><kbd>Ctrl</kbd> <kbd>S</kbd> 保存并广播</span>
+          <span><kbd>Ctrl</kbd> <kbd>Z</kbd> 撤销 · <kbd>⇧</kbd> 重做</span>
+          <span><kbd>Ctrl</kbd> <kbd>K</kbd> 跳页（拟，本批未落码）</span>
+          <span class="lh-rail-note"
+            ><i class="lh-rail-dot" aria-hidden="true"></i>
+            条目角标＝该组偏离预设的项数（红＝字段级错误数）</span
+          >
+          <div class="mockflag">DEC-98 样机 · 清单只本机 · 零色值字面量</div>
+        </div>
+      </nav>
+
+      <main class="lh-console-outlet">
+        <div class="lh-ops">
+          <!-- ===== 链路条：本机层唯一的全局状态位 ===== -->
+          <div class="lh-ops-top">
+            <span class="lh-ops-name">本机层 · 工作台</span>
+            <span class="lh-ops-chip lh-ops-chip--ok" id="chip-view-w">视图 <b id="chip-view">ops</b></span>
+            <span class="lh-ops-chip lh-ops-chip--ok">链路 <b>已连</b></span>
+            <span class="lh-ops-chip">通道 <b>stub</b></span>
+            <span class="lh-ops-chip">落库 <b>sqlite</b></span>
+            <span class="lh-ops-chip lh-ops-chip--warn">来源 <b>非官方 1</b></span>
+            <span class="lh-ops-chip lh-ops-chip--bad" hidden data-el="rejected">被拒 <b>bad-params</b></span>
+            <span class="lh-ops-spacer"></span>
+            <div class="lh-ops-seg" role="group" aria-label="状态演示（样机件，不属于落码面）">
+              <button type="button" class="is-on" data-state="live">常态</button>
+              <button type="button" data-state="degraded">降级</button>
+              <button type="button" data-state="refused">被拒</button>
+              <button type="button" data-state="empty">空态</button>
+            </div>
+          </div>
+
+          <div class="lh-ops-main">
+            <div class="lh-ops-pagerow">
+            <!-- ===== 12 · 弹幕台账（代表页）：DEC-95 卡 B 已裁「12 页就地改造」，id 仍是 feed ===== -->
+            <section class="lh-ops-page" data-page="feed" data-stateable data-state="live">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">12</span>
+                <h3 class="lh-ops-page-title">弹幕台账（落库归档）</h3>
+                <span class="lh-ops-tag">DEC-95 卡 B · 待落</span>
+                <span class="lh-ops-page-route">#/ops/feed</span>
+                <span class="lh-ops-sub">读 /api/events，与观众端滚动条无关</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-chip">本筛选 <b id="ledger-total">12,486</b> 条</span>
+                <span class="lh-ops-chip">游标档 <b id="ledger-depth">1</b></span>
+              </header>
+
+              <div class="lh-ops-body">
+                <!-- 筛选带：单选一律紧凑下拉（不用 chip 堆），每枚自带微档标签 -->
+                <div class="lh-ops-toolbar lh-ops-toolbar--filters">
+                  <label class="lh-ops-lbl"
+                    >开播账号（房间号）· 本页筛选
+                    <select class="lh-ops-inp lh-ops-inp--select" id="f-room">
+                      <option value="">全部账号</option>
+                      <option value="23661001">23661001（primary）</option>
+                      <option value="23661002">23661002（host）</option>
+                    </select>
+                  </label>
+                  <label class="lh-ops-lbl"
+                    >场次
+                    <select class="lh-ops-inp lh-ops-inp--select" id="f-session">
+                      <option value="">全部场次</option>
+                      <option value="9f3c1a7e04b6…">9f3c1a7e04b6… · 21:02 起 · open</option>
+                      <option value="4ab7d0e2c996…">4ab7d0e2c996… · 19:41 起 · enhancer</option>
+                      <option value="c82fe5310b7a…">c82fe5310b7a… · 12:08 起 · stub</option>
+                    </select>
+                  </label>
+                  <label class="lh-ops-lbl"
+                    >帧型
+                    <select class="lh-ops-inp lh-ops-inp--select" id="f-type">
+                      <option value="" selected>全部帧型</option>
+                      <option value="chat.raw">chat.raw</option>
+                      <option value="chat.cmd">chat.cmd</option>
+                      <option value="event.gift">event.gift</option>
+                      <option value="event.sc">event.sc</option>
+                    </select>
+                  </label>
+                  <label class="lh-ops-lbl"
+                    >发送者 openId
+                    <input class="lh-ops-inp" id="f-actor" placeholder="等值匹配，非模糊" />
+                  </label>
+<span class="lh-ops-pair">
+<label class="lh-ops-lbl">起
+<input class="lh-ops-inp lh-ops-inp--dt" id="f-since" type="datetime-local" />
+</label>
+<label class="lh-ops-lbl">止
+<input class="lh-ops-inp lh-ops-inp--dt" id="f-until" type="datetime-local" />
+</label>
+</span>
+                  <span class="lh-ops-spacer"></span>
+                  <button class="lh-ops-btn lh-ops-btn--primary" type="button" data-act="apply">应用</button>
+                  <button class="lh-ops-btn" type="button" data-act="reload">刷新</button>
+                  <button class="lh-ops-btn" type="button" data-act="reset">重置</button>
+                </div>
+
+                <div class="lh-ops-refusal" data-el="refusal" hidden>
+                  <span class="lh-ops-state lh-ops-state--miss">rejected(payload)</span>
+                  <span
+                    >最近一次查询被拒 <code>bad-params {param:"before"}</code> · 21:41:12 · <code>before 必须是正整数游标（上一页最后一条 id）</code>；
+                    时间窗与 <code>limit</code> 超限同走这一格</span
+                  >
+                  <span class="lh-ops-spacer"></span>
+                  <button class="lh-ops-btn lh-ops-btn--sm" type="button" data-act="copy-reason">复制回执</button>
+                </div>
+
+                <div class="lh-ops-ledger-wrap">
+                  <table class="lh-ops-table" id="ledger-table">
+                    <colgroup>
+                      <col style="width: 160px" />
+                      <col style="width: 80px" />
+                      <col style="width: 88px" />
+                      <col style="width: 250px" />
+                      <col style="width: 150px" />
+                      <col style="width: 114px" />
+                      <col style="width: 88px" />
+                      <col style="width: 134px" />
+                      <col style="width: 146px" />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        <th>时刻</th>
+                        <th class="is-num">到库 Δ</th>
+                        <th>帧型</th>
+                        <th>正文</th>
+                        <th>发送者</th>
+                        <th class="is-num">UID</th>
+                        <th>来源</th>
+                        <th>场次 / 房号</th>
+                        <th>ID（自增）</th>
+                      </tr>
+                    </thead>
+                    <tbody data-el="tbody">
+                      <tr class="is-live">
+                        <td class="lh-ops-mono">2026-12-25 21:41:07</td>
+                        <td class="lh-ops-mono is-num">+1.4s</td>
+                        <td><span class="lh-ops-tag">chat.raw</span></td>
+                        <td class="lh-ops-td-txt" title="这个排版的边框是自带的还是插件画的">这个排版的边框是自带的还是插件画的</td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span>夜航西飞</span><em>2f1c…9ab4</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">1842330771</td>
+                        <td><span class="lh-ops-dm-src lh-ops-dm-src--open">open</span></td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span class="lh-ops-id"><span class="lh-ops-mono" title="9f3c1a7e04b6d25c8a41f0e6bd73290c">9f3c1a7e04b6…</span><button class="lh-ops-copy" type="button" title="复制 32 位场次 id 全串">⧉</button></span><em>23661001</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">3117</td>
+                      </tr>
+                      <tr>
+                        <td class="lh-ops-mono">2026-12-25 21:40:52</td>
+                        <td class="lh-ops-mono is-num">+0.9s</td>
+                        <td><span class="lh-ops-tag">chat.raw</span></td>
+                        <td class="lh-ops-td-txt" title="前面那段重讲一遍，刚进来">前面那段重讲一遍，刚进来</td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span>阿柚不困</span><em>7d40…1c02</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">447902116</td>
+                        <td><span class="lh-ops-dm-src lh-ops-dm-src--open">open</span></td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span class="lh-ops-id"><span class="lh-ops-mono" title="9f3c1a7e04b6d25c8a41f0e6bd73290c">9f3c1a7e04b6…</span><button class="lh-ops-copy" type="button" title="复制 32 位场次 id 全串">⧉</button></span><em>23661001</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">3116</td>
+                      </tr>
+                      <tr class="is-off">
+                        <td class="lh-ops-mono">2026-12-25 21:40:31</td>
+                        <td class="lh-ops-mono is-num">+2.1s</td>
+                        <td><span class="lh-ops-tag">chat.cmd</span></td>
+                        <td class="lh-ops-td-txt" title="＋ 关注（指令型，本就不上屏）">＋ 关注（指令型，本就不上屏）</td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span>（无昵称）</span><em>0a99…b7e1</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">—</td>
+                        <td><span class="lh-ops-dm-src lh-ops-dm-src--cmd">stub</span></td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span class="lh-ops-id"><span class="lh-ops-mono" title="c82fe5310b7a4d69e1c08f4a7db32016">c82fe5310b7a…</span><button class="lh-ops-copy" type="button" title="复制 32 位场次 id 全串">⧉</button></span><em>23661002</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">3115</td>
+                      </tr>
+                      <tr class="is-off">
+                        <td class="lh-ops-mono">2026-12-25 21:39:58</td>
+                        <td class="lh-ops-mono is-num">—</td>
+                        <td><span class="lh-ops-tag">event.gift</span></td>
+                        <td class="lh-ops-td-txt" title="小电视 ×1（阈值以下，未上屏）">小电视 ×1（阈值以下，未上屏）</td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span>白噪声制造机</span><em>c18e…4d07</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">2310884550</td>
+                        <td><span class="lh-ops-dm-src lh-ops-dm-src--unofficial">enhancer</span></td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span class="lh-ops-id"><span class="lh-ops-mono" title="4ab7d0e2c9961f5380be47c1a6d2f95b">4ab7d0e2c996…</span><button class="lh-ops-copy" type="button" title="复制 32 位场次 id 全串">⧉</button></span><em>23661001</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">3114</td>
+                      </tr>
+                      <tr>
+                        <td class="lh-ops-mono">2026-12-25 19:41:12</td>
+                        <td class="lh-ops-mono is-num">+1.1s</td>
+                        <td><span class="lh-ops-tag">chat.raw</span></td>
+                        <td class="lh-ops-td-txt" title="上一场也有这句，哈哈">上一场也有这句，哈哈</td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span>夜航西飞</span><em>2f1c…9ab4</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">1842330771</td>
+                        <td><span class="lh-ops-dm-src lh-ops-dm-src--unofficial">enhancer</span></td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span class="lh-ops-id"><span class="lh-ops-mono" title="4ab7d0e2c9961f5380be47c1a6d2f95b">4ab7d0e2c996…</span><button class="lh-ops-copy" type="button" title="复制 32 位场次 id 全串">⧉</button></span><em>23661001</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">2861</td>
+                      </tr>
+                      <tr>
+                        <td class="lh-ops-mono">2026-12-25 12:20:44</td>
+                        <td class="lh-ops-mono is-num">+0.6s</td>
+                        <td><span class="lh-ops-tag">chat.raw</span></td>
+                        <td class="lh-ops-td-txt" title="host 账号那一场的第一条">host 账号那一场的第一条</td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span>测试夹具甲</span><em>5b2a…e9f0</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">77004218</td>
+                        <td><span class="lh-ops-dm-src lh-ops-dm-src--cmd">stub</span></td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span class="lh-ops-id"><span class="lh-ops-mono" title="c82fe5310b7a4d69e1c08f4a7db32016">c82fe5310b7a…</span><button class="lh-ops-copy" type="button" title="复制 32 位场次 id 全串">⧉</button></span><em>23661002</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">2470</td>
+                      </tr>
+                      <tr>
+                        <td class="lh-ops-mono">2026-12-25 22:58:03</td>
+                        <td class="lh-ops-mono is-num">—</td>
+                        <td><span class="lh-ops-tag">chat.raw</span></td>
+                        <td class="lh-ops-td-txt" title="前天的行：房号未落在 payload 里">前天的行：房号未落在 payload 里</td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span>旧场次观众</span><em>93ff…0a17</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">618220945</td>
+                        <td><span class="lh-ops-dm-src lh-ops-dm-src--cmd">—</span></td>
+                        <td>
+                          <div class="lh-ops-td-2l"><span class="lh-ops-mono">—</span><em>无对应 sessions 行</em></div>
+                        </td>
+                        <td class="lh-ops-mono is-num">1204</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                  <div class="lh-ops-blank" data-el="empty" hidden>
+                    <b>本筛选没有归档行</b>
+                    台账只收落库后的行：本机缓冲里还在、库里没有的，去 12 页顶部「本机缓冲」读数看。
+                  </div>
+                </div>
+
+                <div class="lh-ops-pager">
+                  <button class="lh-ops-btn lh-ops-btn--sm" type="button" id="pg-newest" disabled>⇤ 回到最新</button>
+                  <button class="lh-ops-btn lh-ops-btn--sm" type="button" id="pg-prev" disabled>‹ 新一档</button>
+                  <span>第 <b id="pg-page">1</b> 档 · 本页 <b id="pg-rows">100</b> 条 · 游标 <code>before=<b id="pg-cursor">—</b></code></span>
+                  <label class="lh-ops-lbl"
+                    >每页
+                    <select class="lh-ops-inp lh-ops-inp--select" id="pg-size-sel">
+                      <option>50</option>
+                      <option selected>100</option>
+                      <option>200</option>
+                    </select>
+                  </label>
+                  <button class="lh-ops-btn lh-ops-btn--sm" type="button" id="pg-next">往旧一档 ›</button>
+                  <label class="lh-ops-lbl"
+                    >游标
+                    <input class="lh-ops-inp lh-ops-inp--num" id="pg-jump" type="number" min="1" placeholder="上一页末条 id"
+                  /></label>
+                  <button class="lh-ops-btn lh-ops-btn--sm" type="button" id="pg-go">跳</button>
+                  <span class="lh-ops-chip" id="pg-msg" hidden></span>
+                  <span class="lh-ops-spacer"></span>
+                  <span class="lh-ops-chip lh-ops-chip--warn"
+                    >参数源只有 <code>limit 1–200</code> 与 <code>before</code>（上一页末条 id）：没有 offset 与 total，页码／共 N 页画不出来</span
+                  >
+                </div>
+
+                <div class="lh-ops-foot">
+                  <span
+                    >本机缓冲：内存 200 条上限 / 已用 <b>137</b> / 溢出丢弃 <b>0</b> —— 缓冲是最近窗口，台账是库里全量，两个数不该相等。</span
+                  >
+                  <span
+                    >落库（旁路，先上屏后写）：批 <b>64</b> 行或 <b>500ms</b> 一 flush · 队列 <b>1024</b> · 满即丢并计数，写库失败不影响观众端。</span
+                  >
+                  <span>本页做不到的：全文检索、删除、导出 CSV。<code>seq</code>（场次内序号）在返回里有，本表不占一列——它与 <code>id</code> 同序，指认一行用 <code>id</code> 就够。</span>
+                </div>
+
+                <!-- 态演示：非色道对照（左轨 / 字符道 / 虚线 / 徽标），空态与提示带由上面那组分段切换 -->
+                <div class="lh-ops-band lh-ops-band--warn" data-el="decl" hidden>
+                  <h4 class="lh-ops-band-title">降级：非官方通道断流（本批只画形制，不断言数据）</h4>
+                  <p class="lh-ops-note">
+                    链路条上「来源」chip 转 amber，页号槽底加一条 amber 轨，表体最后一段行的 <code>到库 Δ</code> 变
+                    <code>—</code>：<b>三处都不是只靠颜色</b>（chip 文案、轨、破折号）。
+                  </p>
+                  <p class="lh-ops-note">
+                    恢复路径文案照 20 页读数：<code>reconnecting</code> → <code>connected</code>，
+                    <code>sinceTs</code> 只在读数区给，不进表格列。
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            <!-- ================= 演示件 A · 状态档位（评审用，不落码） ================= -->
+            <!-- ===== 10 · 当日计划（已落码 T-2.2）：四列输入表 + 六行读数，控件全复用第 3 节语汇 ===== -->
+            <section class="lh-ops-page" data-page="rundown" data-stateable data-state="live">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">10</span>
+                <h3 class="lh-ops-page-title">当日计划</h3>
+                <span class="lh-ops-tag">已落 T-2.2</span>
+                <span class="lh-ops-page-route">#/ops/rundown</span>
+                <span class="lh-ops-sub">条目表 · 只写本机文件，不进观众可见层产物</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-chip lh-ops-chip--warn">待提交 <b>3</b> 项</span>
+                <span class="lh-ops-chip">在盘 <b>rev 12</b></span>
+                <span class="lh-ops-chip">共 <b>6</b> 条</span>
+              </header>
+              <div class="lh-ops-body">
+                <div class="lh-ops-toolbar lh-ops-toolbar--filters">
+                  <button class="lh-ops-btn" type="button" data-act="add">追加条目</button>
+                  <button class="lh-ops-btn" type="button" data-act="copy-session">复制为新场次</button>
+                  <button class="lh-ops-btn lh-ops-btn--primary" type="button" data-act="save">保存到本机文件</button>
+                  <span class="lh-ops-spacer"></span>
+                  <span class="lh-ops-chip">本机 <b>21:41</b></span>
+                  <span class="lh-ops-chip">持久：仅本机 <b>data/rundown.local.json</b></span>
+                </div>
+                <table class="lh-ops-table">
+                  <colgroup>
+                    <col style="width: 98px" />
+                    <col style="width: 190px" />
+                    <col style="width: auto" />
+                    <col style="width: 46px" />
+                    <col style="width: 46px" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col">时间</th>
+                      <th scope="col">环节</th>
+                      <th scope="col">备注</th>
+                      <th scope="col">完成</th>
+                      <th scope="col">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody data-el="tbody">
+                    <tr class="is-off">
+                      <td><input class="lh-ops-inp lh-ops-inp--time" aria-label="时间" value="20:58" /></td>
+                      <td><input class="lh-ops-inp" aria-label="环节名" value="开场 · 自检" /></td>
+                      <td><input class="lh-ops-inp" aria-label="备注" value="链路、音量、名单三查" /></td>
+                      <td class="is-num"><input class="lh-ops-inp" type="checkbox" aria-label="完成" checked /></td>
+                      <td><button class="lh-ops-btn lh-ops-btn--sm lh-ops-btn--danger" type="button">删</button></td>
+                    </tr>
+                    <tr class="is-live">
+                      <td><input class="lh-ops-inp lh-ops-inp--time" aria-label="时间" value="21:40" /></td>
+                      <td><input class="lh-ops-inp" aria-label="环节名" value="翻牌段" /></td>
+                      <td><input class="lh-ops-inp" aria-label="备注" value="候选走 14 页" /></td>
+                      <td class="is-num"><input class="lh-ops-inp" type="checkbox" aria-label="完成" /></td>
+                      <td><button class="lh-ops-btn lh-ops-btn--sm lh-ops-btn--danger" type="button">删</button></td>
+                    </tr>
+                    <tr>
+                      <td><input class="lh-ops-inp lh-ops-inp--time" aria-label="时间" value="" placeholder="HH:MM" /></td>
+                      <td><input class="lh-ops-inp" aria-label="环节名" value="抽奖" /></td>
+                      <td><input class="lh-ops-inp" aria-label="备注" value="" placeholder="≤ 200 字" /></td>
+                      <td class="is-num"><input class="lh-ops-inp" type="checkbox" aria-label="完成" /></td>
+                      <td><button class="lh-ops-btn lh-ops-btn--sm lh-ops-btn--danger" type="button">删</button></td>
+                    </tr>
+                    <tr>
+                      <td><input class="lh-ops-inp lh-ops-inp--time" aria-label="时间" value="22:30" /></td>
+                      <td><input class="lh-ops-inp" aria-label="环节名" value="收尾 · 明日预告" /></td>
+                      <td><input class="lh-ops-inp" aria-label="备注" value="立绘换回默认" /></td>
+                      <td class="is-num"><input class="lh-ops-inp" type="checkbox" aria-label="完成" /></td>
+                      <td><button class="lh-ops-btn lh-ops-btn--sm lh-ops-btn--danger" type="button">删</button></td>
+                    </tr>
+                  </tbody>
+                </table>
+                <div class="lh-ops-blank" data-el="empty" hidden>
+                  <b>清单为空（本机层空态，不进观众可见层）</b>
+                  <span>追加条目 或 复制为新场次 都有位；空清单不写文件，也不发帧。</span>
+                </div>
+                <div class="lh-ops-refusal" data-el="refusal" hidden>
+                  <span class="lh-ops-state lh-ops-state--miss">rejected(payload)</span>
+                  <span
+                    >保存被拒 <code>bad-params</code> · 21:41:12 · 校验未过：<b>时间未填</b>（第 3 条）、<b>环节名 214 字，上限 200 字</b>（第 5 条）；另有 1 条</span
+                  >
+                  <span class="lh-ops-spacer"></span>
+                  <button class="lh-ops-btn lh-ops-btn--sm" type="button" data-act="copy-reason">复制回执</button>
+                </div>
+                <div class="lh-ops-read">
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">进行中级</span
+                    ><span class="lh-ops-read-v">第 2 条 · 21:40 翻牌段（左边轨 + 淡底，不只靠色）</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">编辑态</span
+                    ><span class="lh-ops-read-v">待提交 <b>3</b> 项 · 在盘 <b>rev 12</b> · 共 <b>6</b> 条</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">落盘回执</span><span class="lh-ops-read-v">21:39:58 写入 ok · rev 11 → 12</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">复制次数</span><span class="lh-ops-read-v">本场 <b>1</b> 次（新场次 id 9f3c1a7e04b6…）</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">校验</span
+                    ><span class="lh-ops-read-v"
+                      >最多念 3 条：<b>时间未填</b> · <b>环节名 214 字，上限 200 字</b> · 备注未填；另有 <b>1</b> 条</span
+                    >
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">链路</span><span class="lh-ops-read-v">已连 · 本页不请求 <code>/status</code>，无常驻定时器</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ===== 11 不上屏名单 · 未落码，用户裁决「保持现状」：照 ops.ts page() 的挂载点形制，本批不拟面板体 ===== -->
+            <section class="lh-ops-page" data-page="filterlist">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">11</span>
+                <h3 class="lh-ops-page-title">不上屏名单</h3>
+                <span class="lh-ops-tag">T-2.4</span>
+                <span class="lh-ops-tag lh-ops-tag--todo">界面未落码</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-page-route">#/ops/filterlist</span>
+              </header>
+              <div class="lh-ops-slot" data-lh-ops-mount="filterlist">名单读写与「重读文件」。写回通道的存在性/条数与 /status 的 filter 字段同源，别在页内另算一份。</div>
+            </section>
+
+            <!-- ===== 13 提示音与阈值 · 未落码，用户裁决「保持现状」：照 ops.ts page() 的挂载点形制，本批不拟面板体 ===== -->
+            <section class="lh-ops-page" data-page="audio">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">13</span>
+                <h3 class="lh-ops-page-title">提示音与阈值</h3>
+                <span class="lh-ops-tag">T-2.6</span>
+                <span class="lh-ops-tag lh-ops-tag--todo">界面未落码</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-page-route">#/ops/audio</span>
+              </header>
+              <div class="lh-ops-slot" data-lh-ops-mount="audio">总开关、音量、试听、礼物阈值。提示音由 WebAudio 现算，不引入音效资源，也不做 TTS。</div>
+            </section>
+
+            <!-- ===== 14 翻牌候选与上屏 · 未落码，用户裁决「保持现状」：照 ops.ts page() 的挂载点形制，本批不拟面板体 ===== -->
+            <section class="lh-ops-page" data-page="pin">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">14</span>
+                <h3 class="lh-ops-page-title">翻牌候选与上屏</h3>
+                <span class="lh-ops-tag">T-2.5</span>
+                <span class="lh-ops-tag lh-ops-tag--todo">界面未落码</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-page-route">#/ops/pin</span>
+              </header>
+              <div class="lh-ops-slot" data-lh-ops-mount="pin">候选列表与翻牌/撤销。DEC-46 ③：命中不上屏名单的候选，本侧按钮禁用且不发帧——判据与按钮同批落，本切片只留位。</div>
+            </section>
+
+            <!-- ===== 15 链路与诊断 · 未落码，用户裁决「保持现状」：照 ops.ts page() 的挂载点形制，本批不拟面板体 ===== -->
+            <section class="lh-ops-page" data-page="diag">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">15</span>
+                <h3 class="lh-ops-page-title">链路与诊断</h3>
+                <span class="lh-ops-tag">T-2.7</span>
+                <span class="lh-ops-tag lh-ops-tag--todo">界面未落码</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-page-route">#/ops/diag</span>
+              </header>
+              <div class="lh-ops-slot" data-lh-ops-mount="diag">/status 与 /status/stream 的只读外显。帧率与渲染耗时在 /status 没有字段源，届时只能标令牌声明值（--lh-fps），不得冒充实测读数（DEC-46 诊断面）。</div>
+            </section>
+
+            <!-- ===== 16 持久化与恢复 · 未落码，用户裁决「保持现状」：照 ops.ts page() 的挂载点形制，本批不拟面板体 ===== -->
+            <section class="lh-ops-page" data-page="recovery">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">16</span>
+                <h3 class="lh-ops-page-title">跨场次持久化与重启恢复</h3>
+                <span class="lh-ops-tag">T-2.8</span>
+                <span class="lh-ops-tag lh-ops-tag--todo">界面未落码</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-page-route">#/ops/recovery</span>
+              </header>
+              <div class="lh-ops-slot" data-lh-ops-mount="recovery">恢复 N/N 的外显，与页头那枚脏计数 chip 同源（置顶是为了不滚到页面底部才看得见）。</div>
+            </section>
+
+            <!-- ===== 17 · 数据落库（已落码 DEC-88）：一枚按钮 + 七行读数，无表格 ===== -->
+                        <!-- ===== 17 · 数据落库（已落码 DEC-88）：本页最深的改版——十枚键逐枚外显 + 四态形制并排 + 边界写进读数 ===== -->
+            <section class="lh-ops-page" data-page="storage" data-stateable data-state="live">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">17</span>
+                <h3 class="lh-ops-page-title">数据落库</h3>
+                <span class="lh-ops-tag">已落 DEC-88</span>
+                <span class="lh-ops-page-route">#/ops/storage</span>
+                <span class="lh-ops-sub">数据源只有 storage.state 单播投影</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-chip lh-ops-chip--ok">state <b>ready</b></span>
+                <span class="lh-ops-chip">快照 <b>10</b>/10 键</span>
+              </header>
+              <div class="lh-ops-body">
+                <div class="lh-ops-toolbar">
+                  <button class="lh-ops-btn lh-ops-btn--primary" type="button" data-act="storage-toggle">停用数据落库</button>
+                  <span class="lh-ops-sub">只写 <code>storage.save {enabled}</code> 一帧，不热启停数据库</span>
+                  <span class="lh-ops-spacer"></span>
+                  <span class="lh-ops-chip lh-ops-chip--warn">待提交 <b>2</b> 项</span>
+                </div>
+                <div class="lh-ops-refusal" data-el="refusal" hidden>
+                  <span class="lh-ops-state lh-ops-state--miss">rejected(payload)</span>
+                  <span>启停被拒 <code>storage-unavailable</code> + <code>reasonCode</code> · 21:41:12 · 存储未就绪；本页动作不发帧</span>
+                  <span class="lh-ops-spacer"></span>
+                  <button class="lh-ops-btn lh-ops-btn--sm" type="button" data-act="copy-reason">复制回执</button>
+                </div>
+                <div class="lh-ops-band lh-ops-band--warn" data-el="decl" hidden>
+                  <h4 class="lh-ops-band-title">降级：写进去但报错（配置面不动，重启不解决正在重试的写入）</h4>
+                  <p class="lh-ops-note">
+                    页头 chip 从 <code>state <b>ready</b></code> 换成 <code>state <b>degraded</b></code>（amber 轨 + 中文「降级」），
+                    <code>reasonCode</code> 行给出 <code>write-failed</code> 写入失败，<code>writeErrors</code> 与 <code>dropped</code> 两行同时转 amber——
+                    <b>三处都不是只靠颜色</b>（chip 文案、码值、行内注）。
+                  </p>
+                </div>
+                <h4 class="lh-ops-sec">运行态<span>/status.storage 十枚键，逐枚一行，缺值画 —</span></h4>
+                <div class="lh-ops-read">
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">state</span
+                    ><span class="lh-ops-read-v"><b>ready</b>（就绪） · 词表四档：disabled 未启用 / ready 就绪 / degraded 降级 / unavailable 不可用</span
+                  >
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">enabled</span><span class="lh-ops-read-v"><b>true</b>（配置目标值，非运行态）</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">driver</span><span class="lh-ops-read-v"><code>sqlite</code>（空串时画 <b>—</b>，不画「无」）</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">reasonCode</span><span class="lh-ops-read-v"><b>—</b> · 非就绪时给码＋中文（<code>dsn-missing</code> 缺少 DSN 引用 等 11 枚）</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">written</span><span class="lh-ops-read-v"><b>3,117</b> 行</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">dropped</span><span class="lh-ops-read-v"><b>0</b> 行 · 队列满即丢并计数</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">writeErrors</span><span class="lh-ops-read-v"><b>0</b> 次</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">lastErrorCode</span><span class="lh-ops-read-v"><b>—</b>（null）</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">lastWriteTs</span><span class="lh-ops-read-v">21:39:58.412（Unix 毫秒转本机时刻）</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">schemaVersion</span><span class="lh-ops-read-v"><b>3</b> · 迁移只由网关启动跑，本页不触发</span>
+                  </div>
+                </div>
+                <h4 class="lh-ops-sec">四态形制<span>同页并排画四档，评审用；运行期一屏只出现一档</span></h4>
+                <div class="lh-ops-toolbar">
+                  <span class="lh-ops-chip lh-ops-chip--ok">state <b>ready</b> · 就绪</span>
+                  <span class="lh-ops-chip lh-ops-chip--warn">state <b>degraded</b> · 降级</span>
+                  <span class="lh-ops-chip lh-ops-chip--bad">state <b>unavailable</b> · 不可用</span>
+                  <span class="lh-ops-chip">state <b>disabled</b> · 未启用</span>
+                </div>
+                <h4 class="lh-ops-sec">边界<span>写不出来的东西，点名为什么写不出来</span></h4>
+                <div class="lh-ops-read">
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">落点</span
+                    ><span class="lh-ops-read-v">文件名 <code>events.local.sqlite</code>（<code>SQLiteFileName</code> 常量，v1 无路径配置键）；<b>DataDir 无字段源</b> → 不印全路径</span
+                  >
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">计数口径</span
+                    ><span class="lh-ops-read-v">written / dropped / writeErrors 是<b>进程启动以来</b>的内存计数，重启清零；不是库里的行数</span
+                  >
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">库体积 / 行数</span><span class="lh-ops-read-v"><b>无字段源</b>：/status 与 /api 都不给；要看得走 /api/events/count 的 <code>total</code>（12 页那一枚）</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">立即停库</span><span class="lh-ops-read-v"><b>无此动作</b>：写配置 + 重启生效，页内不放「马上关」按钮</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">清理 / 导出</span><span class="lh-ops-read-v"><b>无此端点</b>（prune 只有失败码，没有触发口）→ 本批不放控件</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">生效方式</span><span class="lh-ops-read-v"><b>重启网关后生效</b>（写本机配置，不热启停数据库）</span>
+                  </div>
+                  <div class="lh-ops-read-r">
+                    <span class="lh-ops-read-k">操作结果</span
+                    ><span class="lh-ops-read-v">已写入配置 · <b>需要重启</b> · 12 页台账在重启前不会变</span
+                  >
+                  </div>
+                </div>
+                <p class="lh-ops-foot">
+                  与 12 页的分工：本页只管「开没开、为什么不写、什么时候生效」；行级内容、筛选与游标翻页全在 12 页。
+                  两页共用同一条被拒形制（<code>storage-disabled</code> / <code>storage-unavailable</code> / <code>bad-params</code>）。
+                </p>
+              </div>
+            </section>
+
+            <!-- ===== 18 链路控制 · 未落码，用户裁决「保持现状」：照 ops.ts page() 的挂载点形制，本批不拟面板体 ===== -->
+            <section class="lh-ops-page" data-page="control">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">18</span>
+                <h3 class="lh-ops-page-title">链路控制</h3>
+                <span class="lh-ops-tag">REQ-29</span>
+                <span class="lh-ops-tag lh-ops-tag--todo">界面未落码</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-page-route">#/ops/control</span>
+              </header>
+              <div class="lh-ops-slot" data-lh-ops-mount="control">启动源 / 停止源 / 重连 / 结束场次，受 G2 闸门约束：未达门槛前只读。</div>
+            </section>
+
+            <!-- ===== 19 操作与状态日志 · 未落码，用户裁决「保持现状」：照 ops.ts page() 的挂载点形制，本批不拟面板体 ===== -->
+            <section class="lh-ops-page" data-page="log">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">19</span>
+                <h3 class="lh-ops-page-title">操作与状态日志（本机层面板，非网关日志）</h3>
+                <span class="lh-ops-tag">T-2.1</span>
+                <span class="lh-ops-tag lh-ops-tag--todo">界面未落码</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-page-route">#/ops/log</span>
+              </header>
+              <div class="lh-ops-slot" data-lh-ops-mount="log">本机层自己的操作日志——与网关日志是两件事，别混（导出走网关那条环回端点）。</div>
+            </section>
+
+            <!-- ===== 20 · 直播数据源（已落码 DEC-91 + DEC-95 卡 A）：三工具条 + 五块读数，本页最满 ===== -->
+            <section class="lh-ops-page" data-page="source" data-stateable data-state="live">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num">20</span>
+                <h3 class="lh-ops-page-title">直播数据源（本机层热改）</h3>
+                <span class="lh-ops-tag">已落 DEC-91</span>
+                <span class="lh-ops-tag">DEC-95 卡 A</span>
+                <span class="lh-ops-page-route">#/ops/source</span>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-chip lh-ops-chip--warn">待对齐 <b>1</b></span>
+                <span class="lh-ops-chip">通道 <b>enhancer</b></span>
+              </header>
+              <div class="lh-ops-body">
+                <div class="lh-ops-toolbar lh-ops-toolbar--filters">
+                  <label class="lh-ops-lbl"
+                    >当前通道
+                    <select class="lh-ops-inp lh-ops-inp--select">
+                      <option>桩数据 stub</option>
+                      <option>官方通道 open</option>
+                      <option selected>非官方增强 enhancer</option>
+                    </select>
+                  </label>
+                  <label class="lh-ops-lbl"
+                    >桩源种子
+                    <input class="lh-ops-inp lh-ops-inp--num2" style="width: 92px" type="number" min="0" max="1000000000" step="1" value="20261225" />
+                  </label>
+                  <span class="lh-ops-spacer"></span>
+                  <button class="lh-ops-btn lh-ops-btn--primary" type="button" data-act="apply">应用热改</button>
+                  <button class="lh-ops-btn" type="button" data-act="reset">还原</button>
+                </div>
+                <div class="lh-ops-toolbar">
+                  <label class="lh-ops-lbl lh-ops-lbl--inline">
+                    <input class="lh-ops-inp" type="checkbox" checked />允许非官方连接 <code>source.enhancer.enabled</code>
+                  </label>
+                  <label class="lh-ops-lbl lh-ops-lbl--inline">
+                    <input class="lh-ops-inp" type="checkbox" />已确认存续与合规风险 <code>source.enhancer.ackRisk</code>
+                  </label>
+                </div>
+                <h4 class="lh-ops-sec">直播间凭据<span>真写本机文件的 secrets 段 · 回执只念键名与三态（DEC-95 卡 A）</span></h4>
+                <div class="lh-ops-toolbar">
+                  <label class="lh-ops-lbl"
+                    >房间号
+                    <input class="lh-ops-inp" style="width: 132px" type="text" inputmode="numeric" maxlength="15" placeholder="只填数字" />
+                  </label>
+                  <label class="lh-ops-lbl"
+                    >SESSDATA
+                    <input class="lh-ops-inp" style="width: 214px" type="password" placeholder="留空则不改" />
+                  </label>
+                  <button class="lh-ops-btn lh-ops-btn--primary" type="button" data-act="cred-send">写入本机配置</button>
+                  <span class="lh-ops-spacer"></span>
+                  <span class="lh-ops-chip">本机已发 <b>2</b> 次 secrets.set</span>
+                </div>
+                <p class="lh-ops-note">
+                  热改只动运行态、<b>不写盘</b>：重启网关后回到 <code>config.yaml</code> 的种子值。凭据那两格走 <code>secrets.set</code>，是真写文件，与热改两回事。
+                  本页<b>没有「主播身份码」那一格</b>——现盘没有这个字段源。
+                </p>
+                <div class="lh-ops-refusal" data-el="refusal" hidden>
+                  <span class="lh-ops-state lh-ops-state--miss">rejected(payload)</span>
+                  <span>写入被拒 <code>bad-params</code> · 21:41:12 · 房间号需 1–15 位数字（<code>^[0-9]{1,15}$</code>，internal/transport/secretscfg.go:30），或双开关未同真</span>
+                  <span class="lh-ops-spacer"></span>
+                  <button class="lh-ops-btn lh-ops-btn--sm" type="button" data-act="copy-reason">复制回执</button>
+                </div>
+                <div class="lh-ops-cols">
+                  <div class="lh-ops-col">
+                    <h4 class="lh-ops-sec">改动结论<span>src-effect</span></h4>
+                    <div class="lh-ops-read">
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">待对齐</span><span class="lh-ops-read-v"><b>1</b> 项（通道已切，未发帧）</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">通道说明</span
+                        ><span class="lh-ops-read-v">enhancer = 非官方通道，<b>指标只在本机可见，不进推流</b></span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">双开关</span><span class="lh-ops-read-v">enabled <b>true</b> · ackRisk <b>false</b>（缺一即拒发，见右侧 C3）</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">操作结果</span><span class="lh-ops-read-v">21:39:58 config.apply → ok</span>
+                      </div>
+                    </div>
+                    <h4 class="lh-ops-sec">链路读数<span>src-link</span></h4>
+                    <div class="lh-ops-read">
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">读数出处</span><span class="lh-ops-read-v"><code>/status.source</code> + WS <code>link.status</code></span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">kind / state</span><span class="lh-ops-read-v">enhancer · connected</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">degraded</span><span class="lh-ops-read-v">false · reasonCode <code>—</code></span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">sinceTs</span
+                        ><span class="lh-ops-read-v">21:02:14 · <b>只在读数区给，不进表格列</b>（12 页同口径）</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="lh-ops-col">
+                    <h4 class="lh-ops-sec">凭据回执<span>src-cred · 三态逐字</span></h4>
+                    <div class="lh-ops-read">
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">房间号键名</span><span class="lh-ops-read-v"><code>room.idRef</code> → 引用名，不是值</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">SESSDATA 键名</span><span class="lh-ops-read-v"><code>room.codeRef</code></span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">房间号</span
+                        ><span class="lh-ops-read-v"><b>已写入真值</b>（另两态：本机文件里没有这一项 / 仍是模板占位值（等于没填））</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">SESSDATA</span><span class="lh-ops-read-v">仍是模板占位值（等于没填）</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">生效 / 上次写入</span><span class="lh-ops-read-v">重启后生效 · 21:38:02</span>
+                      </div>
+                    </div>
+                    <h4 class="lh-ops-sec">还缺哪道<span>src-check · 五道自检，判定词只有三个</span></h4>
+                    <div class="lh-ops-read">
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">C1</span
+                        ><span class="lh-ops-read-v"><b class="lh-ops-check--ok">满足</b> · 房间号已记进本机配置</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">C2</span
+                        ><span class="lh-ops-read-v"><b class="lh-ops-check--ok">满足</b> · 网关有能连 B站的代码</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">C3</span
+                        ><span class="lh-ops-read-v"><b class="lh-ops-check--bad">不满足</b> · 通道切到 enhancer 且双开关同真</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">C4</span
+                        ><span class="lh-ops-read-v"><b class="lh-ops-check--none">未接入</b> · 弹幕被允许上屏（本机层无字段源）</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">C5</span
+                        ><span class="lh-ops-read-v"><b class="lh-ops-check--none">未接入</b> · 发送者不在不上屏名单里</span>
+                      </div>
+                    </div>
+                    <h4 class="lh-ops-sec">落点与写盘<span>src-scope</span></h4>
+                    <div class="lh-ops-read">
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">落点文件 / 段数</span
+                        ><span class="lh-ops-read-v"><b>无字段源</b> → 页内留位（DEC-96 §11 五道条件同页自检）</span>
+                      </div>
+                      <div class="lh-ops-read-r">
+                        <span class="lh-ops-read-k">写盘</span><span class="lh-ops-read-v">secrets 段 · 备份同目录</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- ===== 主题组 01～09 · 本批不重画（用户裁决：现盘已满足需求）：一页适用说明代替九块面板体 ===== -->
+            <section class="lh-ops-page" data-page="theme-untouched">
+              <header class="lh-ops-page-head">
+                <span class="lh-ops-page-num" data-el="stub-num">01</span>
+                <h3 class="lh-ops-page-title" data-el="stub-title">主题组 · 本批不重画</h3>
+                <span class="lh-ops-spacer"></span>
+                <span class="lh-ops-tag">现盘已满足需求</span>
+              </header>
+              <div class="lh-ops-body">
+                <div class="lh-ops-drop">
+                  <b>◇ 本批范围之外</b>主题组九页的面板体沿用现盘实现（已落码，见下方逐页态），本稿<b>不重画、不拟新形制</b>；
+                  它们只继承外壳与左栏的收敛结果——栏宽、条目尺度、字阶、三档中性线、青/橙/粉的职责重排。
+                  若后续要改主题组，另立 DEC，不与本批混编。
+                </div>
+                <div class="lh-ops-read">
+                  <div class="lh-ops-read-r"><span class="lh-ops-read-k">01 / 02</span><span class="lh-ops-read-v">版式模板 · 风格预设 — 已落码，<b>本批不改</b></span></div>
+                  <div class="lh-ops-read-r"><span class="lh-ops-read-k">03 / 04 / 05</span><span class="lh-ops-read-v">色彩 · 圆角与线宽 · 透明度 — 已落码，<b>本批不改</b></span></div>
+                  <div class="lh-ops-read-r"><span class="lh-ops-read-k">06 / 07 / 08</span><span class="lh-ops-read-v">字体 · 背景与立绘 · 文案与列表 — 已落码，<b>本批不改</b></span></div>
+                  <div class="lh-ops-read-r"><span class="lh-ops-read-k">09</span><span class="lh-ops-read-v">分区显示 — 已落码（仅经典分区生效），<b>本批不改</b></span></div>
+                  <div class="lh-ops-read-r"><span class="lh-ops-read-k">继承的件</span><span class="lh-ops-read-v">左栏条目与角标、链路条、字阶 10/11/12.5/13/15、三档中性线</span></div>
+                </div>
+              </div>
+              <p class="lh-ops-foot">本稿对主题组唯一的断言是「九页都能吃到同一套外壳尺度」；面板体的验收位留在现盘实现，本批不重复签核。</p>
+            </section>
+
+            </div><!-- /lh-ops-pagerow -->
+            <section class="cn-demo">
+              <h3 class="cn-demo-title">状态档位 · 每态都带一条非色道</h3>
+              <div class="cn-states">
+                <div class="cn-state">
+                  <i>OK / LIVE</i>
+                  <span class="lh-ops-chip lh-ops-chip--ok">链路 <b>已连</b></span>
+                  <span class="lh-ops-state lh-ops-state--set">saved</span>
+                  <span class="lh-ops-note">cyan 轨 + <code>●</code> + 文案「已连」</span>
+                </div>
+                <div class="cn-state">
+                  <i>DEGRADED</i>
+                  <span class="lh-ops-chip lh-ops-chip--warn">来源 <b>非官方 1</b></span>
+                  <span class="lh-ops-state lh-ops-state--ph">placeholder</span>
+                  <span class="lh-ops-note">amber 轨 + <code>◌</code> + 文案「降级」</span>
+                </div>
+                <div class="cn-state">
+                  <i>REJECTED</i>
+                  <span class="lh-ops-chip lh-ops-chip--bad">被拒 <b>bad-params</b></span>
+                  <span class="lh-ops-state lh-ops-state--miss">missing</span>
+                  <span class="lh-ops-note">pink 轨 + <code>✕</code> + 值列下划虚线</span>
+                </div>
+                <div class="cn-state">
+                  <i>DISABLED</i>
+                  <button class="lh-ops-btn" type="button" disabled>等待状态</button>
+                  <span class="lh-ops-tag--todo lh-ops-tag">未落码</span>
+                  <span class="lh-ops-note">α0.62 墨（禁用件按 WCAG 豁免）+ <code>○</code> 前缀 + 光标 not-allowed</span>
+                </div>
+                <div class="cn-state">
+                  <i>FOCUS（键盘）</i>
+                  <button class="lh-ops-btn" type="button" style="outline: 2px solid var(--cn-accent); outline-offset: 1px">
+                    应用
+                  </button>
+                  <span class="lh-ops-note">2px 外环 + offset 1px，任何可点件同制</span>
+                </div>
+                <div class="cn-state">
+                  <i>EMPTY</i>
+                  <span class="lh-ops-blank" style="text-align: left; padding: 6px 8px"><b style="margin: 0">本筛选没有归档行</b></span>
+                  <span class="lh-ops-note">虚线内凹槽，无插画、无位图</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- ================= 演示件 B · 令牌映射图例（本稿的「不新增色源」自证件） ================= -->
+            <section class="cn-demo">
+              <h3 class="cn-demo-title">令牌映射 · 每一档都指回现通道</h3>
+              <div class="cn-legend">
+                <div class="cn-legend-i">
+                  <span class="cn-sw cn-sw--base"></span>
+                  <span class="cn-legend-t">
+                    <b>底 / 内凹槽</b>
+                    <span>var(--lh-color-surface)</span>
+                    <em>页面底、输入框、表格框。现盘同名，但被 α0.62 的半透填充稀释成一片。</em>
+                  </span>
+                </div>
+                <div class="cn-legend-i">
+                  <span class="cn-sw cn-sw--panel"></span>
+                  <span class="cn-legend-t">
+                    <b>面板 L1</b>
+                    <span>rgba(var(--lh-color-ink-rgb), 0.022)</span>
+                    <em>左栏、页面壳、说明带。替代现盘的 --lh-surface-fill / --lh-surface-alt-fill 两层混用。</em>
+                  </span>
+                </div>
+                <div class="cn-legend-i">
+                  <span class="cn-sw cn-sw--raised"></span>
+                  <span class="cn-legend-t">
+                    <b>凸起 L2 / 悬停</b>
+                    <span>rgba(var(--lh-color-ink-rgb), 0.045)</span>
+                    <em>表头、chip 底、次级按钮。加一条 inset 顶高光 --cn-bevel，靠光不是靠色分层。</em>
+                  </span>
+                </div>
+                <div class="cn-legend-i">
+                  <span class="cn-sw cn-sw--sunk"></span>
+                  <span class="cn-legend-t">
+                    <b>按下 L3</b>
+                    <span>rgba(var(--lh-color-ink-rgb), 0.075)</span>
+                    <em>按下/当前分段。现盘无此档，pressed 与 hover 同色。</em>
+                  </span>
+                </div>
+                <div class="cn-legend-i">
+                  <span class="cn-sw cn-sw--accent"></span>
+                  <span class="cn-legend-t">
+                    <b>当前位 / 链路 · cyan</b>
+                    <span>var(--lh-color-primary)</span>
+                    <em>只剩四处：左栏当前轨、focus 环、主操作按钮、链路已连。紫不再当描边。</em>
+                  </span>
+                </div>
+                <div class="cn-legend-i">
+                  <span class="cn-sw cn-sw--enh"></span>
+                  <span class="cn-legend-t">
+                    <b>非官方来源 · violet</b>
+                    <span>var(--lh-color-secondary)</span>
+                    <em>从此只标「来源是非官方通道」，且只上底纹与内描边：紫做正文只有 4.32:1，不到 4.5。现盘 --lh-hairline-stroke 把紫用在每一根结构线上，撞色。</em>
+                  </span>
+                </div>
+                <div class="cn-legend-i">
+                  <span class="cn-sw cn-sw--warn"></span>
+                  <span class="cn-legend-t">
+                    <b>降级 · amber</b>
+                    <span>var(--lh-color-degraded)</span>
+                    <em>只表状态，不再表来源；与 --lh-degraded-fill（α0.5）解耦，本层用 α0.1 淡底。</em>
+                  </span>
+                </div>
+                <div class="cn-legend-i">
+                  <span class="cn-sw cn-sw--bad"></span>
+                  <span class="cn-legend-t">
+                    <b>被拒 / 错误 · pink</b>
+                    <span>var(--lh-color-alert)</span>
+                    <em>被拒 chip、危险按钮、缺值状态。<code>--lh-color-probe-border</code> 不进本机层。</em>
+                  </span>
+                </div>
+              </div>
+              <div class="cn-scale">
+                <span><i>10</i>微档 / 角标 / 列头 / 标签</span>
+                <span><i>11</i>次要说明 / 按钮 / chip</span>
+                <span style="font-size: var(--cn-fs-ui)"><i>12.5</i>正文 / 控件 / 单元格</span>
+                <span style="font-size: var(--cn-fs-num)"><i>13</i>等宽读数</span>
+                <span style="font-size: var(--cn-fs-title)"><i>15</i>页标题</span>
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+
+
+    <script>
+      // 样机只做三件事：切页、切状态档位、让翻页与复制控件有可见反馈。数据是夹具，不代表任何真库读数。
+      (function () {
+        var pages = Array.prototype.slice.call(document.querySelectorAll(".lh-ops-page[data-page]"));
+        var items = Array.prototype.slice.call(document.querySelectorAll(".lh-rail-item[data-goto]"));
+        var chipView = document.getElementById("chip-view");
+        var rejected = document.querySelector("[data-el='rejected']");
+        var segWrap = document.querySelector(".lh-ops-seg");
+        var stub = document.querySelector('.lh-ops-page[data-page="theme-untouched"]');
+        var state = "live";
+
+        // 视图 chip 跟着页组走：主题组是 editor 面，运营组是 ops 面（现盘是两套 chrome，本稿并成一条链路条）
+        var THEME = /^(template|preset|colors|metrics|alpha|fonts|media|content|regions)$/;
+        function viewOf(id) {
+          return THEME.test(id) ? "editor" : "ops";
+        }
+        function show(id, btn) {
+          var view = viewOf(id);
+          // 主题组本批不重画（用户裁决）：九枚栏内条目共用一页适用说明，页头按被点的条目回填号与名
+          var target = view === "editor" ? "theme-untouched" : id;
+          pages.forEach(function (p) {
+            p.hidden = p.getAttribute("data-page") !== target;
+          });
+          items.forEach(function (b) {
+            b.classList.toggle("is-on", b.getAttribute("data-goto") === id);
+          });
+          if (chipView) chipView.textContent = view;
+          if (view === "editor" && stub) {
+            var hit = btn || items.filter(function (b) { return b.getAttribute("data-goto") === id; })[0];
+            if (hit) {
+              stub.querySelector('[data-el="stub-num"]').textContent = hit.querySelector(".rail-num").textContent;
+              stub.querySelector('[data-el="stub-title"]').textContent = hit.querySelector(".rail-label").textContent;
+            }
+          }
+          // 状态档位演示是运营页的件（主题组页没有台账空态），切到编辑器视图时整组藏掉，别留一排点了没反应的按钮
+          if (segWrap) segWrap.hidden = view !== "ops";
+        }
+        items.forEach(function (b) {
+          b.addEventListener("click", function () {
+            show(b.getAttribute("data-goto"), b);
+          });
+        });
+
+        function applyState(page, s) {
+          if (!page.hasAttribute("data-stateable")) return;
+          page.setAttribute("data-state", s);
+          var tbody = page.querySelector("[data-el='tbody']");
+          var empty = page.querySelector("[data-el='empty']");
+          var decl = page.querySelector("[data-el='decl']");
+          var refusal = page.querySelector("[data-el='refusal']");
+          if (tbody) tbody.hidden = s === "empty";
+          if (empty) empty.hidden = s !== "empty";
+          if (decl) decl.hidden = s !== "degraded";
+          if (refusal) refusal.hidden = s !== "refused";
+        }
+        function setState(s) {
+          state = s;
+          pages.forEach(function (p) {
+            applyState(p, s);
+          });
+          if (rejected) rejected.hidden = s !== "refused";
+          segs.forEach(function (b) {
+            b.classList.toggle("is-on", b.getAttribute("data-state") === s);
+          });
+        }
+        var segs = Array.prototype.slice.call(document.querySelectorAll(".lh-ops-seg button"));
+        segs.forEach(function (b) {
+          b.addEventListener("click", function () {
+            setState(b.getAttribute("data-state"));
+          });
+        });
+
+        // 翻页：/api/events 只有 limit（1–200）与 before 游标（上一页末条 id），没有 offset 也没有 total ⇒ 只能往旧翻，页码与「共 N 页」画不出来
+        var TOP = 3117, size = 100, cursor = null, step = 1, msg = document.getElementById("pg-msg");
+        function paint() {
+          msg.hidden = true;
+          document.getElementById("pg-page").textContent = String(step);
+          document.getElementById("pg-cursor").textContent = cursor === null ? "—" : String(cursor);
+          document.getElementById("pg-rows").textContent = String(size);
+          document.getElementById("pg-newest").disabled = cursor === null;
+          document.getElementById("pg-prev").disabled = cursor === null;
+          document.getElementById("pg-next").disabled = cursor !== null && cursor - size <= 0;
+          document.getElementById("ledger-depth").textContent = String(step);
+        }
+        function reject(text) {
+          msg.hidden = false;
+          msg.className = "lh-ops-chip lh-ops-chip--warn";
+          msg.textContent = text;
+        }
+        function go(c) {
+          if (c !== null && (!isFinite(c) || Math.floor(c) !== c || c < 1)) {
+            reject("before 必须是正整数游标 → bad-params {param:\"before\"}");
+            return;
+          }
+          if (c !== null && c > TOP) {
+            reject("游标比库里最新一条（id " + TOP + "）还新 → 返回空页，不是错误");
+            return;
+          }
+          cursor = c;
+          step = c === null ? 1 : Math.max(1, Math.round((TOP - c) / size) + 1);
+          paint();
+        }
+        document.getElementById("pg-newest").addEventListener("click", function () { go(null); });
+        document.getElementById("pg-prev").addEventListener("click", function () { go(Math.min(TOP, cursor + size)); });
+        document.getElementById("pg-next").addEventListener("click", function () { go(cursor === null ? TOP - size : cursor - size); });
+        document.getElementById("pg-go").addEventListener("click", function () {
+          var raw = document.getElementById("pg-jump").value;
+          go(raw === "" ? null : Number(raw));
+        });
+        document.getElementById("pg-size-sel").addEventListener("change", function (e) {
+          size = parseInt(e.target.value, 10) || 100;
+          if (cursor !== null) cursor = Math.max(1, cursor - (size - 100));
+          paint();
+        });
+
+        // 复制单条：回执只写一次，无常驻动效
+        Array.prototype.slice.call(document.querySelectorAll(".lh-ops-copy")).forEach(function (b) {
+          b.addEventListener("click", function () {
+            b.textContent = "已复制";
+            window.setTimeout(function () {
+              b.textContent = "⧉";
+            }, 1200);
+          });
+        });
+        show("feed");
+        setState(state);
+      })();
+    </script>
+  </body>
+</html>

@@ -4,7 +4,7 @@
 // 三条贯穿全文件的判据：
 //  1. **永不抛**：一切畸形都是计数，断线属于传输层（REQ-24 / DEC-12）。
 //  2. **写帧的来源门槛在派发之前**：`admitWriteOrigin` 返回 false 时直接出帧，
-//     不得再触碰 api；五枚帧种各计各的 origin 计数（DEC-51 第 4 项，DEC-88 增 storage）。
+//     不得再触碰 api；六枚帧种各计各的 origin 计数（DEC-51 第 4 项，DEC-88 增 storage、DEC-95 增 secrets）。
 //  3. **清单文本不进广播**：`rundown.state` 只走 SendDirect（不 remember、不 fanout）。
 //
 // 锁纪律：Hub 锁**绝不跨 api 调用持有**（现盘 `api.applyConfig` 的 restartSource 那条腿会
@@ -17,13 +17,14 @@ import (
 	"github.com/iMocking/live-layout-plugins/internal/redact"
 )
 
-// 五枚上行写帧的帧种名（帧种同时决定日志层名与原因码前缀，一处对齐）。
+// 六枚上行写帧的帧种名（帧种同时决定日志层名与原因码前缀，一处对齐）。
 const (
 	FrameConfig  = "config"
 	FrameRundown = "rundown"
 	FrameFilter  = "filter"
 	FrameTheme   = "theme"
 	FrameStorage = "storage"
+	FrameSecrets = "secrets"
 )
 
 // frameLabel 对应 FRAME_LABEL：拒绝文案里的帧种名（日志与状态面都只到这里为止，
@@ -40,12 +41,14 @@ func frameLabel(kind string) string {
 		return "主题"
 	case FrameStorage:
 		return "落库"
+	case FrameSecrets:
+		return "凭据"
 	default:
 		return kind
 	}
 }
 
-// 入站判定的十种结局（对应 InboundOutcome 的 kind 全集）。
+// 入站判定的十一种结局（对应 InboundOutcome 的 kind 全集）。
 const (
 	OutcomeHello        = "hello"
 	OutcomeSnapshotSent = "snapshot-sent"
@@ -54,6 +57,7 @@ const (
 	OutcomeFilterAppend = "filter-append"
 	OutcomeTheme        = "theme"
 	OutcomeStorage      = "storage"
+	OutcomeSecrets      = "secrets"
 	OutcomePin          = "pin"
 	OutcomeIgnored      = "ignored"
 	OutcomeMalformed    = "malformed"
@@ -85,6 +89,8 @@ type Outcome struct {
 //   - SaveTheme(nil)    → themeRejected + noteError("theme-api-missing")
 //   - StorageState(nil) → 握手时静默跳过 storage.state 帧
 //   - SaveStorage(nil)  → storageRejected + noteError("storage-api-missing")
+//   - SecretsState(nil)   → 握手时静默跳过 secrets.state 帧
+//   - SaveSecrets(nil)    → secretsRejected + noteError("secrets-api-missing")
 //
 // 返回对象的键序不要求有序（hub 只读字段），但**要进广播/单播的值必须原样回传**：
 // 主题广播的 `theme` / `config`、清单单播的 `doc` 三块是逐键搬上线的。
@@ -110,6 +116,10 @@ type InboundAPI interface {
 	StorageState() *contract.Object
 	// SaveStorage 只写本机覆盖 persist.enabled（不热启停 DB）；成功/失败都由 Hub 单播回执。
 	SaveStorage(payload *contract.Value) *contract.Object
+	// SecretsState 现读本机凭据的**脱敏**三态视图（DEC-95 卡 A）：返回值里永不含 SESSDATA 原文。
+	SecretsState() *contract.Object
+	// SaveSecrets 把房间号 / SESSDATA 写进本机 gitignored 覆盖文件的 secrets 段并就地重装载。
+	SaveSecrets(payload *contract.Value) *contract.Object
 }
 
 // throughAPI 在**放开 Hub 锁**的前提下执行一次入站 api 调用（见文件头锁纪律）。
@@ -418,6 +428,65 @@ func (h *Hub) HandleInbound(clientID int, raw string, api InboundAPI) Outcome {
 		}
 		return Outcome{Kind: OutcomeStorage, OK: false, ReasonCode: reasonCode}
 
+	/* ---------------- 本机凭据写盘（DEC-95 卡 A） ---------------- */
+
+	case "secrets.set":
+		payload := envelope.Get("payload")
+		// 来源门槛先于载荷校验；被拒时不发下行帧（与 storage 同口径）
+		if !h.admitWriteOriginLocked(client, FrameSecrets) {
+			return Outcome{Kind: OutcomeSecrets, OK: false, ReasonCode: "origin"}
+		}
+		if api == nil {
+			h.counters.SecretsRejected += 1
+			h.noteErrorLocked("secrets-api-missing", apiMissing("saveSecrets", "本机凭据写盘通道"))
+			h.log.Warn("secrets", "凭据保存被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeSecrets, OK: false, ReasonCode: "api-missing"}
+		}
+		var result *contract.Object
+		h.throughAPI(func() { result = api.SaveSecrets(payload) })
+		if result == nil {
+			h.counters.SecretsRejected += 1
+			h.noteErrorLocked("secrets-api-missing", apiMissing("saveSecrets", "本机凭据写盘通道"))
+			h.log.Warn("secrets", "凭据保存被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeSecrets, OK: false, ReasonCode: "api-missing"}
+		}
+		state := result.Get("state").ObjOrNil()
+		if result.Get("ok").IsBool() && result.Get("ok").Bool && state != nil {
+			h.counters.SecretsSaved += 1
+			// 日志只念脱敏位（REQ-34：这条面进的是可导出的事件流）
+			h.log.Info("secrets", "本机凭据已写入覆盖文件并重装载", logFields(
+				"clientId", clientID,
+				"room", state.Get("room"),
+				"sessdata", state.Get("sessdata"),
+				"reloadRequired", state.Get("reloadRequired"),
+			))
+			ack := secretsPayloadFrom(state, "", nil)
+			h.counters.SecretsStatesSent += 1
+			h.sendDirectLocked(client, "secrets.state", ack, client.Seq()+1)
+			return Outcome{Kind: OutcomeSecrets, OK: true}
+		}
+		h.counters.SecretsRejected += 1
+		issues := result.Get("issues")
+		reasonCode := result.Get("reasonCode").StringOr("")
+		paths := joinIssuePaths(issues)
+		noteDetail := paths
+		if noteDetail == "" {
+			noteDetail = reasonCode
+		}
+		h.noteErrorLocked("secrets-"+reasonCode, noteDetail)
+		h.log.Warn("secrets", "凭据保存被拒绝", logFields(
+			"clientId", clientID, "reasonCode", reasonCode, "fields", paths))
+		if api != nil {
+			var current *contract.Object
+			h.throughAPI(func() { current = api.SecretsState() })
+			if current != nil {
+				ack := secretsPayloadFrom(current, reasonCode, issues)
+				h.counters.SecretsStatesSent += 1
+				h.sendDirectLocked(client, "secrets.state", ack, client.Seq()+1)
+			}
+		}
+		return Outcome{Kind: OutcomeSecrets, OK: false, ReasonCode: reasonCode}
+
 	case "action.pin":
 		refID := ""
 		if v := envelope.Get("payload").Get("refId"); isPresent(v) && !v.IsNull() {
@@ -537,6 +606,26 @@ func storagePayloadFrom(state *contract.Object, reasonCode string, issues *contr
 	return payload
 }
 
+// secretsPayloadFrom 把 api 的脱敏凭据视图搬成 secrets.state 载荷。键序 = TS
+// SecretsStatePayload 的声明序；**先取白名单四键**，因此 api 侧若误带原文键也不会漏到线上。
+func secretsPayloadFrom(state *contract.Object, reasonCode string, issues *contract.Value) *contract.Object {
+	payload := contract.NewObject()
+	if state != nil {
+		payload.SetIf("idRef", state.Get("idRef"))
+		payload.SetIf("sessdataRef", state.Get("sessdataRef"))
+		payload.SetIf("room", state.Get("room"))
+		payload.SetIf("sessdata", state.Get("sessdata"))
+		payload.SetIf("reloadRequired", state.Get("reloadRequired"))
+	}
+	if reasonCode != "" {
+		payload.Set("reasonCode", contract.Str(reasonCode))
+	}
+	if issues != nil && issues.IsArray() {
+		payload.Set("issues", issueObjects(issues))
+	}
+	return payload
+}
+
 // pushRundownStateLocked 单播一条 `rundown.state`（DEC-51 第 2 项的硬边界）：走 SendDirect
 // 因此**不进环形缓冲**，于是既不会推给别的连接，也不会被后来接入的 overlay 连接从快照里翻出来。
 // seq 取 `client.seq + 1`，与握手补发的快照同一条「连接内单调递增」口径。
@@ -594,7 +683,7 @@ func (h *Hub) applyHelloLocked(client *Client, envelope *contract.Object, api In
 	client.setHelloTs(h.now())
 
 	snapshotSeq := client.Seq() + 1
-	snapshot := h.snapshotPayloadLocked(snapshotSeq)
+	snapshot := h.snapshotPayloadLocked(snapshotSeq, client.View() == "overlay")
 	h.sendDirectLocked(client, "session.snapshot", snapshot, snapshotSeq)
 
 	// 主题状态：所有视图握手都补一条 `theme.state`（上屏面在渲染前要拿到当前主题）。
@@ -644,6 +733,18 @@ func (h *Hub) applyHelloLocked(client *Client, envelope *contract.Object, api In
 			payload := storagePayloadFrom(current, "", nil)
 			h.counters.StorageStatesSent += 1
 			h.sendDirectLocked(client, "storage.state", payload, client.Seq()+1)
+		}
+	}
+
+	// 凭据脱敏视图：ops/editor 握手后各补一条 secrets.state（DEC-95 卡 A）。未接线时静默跳过；
+	// 载荷由 secretsPayloadFrom 逐键白名单投影，观众可见层连接永远拿不到这一帧。
+	if (view == "ops" || view == "editor") && api != nil {
+		var current *contract.Object
+		h.throughAPI(func() { current = api.SecretsState() })
+		if current != nil {
+			payload := secretsPayloadFrom(current, "", nil)
+			h.counters.SecretsStatesSent += 1
+			h.sendDirectLocked(client, "secrets.state", payload, client.Seq()+1)
 		}
 	}
 

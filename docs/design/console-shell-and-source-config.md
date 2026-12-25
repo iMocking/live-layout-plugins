@@ -311,5 +311,20 @@ enhancer 通道**仍未落码**。
 - 用例 356 → **370**（+14 全在新增 `test/ops-sources.test.mjs`），分面 `packages/shared` 57 / `packages/stage` 117 / `apps/live` 12 / `apps/console` 89 / 根 `test/` 95 = 370。逐面 glob 是 `<面>/test/*.test.mjs`，**根面写成 `test/test/*.test.mjs` 会汇总报 0 用例**（本轮踩过：那是假绿，不是绿）。
 - 机检锚四处同源已改齐：`OPS_PAGES` 十一枚（新增 `source` / num `20` / `landed: true`）、壳内 `data-lh-ops-mount="source"`、`ops-entry.test.mjs` 的 `OPS_MOUNTS`、`routes.test.mjs` 的序号集 `10…20` 与 landed 清单 `rundown / feed / storage / source`。另修一处**会漏检的谓词**：`ops-rundown.test.mjs` 那条锚点表普查原本要求 `PANEL_ANCHORS` 每枚都是 `[attr="value"]` 字面，函数形制的 `srcField` 会被直接判成非形制；改成按 `SOURCE_FIELD_LIST` 展开四枚并断「展开数 = 表键数 − 1 + 字段数」，否则新控件那一族恒不检。
 - 注入红证四臂（注前 `cp` + md5，还原后逐字节吻合，复跑 69/69 绿）：B1 条目 id 改名 **3 枚红**；B2 面板体 seed 锚改名 **5 枚红**；B3 `align()` 旁证谓词退回 `current === link.kind`（把快照投影当作证）**恰 1 枚红**；B4 筛空文案退回旧字面 **2 枚红**。
-- 仍未证（点名，别读成通过）：**真浏览器点按与截图没做**——§11 那条「面板不可见时 `ax.click` 静默 no-op」本轮未解，本批全部判据走假根 DOM；**真网关「切 enhancer 后断流」的活体对照没跑**（本机无凭据、`config.local.yaml` 未开 enhancer），所以 enhancer 那两枚的外显只到形制级；**「切通道会重启数据源」未加二次确认弹窗**；`sinceTs` 跨时区格式化未测。播出面未动，上屏字节与徽标不在本批。
+- 仍未证（点名，别读成通过）：**原生指针点按与截图没做**——§11 那条「面板不可见时 `ax.click` 静默 no-op」本轮未解（同日补充轮把活体推到 `automation.fill` 那一档，见 §13）；**真网关「切 enhancer 后断流」的活体对照没跑**（本机无凭据、`config.local.yaml` 未开 enhancer），所以 enhancer 那两枚的外显只到形制级；**「切通道会重启数据源」未加二次确认弹窗**；`sinceTs` 跨时区格式化未测。播出面未动，上屏字节与徽标不在本批。
 - §7 项 5 的编号后果**只对「直播数据源」页结案**（已按 20 落码）；DEC-92 的「参数配置」页仍待裁——并入运营组就得取 21，另起一组则要从头另算，那条决策没被本批代签。
+
+## 13. DEC-94 补充轮（2026-12-25 同日）：真网关活体 + seed 控件补 `max`
+
+本轮不新增页面、不新增契约面，只做两件事：把 §12 那句「全走假根 DOM」换成活体读数，以及修掉活体里撞出来的一处控件属性缺陷（代码面已随 `f530278` 入库）。`sinceTs` 一类时间读数是网关值按本机钟格式化的结果。
+
+- **渲染面**：左栏十一枚条目 10～20 与 `source` 20 的卡 A 四控件、三块读数容器在真页面出现，无缺位锚点表现。
+- **弱旁证 → 权威对齐各响一次**：seed `0 → 7` 发出后是 `待对齐 1 项` +「`source.seed`：链路已重启（同种子重放同一序列，REQ-25）」；刷新页面（重连取新快照）后是 `待对齐 0 项（无在途热改）`、控件现值仍 `7`，且右侧读数的出处行由「`link.status` 广播 · 本机收到于 …」换成「`session.snapshot` 的 link 段（网关侧扩展，只本机层消费）」——这两档的分工是文档写过的，本轮第一次在同一条链上各拿到一次真实读数，而不是只在假根 DOM 里排时序。
+- **切通道的代价句有活体对应**：`stub → open` 后读数为 `kind=open（官方通道） / state=unconfigured（未就绪） / degraded=false / reasonCode=source-not-ready（该通道尚未实现，占位源不发事件） / sinceTs=01:50:40`，通道说明同步换成「本仓未接入（T-3.1～T-3.6 未落）：切过去会立刻变 unconfigured，普通弹幕停流」。也就是 `docs/02` DEC-94 代价 ① 那句「会断流」不是文案推测。
+- **还原与收尾**：`open → stub` + seed 归 `0`（`待对齐 2`，两枚各出一句旁证），随后关掉临时页、按 PID 树收尾（`node scripts/run-go.mjs dev` → `lh-dev.exe` 8080 → 5173 / 5174 / 5310 三个子进程），`netstat` 复查三端口已无监听。`npm run stop` 自身按实登记 rc 非 0——它不动「不在 dev 账本里」的进程，那是它的既有纪律，不是失败。
+- **热改不落盘的活体证据**：`config/config.yaml`（5,858 B / 2026-12-24T10:17:29Z）与 `config/config.local.yaml`（374 B / 2026-12-24T13:54:37Z，gitignore 件，`.gitignore:19`）在本轮改值后 mtime 一个都没动。
+- **缺陷**：桩源种子控件只写了 `min="0"`，没有 `max`——真 AX 树因此报 `valuemax="0"`（`type="number"` 缺省上限被读成 0），越界值只剩 `plan()` 发帧前那道现校，spinner 与浏览器自带的范围提示都不成立。修法是把区间从常数算出来写进属性，**源码面不出现十位数字面量**（`sources.ts` 里 `1000000000` 字面 0 命中，`lint:repo` 的 `room-id-literal` 仍 PASS）。
+- **判据**：加在 `ops-sources.test.mjs` 既有「壳」用例里（用例枚数不变，`npm test` 仍 370），断两件事——控件带 `min` / `max` 两枚属性；`SOURCE_SEED_MIN` / `SOURCE_SEED_MAX` 与 `contract/gateway-v1.json` 的 `configFields.rows` 中 `source.seed` 那行的 `min` / `max` 同值（契约里上限是字符串 `"1e9"`，故按 `Number()` 比），让页面常数不是脱离契约的第二份真值。
+- **控制臂**：同一谓词作用在 `git show HEAD:apps/console/src/legacy/ops/sources.ts` 落出的临时件上得 `true|false`（min 在、max 缺），作用在工作树得 `true|true`；临时件与探针脚本本轮删净（`git status --porcelain` 只剩本批要改的文件）。
+- **活体复测**：真 AX 树该 spinbutton 现为 `valuemin="0" valuemax="1000000000"`，页面值与快照对齐。
+- **仍未证（本轮没解锁的）**：截图照旧 `NATIVE_BROWSER_VIEWPORT_UNAVAILABLE`（`visible=false / attached=false / visibilityState=hidden`，`activate()` 不解锁）；原生指针点按仍缺——对 `<option>` 的 `automation.click` 报 `HOST_CALL_FAILED: Node does not have a layout object`，上面所有改值走 `automation.fill` + `Enter`（UID 级操作，落到真实 DOM 元素，但不是指针点击）；真网关「切 enhancer 后断流」的凭据级对照没跑；`sinceTs` 跨时区格式化没测；二次确认弹窗没加。

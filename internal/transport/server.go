@@ -130,6 +130,7 @@ type Server struct {
 	// 锁序是 configWriteMu 在外、mu 在内；持有 mu 时绝不获取 configWriteMu。
 	configWriteMu sync.Mutex
 	effective     *runtimecfg.Effective
+	filterMu      sync.Mutex // 只护 filter 一枚：名单判定在 hub 锁内跑，不得回头抢 s.mu（DEC-96 E0）
 	filter        runtimecfg.FilterLoad
 	configDoc     *contract.Object
 	themeState    *contract.Object
@@ -242,10 +243,13 @@ func Start(o Options) (*Server, *StartFailure) {
 		Note: func(role string, fields *contract.Object) {
 			logger.Debug("source.stub", "时间线步骤 "+role, fields)
 		},
+		// enhancer 通道本体（DEC-96 Q1 = A 档）：只有带 !lh_no_enhancer 的那个文件认识 internal/enhancer，
+		// 摘除构建里这里是 nil ⇒ 注册表继续给占位源，`/status` 的 source.built 念 unavailability。
+		EnhancerFactory: enhancerFactory(logger, now),
 	})
-	s.filter = runtimecfg.LoadFilterList(filterRulesOf(boot.Config), runtimecfg.FilterLoadOptions{
+	s.setFilter(runtimecfg.LoadFilterList(filterRulesOf(boot.Config), runtimecfg.FilterLoadOptions{
 		Now: now,
-	})
+	}))
 	s.configDoc = cloneObject(boot.Config)
 	s.themeState = initialThemeState(boot.Config)
 
@@ -265,6 +269,8 @@ func Start(o Options) (*Server, *StartFailure) {
 		GetSourceStatus:  func() *contract.Object { return s.currentSource().LastStatus() },
 		GetSourceMetrics: func() *contract.Object { return s.currentSource().Snapshot() },
 		API:              inboundAPI{s: s},
+		// 名单强制点（REQ-17 / DEC-96 E0）：nil 谓词 = 完全不裁，与「无名单」同形制。
+		OverlayTextBlocked: s.overlayTextBlocked,
 	})
 
 	mux := http.NewServeMux()
@@ -313,7 +319,13 @@ func Start(o Options) (*Server, *StartFailure) {
 	}
 
 	if derefBool(o.AutoStart, true) {
-		s.attachSource(s.currentSource())
+		// 首次挂载也必须按在盘配置选通道：`source.active` 只在 restartSource 里读一次的话，
+		// 配置写着 enhancer、进程起来却是 stub——用户端的表现正是「三项配置全绿、界面显示链接成功，
+		// 观众可见层一条弹幕都收不到」，而状态面的 kind=stub 是这件事唯一的自证（DEC-96 §10.5 E4）。
+		// 这里刻意不走 restartSource：首挂载没有旧源可收尾，也不该多建一条持久化会话行。
+		want := s.effective.Active
+		src, _ := s.registry.Use(want)
+		s.attachSource(src)
 	}
 
 	if s.heartbeatMs > 0 {
@@ -493,6 +505,12 @@ func (s *Server) attachSource(src source.Source) {
 		Seed:    seed,
 		Now:     s.now,
 	}
+	// 真值只在这条内存通道里走（REQ-21 / REQ-34）：enhancer 拿它们做 HTTP cookie 与 AUTH 载荷，
+	// 状态面与事件面一律念不到原文。`Code` 这一枚自 DEC-95 起承载 SESSDATA 引用名的目标值。
+	if room := s.bootstrap.Room; room != nil {
+		ctx.RoomID = room.RoomID
+		ctx.SessData = room.Code
+	}
 	ctx.Enhancer.Enabled = enh.Enabled
 	ctx.Enhancer.AckRisk = enh.AckRisk
 
@@ -574,11 +592,13 @@ func (a inboundAPI) ApplyConfig(patch *contract.Value) *contract.Object {
 		reloadedConfig = cloneObject(boot.Config)
 	}
 	s.mu.Lock()
+	prevEnhancer := s.effective.Enhancer
 	s.effective = result.Effective
 	if wantsReload {
-		s.filter = reloadedFilter
+		s.setFilter(reloadedFilter)
 		s.configDoc = reloadedConfig
 	}
+	kind := s.registry.Kind()
 	s.mu.Unlock()
 	s.registry.SetGiftCoin(result.Effective.GiftCoin)
 	s.registry.SetEnhancer(result.Effective.Enhancer.Enabled)
@@ -590,13 +610,22 @@ func (a inboundAPI) ApplyConfig(patch *contract.Value) *contract.Object {
 			"skipped", len(filter.ParseErrors),
 		))
 	}
-	if result.RestartSource {
-		s.restartSource(strings.Join(result.Changed, ","))
+	// 增强通道的许可位是承重位：`enabled` / `ackRisk` 缺一就不拨号，改完不重拨就等于
+	// 「界面已开但链路没起」。stub 通道的 REQ-19 口径（只改快照、不重放时间线）因此原样保留，
+	// 这条额外重拨只在当前通道是 enhancer 时发生。
+	enhancerTouched := kind == "enhancer" && (prevEnhancer.Enabled != result.Effective.Enhancer.Enabled ||
+		prevEnhancer.AckRisk != result.Effective.Enhancer.AckRisk)
+	if result.RestartSource || enhancerTouched {
+		reason := strings.Join(result.Changed, ",")
+		if enhancerTouched {
+			reason += "（增强通道许可已改，需重拨）"
+		}
+		s.restartSource(reason)
 	}
 	return contract.ObjectOf(
 		"ok", true,
 		"changed", stringsValue(result.Changed),
-		"restartSource", result.RestartSource,
+		"restartSource", result.RestartSource || enhancerTouched,
 	)
 }
 
@@ -722,7 +751,7 @@ func (a inboundAPI) AppendFilterLine(line *contract.Value) *contract.Object {
 	}
 	filter := runtimecfg.LoadFilterList(filterRulesOf(boot.Config), runtimecfg.FilterLoadOptions{Now: s.now})
 	s.mu.Lock()
-	s.filter = filter
+	s.setFilter(filter)
 	s.configDoc = cloneObject(boot.Config)
 	s.mu.Unlock()
 	s.log.Info("filter", "名单已追加并重读", logging.Fields(
@@ -1036,7 +1065,7 @@ func (s *Server) StatusPayload() *contract.Object {
 
 	s.mu.Lock()
 	effective := s.effective
-	filter := s.filter
+	filter := s.filterSnapshot()
 	origins := ConfigWriteOrigins(s.servedPort, s.servedHost)
 	connections := len(s.clients)
 	terminated := s.terminated
@@ -1682,10 +1711,32 @@ func (s *Server) snapshotEffective() *runtimecfg.Effective {
 	return s.effective
 }
 
+// filterSnapshot 是名单的现值副本。刻意只用 filterMu：本函数会在 hub 的 fanout 锁内被
+// 谓词调到（overlayTextBlocked），若再抢 s.mu 就和「持 s.mu 调 hub」那条路构成锁序环。
 func (s *Server) filterSnapshot() runtimecfg.FilterLoad {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.filterMu.Lock()
+	defer s.filterMu.Unlock()
 	return s.filter
+}
+
+// setFilter 是唯一写入口（装载/热改/凭据重装载三处都走它）。
+func (s *Server) setFilter(load runtimecfg.FilterLoad) {
+	s.filterMu.Lock()
+	s.filter = load
+	s.filterMu.Unlock()
+}
+
+// overlayTextBlocked 是 REQ-17 名单的唯一强制点（DEC-96 §10.2 的 E0）：命中名单的事件不投给
+// 观众可见层连接，本机层（ops / editor）照旧收全量。非上屏类不判定——它们本来就进不了 overlay，
+// 白跑一趟只会让「命中数」变成没法解释的数（overlaySuppressed 计数由 hub 负责）。
+func (s *Server) overlayTextBlocked(sub hub.OverlaySubject) bool {
+	if !contract.IsOverlayEventType(sub.Type) {
+		return false
+	}
+	return s.filterSnapshot().Matches(runtimecfg.FilterSubject{
+		Text: sub.Text, OpenID: sub.OpenID, Nickname: sub.Nickname,
+		UID: sub.UID, HasUID: sub.HasUID,
+	})
 }
 
 // effectiveFilterRules 返回当前生效的 filter.rules 正文（来自合并后的 configDoc）。
@@ -1750,10 +1801,16 @@ func initialThemeState(config *contract.Object) *contract.Object {
 }
 
 func implementationOf(src source.Source) string {
-	if _, ok := src.(*source.StubSource); ok {
+	switch src.(type) {
+	case *source.StubSource:
 		return "StubSource"
+	case *source.UnavailableSource:
+		return "UnavailableSource"
 	}
-	return "UnavailableSource"
+	if named, ok := src.(source.ImplNamed); ok {
+		return named.Implementation()
+	}
+	return "InjectedSource"
 }
 
 func docValue(doc persist.RundownDoc) *contract.Value {

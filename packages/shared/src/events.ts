@@ -6,7 +6,8 @@
  * 「控制类消息（不属于事件，但走同一连接）」，因此它们在这里是并列的 `ControlMessage` 联合，
  * 两者共同构成线上消息全集 `WireMessage`。`rundown.*` 与 `filter.append` 是 DEC-51 新增的
  * 三型（当日计划的本机持久化与名单追加），同样属控制类而不属事件；`theme.*` 是 DEC-64 两型；
- * `storage.*` 是 DEC-88 两型（console 落库开关，只写配置、重启生效）。
+ * `storage.*` 是 DEC-88 两型（console 落库开关，只写配置、重启生效）；`secrets.*` 是 DEC-95
+ * 卡 A 两型（本机凭据写盘 + 三态脱敏回执）。
  */
 import { isSourceKind, type LinkStatus, type SourceKind, type ViewKind } from "./common.js";
 import { isMetricKey, type MetricMap, type MetricValue } from "./metrics.js";
@@ -52,17 +53,23 @@ export const EVENT_TYPES = [
 
 export type EventType = (typeof EVENT_TYPES)[number];
 
-/** 观众可见层事件流允许的四类（REQ-10 / DEC-3） */
+/**
+ * 观众可见层事件流允许的五类（REQ-10 / DEC-3 / DEC-96 甲路线）。
+ *
+ * 第五枚 `chat.raw` 是 2026-12-25 裁定的改判（DEC-96 §7 Q3 = 甲）：增强链路要能把普通弹幕
+ * 滚进观众画面。**代价按实登记**：上屏面自此承载未经人工审核的观众内容，因此 REQ-17 的
+ * 不上屏名单必须有真实强制点（DEC-96 §10.2 的 E0），否则这条改判不成立。
+ */
 export const OVERLAY_EVENT_TYPES = [
   "event.guard",
   "event.gift",
   "event.follow",
   "pin.ask",
+  "chat.raw",
 ] as const satisfies readonly EventType[];
 
-/** 永不进入观众可见层事件流（本机层全量可见，REQ-10 / REQ-16） */
+/** 永不进入观众可见层事件流（本机层全量可见，REQ-10 / REQ-16 / DEC-96 甲） */
 export const NON_OVERLAY_EVENT_TYPES = [
-  "chat.raw",
   "chat.cmd",
   "enter.note",
   "metric.like",
@@ -128,6 +135,27 @@ export interface StorageStatePayload {
   issues?: { path: string; message?: string }[];
 }
 
+/**
+ * 下行 `secrets.state` 的载荷：本机凭据的**三态脱敏**回执（DEC-95 卡 A / DEC-96 C1）。
+ *
+ * 载荷里任何字段都不是原文：房间号与 SESSDATA 只以 `missing | placeholder | set(len=N)`
+ * 出现（`maskSecret` 同形制），因此这一帧可以进广播面而不违反 REQ-34。引用名由网关侧
+ * 生效配置给出并在回执里念出来——「写去哪条」必须能在页面上核对（DEC-95 §2.2）。
+ */
+export interface SecretsStatePayload {
+  /** 房间号写进的键名（生效配置 `room.idRef`） */
+  idRef: string;
+  /** SESSDATA 挂在哪条通道凭据下（生效配置 `room.codeRef`，非用户填写） */
+  sessdataRef: string;
+  room: string;
+  sessdata: string;
+  /** 真值已在盘上且本进程已重装载（DEC-95 §2.4 的「无需重启」由此位外显） */
+  reloadRequired: boolean;
+  /** 仅在本次 secrets.set 被拒时出现 */
+  reasonCode?: string;
+  issues?: { path: string; message?: string }[];
+}
+
 /** 控制类消息（docs/02 §3.1 表格） */
 export type ControlMessage =
   | { t: "session.hello"; view: ViewKind; v: number }
@@ -158,7 +186,13 @@ export type ControlMessage =
   /** 网关 → 连接：配置目标值与运行期落库快照；带 reasonCode 表示上次保存被拒 */
   | ({
       t: "storage.state";
-    } & StorageStatePayload);
+    } & StorageStatePayload)
+  /** ops → 网关：把房间号 / SESSDATA 写进本机 gitignored 覆盖文件的 secrets 段（DEC-95 卡 A） */
+  | { t: "secrets.set"; room?: string; sessdata?: string }
+  /** 网关 → 发起 secrets.set / 握手过的 ops 连接：三态脱敏回执，永不含原文 */
+  | ({
+      t: "secrets.state";
+    } & SecretsStatePayload);
 
 export const CONTROL_TYPES = [
   "session.hello",
@@ -174,6 +208,8 @@ export const CONTROL_TYPES = [
   "theme.state",
   "storage.save",
   "storage.state",
+  "secrets.set",
+  "secrets.state",
 ] as const;
 
 export type ControlType = (typeof CONTROL_TYPES)[number];
@@ -241,7 +277,7 @@ function isNonEmptyString(v: unknown): v is string {
   return typeof v === "string" && v.length > 0;
 }
 
-/** 判定事件是否属于观众可见层四类（REQ-10 的单一判定点） */
+/** 判定事件是否属于观众可见层五类（REQ-10 的单一判定点，DEC-96 甲 之后含 `chat.raw`） */
 export function isOverlayEventType(t: string): boolean {
   return (OVERLAY_EVENT_TYPES as readonly string[]).includes(t);
 }

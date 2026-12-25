@@ -10,6 +10,8 @@ import type { OverlayConfig } from "./config.js";
 export interface CredentialEntry {
   accessKey?: string;
   accessSecret?: string;
+  /** 非官方增强链路的观众态 cookie（DEC-95 §2.2 的落点，与 accessKey 同层） */
+  sessdata?: string;
 }
 
 export interface DatabaseEntry {

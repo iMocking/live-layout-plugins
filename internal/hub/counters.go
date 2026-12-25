@@ -11,7 +11,8 @@ package hub
 
 import "github.com/iMocking/live-layout-plugins/internal/contract"
 
-// Counters 对应 HubCounters（共 36 项；DEC-88 增 storage 四条腿）。
+// Counters 对应 HubCounters（共 41 项；DEC-88 增 storage 四条腿、DEC-95 增 secrets 四条腿、
+// DEC-96 增名单扣下一项）。
 // 字段声明顺序 = TS 对象字面量顺序 = `/status` 的键序。
 type Counters struct {
 	ReceivedFromSource   int
@@ -53,10 +54,19 @@ type Counters struct {
 	StorageRejected       int
 	StorageRejectedOrigin int
 	StorageStatesSent     int
-	PinsApplied           int
-	PinsUnknownRef        int
-	HeartbeatsSent        int
-	StatusMessages        int
+	// 本机凭据写盘（DEC-95 卡 A）：与 storage 同四条腿，SecretsStatesSent 含被拒回执与握手补发。
+	// 计数里**没有任何房间号形态**——这条面是 /status 的公开段（REQ-34）。
+	SecretsSaved          int
+	SecretsRejected       int
+	SecretsRejectedOrigin int
+	SecretsStatesSent     int
+	// OverlaySuppressed 数「命中不上屏名单、因此没投给观众可见层连接」的事件条数（REQ-17 的
+	// 强制点外显，DEC-96 §10.2 E0）。本机层可见面不受影响，因此这个数只可能来自上屏那一条路。
+	OverlaySuppressed int
+	PinsApplied       int
+	PinsUnknownRef    int
+	HeartbeatsSent    int
+	StatusMessages    int
 }
 
 // ZeroCounters 是 zeroCounters() 的对应物（Hub 构造时的初值）。
@@ -64,7 +74,7 @@ func ZeroCounters() *Counters {
 	return &Counters{EventsByType: contract.NewObject()}
 }
 
-// View 产出有序 counters 对象（键序 = 上面 36 项的声明序）。
+// View 产出有序 counters 对象（键序 = 上面 41 项的声明序）。
 func (c *Counters) View() *contract.Object {
 	if c == nil {
 		c = ZeroCounters()
@@ -107,6 +117,11 @@ func (c *Counters) View() *contract.Object {
 		"storageRejected", c.StorageRejected,
 		"storageRejectedOrigin", c.StorageRejectedOrigin,
 		"storageStatesSent", c.StorageStatesSent,
+		"secretsSaved", c.SecretsSaved,
+		"secretsRejected", c.SecretsRejected,
+		"secretsRejectedOrigin", c.SecretsRejectedOrigin,
+		"secretsStatesSent", c.SecretsStatesSent,
+		"overlaySuppressed", c.OverlaySuppressed,
 		"pinsApplied", c.PinsApplied,
 		"pinsUnknownRef", c.PinsUnknownRef,
 		"heartbeatsSent", c.HeartbeatsSent,
@@ -128,6 +143,8 @@ func (c *Counters) bumpOrigin(kind string) {
 		c.ThemeRejectedOrigin += 1
 	case FrameStorage:
 		c.StorageRejectedOrigin += 1
+	case FrameSecrets:
+		c.SecretsRejectedOrigin += 1
 	}
 }
 

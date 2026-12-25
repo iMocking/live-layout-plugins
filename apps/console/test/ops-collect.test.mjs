@@ -545,6 +545,7 @@ test("顶栏两枚 chip 的现况：脏计数由面板写、被拒来源仍留�
     "linkStatuses",
     "phase",
     "rundownStates",
+    "secretsStates",
     "sessionEnds",
     "snapshots",
     "storageStates",

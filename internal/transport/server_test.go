@@ -2431,3 +2431,50 @@ func head(s string, n int) string {
 	}
 	return s[:n]
 }
+
+/* ==================== 首挂载通道选择（DEC-96 E4） ==================== */
+
+// TestFirstAttachHonorsConfiguredChannel 钉住「在盘配置选通道」这条接线落到首次挂载。
+//
+// 起因（2026-12-25 现网实测）：Start 原先直接 attach `registry.Current()`，而注册表的初值是
+// stub、`source.active` 只在 restartSource 里被读过一次。后果与协议缺陷长得一模一样：三项配置
+// 全绿、界面报「链接成功」（那是桩链路的成功），观众可见层一条真弹幕都收不到。
+// 用 enhancer 而不是 open 做靶：只有这一枚会连带证明工厂注入了真实现（UnofficialEnhancer），
+// 且它在未 ack 风险时**不出网**（下面第三条断言就是这条纪律），因此用例本身是 hermetic 的。
+func TestFirstAttachHonorsConfiguredChannel(t *testing.T) {
+	build := func(active string) *Server {
+		t.Helper()
+		source := contract.NewObject()
+		if active != "" {
+			source.Set("active", contract.Str(active))
+		}
+		boot := runtimecfg.Bootstrap{
+			State:  runtimecfg.StateReady,
+			Config: contract.ObjectOf("source", contract.ObjectValue(source)),
+		}
+		return startTestServer(t, nil, func(o *Options) {
+			o.Bootstrap = &boot
+			o.AutoStart = ptrBool(true)
+		})
+	}
+
+	s := build("enhancer")
+	if got := s.registry.Kind(); got != "enhancer" {
+		t.Fatalf("首挂载通道 = %q, 期望按配置取 enhancer", got)
+	}
+	src := s.StatusPayload().Get("source")
+	if got := src.Get("implementation").StringOr(""); got != "UnofficialEnhancer" {
+		t.Fatalf("首挂载实现 = %q, 期望注入的 UnofficialEnhancer（占位源说明工厂没接上）", got)
+	}
+	link := src.Get("link")
+	if got := link.Get("state").StringOr(""); got != "unconfigured" ||
+		link.Get("reasonCode").StringOr("") != "enhancer-disabled" {
+		t.Fatalf("未 ack 风险时不该建连，实际状态 = %s/%s",
+			link.Get("state").StringOr(""), link.Get("reasonCode").StringOr(""))
+	}
+
+	// 对照臂：配置没给 active 时仍按出厂默认起桩源（本用例断的是「读配置」，不是「一律 enhancer」）。
+	if got := build("").registry.Kind(); got != "stub" {
+		t.Fatalf("未配置时的通道 = %q, 期望出厂默认 stub", got)
+	}
+}

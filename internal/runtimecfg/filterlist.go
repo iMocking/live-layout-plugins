@@ -1,12 +1,16 @@
 // 不上屏名单（REQ-17）：每行一条规则、`#` 注释、空行容忍。
 //
-// 名单正文内联在本机覆盖配置 config.local.yaml 的 filter.rules（DEC-85）；
-// 网关只负责装载与状态呈现；**上屏判定在 overlay 侧**（T-1.5），因为两侧要看到同一事实
-// （REQ-25），过滤不能发生在广播之前。
+// 名单正文内联在本机覆盖配置 config.local.yaml 的 filter.rules（DEC-85）；网关装载、判定并
+// 在广播处执行裁剪。**判定落点由 DEC-96 §10.2 的 E0 改到服务端**（`hub.fanoutLocked` 与快照
+// 窗口各按连接视图裁剪），代价是对 REQ-25「同一事实喂两个视图」开一处具名例外：本机层拿到的
+// 仍是未裁剪的事实，只有观众可见层被剪掉命中项——这既是 REQ-17 的原文语义（「命中名单的消息
+// 不进入观众可见层事件流，但仍在本机层可见」），也是播出面产物装不下一条匹配逻辑的结果
+// （DEC-96 §10.3 实测余量 292 字节）。
 package runtimecfg
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -141,4 +145,49 @@ func LoadFilterList(rules string, opts FilterLoadOptions) FilterLoad {
 		Exists: true, Terms: parsed.Terms, ParseErrors: parsed.ParseErrors,
 		LoadedTs: now, Lines: parsed.Lines, Detail: detail,
 	}
+}
+
+/* ============================ 命中判定（DEC-96 E0） ============================ */
+
+// FilterSubject 是一条候选消息里能被名单命中的四个面。
+// 带 UID 是因为 REQ-17 说的是「用户标识或关键词」：只给正文等于把名单悄悄实现成关键词表。
+type FilterSubject struct {
+	Text     string
+	OpenID   string
+	Nickname string
+	UID      float64
+	HasUID   bool
+}
+
+// Matches 判定候选是否命中已生效的规则（`Terms` 已是 parse 后去注释、去空行的形制）：
+//   - 正文走**大小写不敏感的子串**——这是「关键词」那一半；
+//   - 标识走**大小写不敏感的全等**（openId / nickname / uid 的十进制形制）——这是「用户标识」
+//     那一半。标识刻意不用子串：名单里一条两位数的规则会静默吞掉一大批人，而静默正是本条
+//     验收最难发现的那类失效（DEC-96 §10.2 点名过「假绿」）。
+//
+// 空正文不参与正文判定（否则一条空规则能命中一切）；装载失败（Exists=false）时 Terms 为空，
+// 于是「无名单」= 全不命中，与 REQ-27 的静默降级口径一致。
+func (l FilterLoad) Matches(sub FilterSubject) bool {
+	if len(l.Terms) == 0 {
+		return false
+	}
+	uid := ""
+	if sub.HasUID {
+		uid = strconv.FormatFloat(sub.UID, 'f', -1, 64)
+	}
+	for _, term := range l.Terms {
+		if term == "" {
+			continue
+		}
+		if sub.Text != "" && strings.Contains(strings.ToLower(sub.Text), strings.ToLower(term)) {
+			return true
+		}
+		if strings.EqualFold(sub.OpenID, term) || strings.EqualFold(sub.Nickname, term) {
+			return true
+		}
+		if uid != "" && uid == term {
+			return true
+		}
+	}
+	return false
 }

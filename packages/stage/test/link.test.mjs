@@ -860,7 +860,7 @@ test("同视图顶替的 close 是终态：不自动重连，手动 retry 仍可
 
 const cellValue = (h, key) => h.root.cellEls.find((c) => c.key === key)?.value.textContent ?? null;
 
-test("快照是权威投影：指标整表替换、事件流按四类重建、格值走格式化", () => {
+test("快照是权威投影：指标整表替换、事件流按五类重建、格值走格式化", () => {
   const h = wired();
   const sock = h.transport.sockets[0];
   sock.open();
@@ -878,7 +878,8 @@ test("快照是权威投影：指标整表替换、事件流按四类重建、�
       },
       events: [
         followEvent("观众乙"),
-        { t: "chat.raw", actor: actor(), text: "普通弹幕不该进上屏流" },
+        { t: "chat.raw", actor: actor(), text: "弹幕已进上屏流", origin: "unofficial" },
+        { t: "enter.note", actor: actor() },
         giftEvent(6000, 2),
       ],
     },
@@ -887,17 +888,18 @@ test("快照是权威投影：指标整表替换、事件流按四类重建、�
   assert.equal(cellValue(h, "guardCount"), "3");
   assert.equal(cellValue(h, "liveDuration"), "10:05:07");
   assert.equal(cellValue(h, "followCount"), "—", "快照的 metrics 没有这一键 → 空占位而不是 0");
-  // 事件流：两条四类，chat.raw 被筛掉
+  // 事件流：三条五类（DEC-96 甲 之后含 chat.raw），enter.note 是「合法但不上屏」的那一条
   const rows = h.store.feed();
   assert.deepEqual(
     rows.map((r) => r.kind),
-    ["follow", "gift"],
+    ["follow", "chat", "gift"],
   );
   assert.match(h.root.feedNode.innerHTML, /lh-feed-item--gift/);
-  assert.equal(h.root.feedNode.innerHTML.includes("普通弹幕不该进上屏流"), false);
+  assert.match(h.root.feedNode.innerHTML, /lh-feed-item--chat/, "弹幕档没进上屏窗口");
+  assert.equal(h.root.feedNode.innerHTML.includes("弹幕已进上屏流"), true);
   const c = h.store.counters();
   assert.equal(c.snapshots, 1);
-  assert.equal(c.feedApplied, 2);
+  assert.equal(c.feedApplied, 3);
   assert.equal(h.store.status().state, "connected");
   assert.match(h.store.status().text, /实时 · 最后已知 \d\d:\d\d:\d\d/, h.store.status().text);
   // 反例：整表替换 ≠ 并集。快照里没有的键必须回到空占位（已被网关清零的读数不许复活）
@@ -911,7 +913,7 @@ test("快照是权威投影：指标整表替换、事件流按四类重建、�
   h.dispose();
 });
 
-test("四类上屏、非四类只进指标不进流；礼物按阈值收口（REQ-10 / REQ-11）", () => {
+test("五类上屏、非五类只进指标不进流；礼物按阈值收口（REQ-10 / REQ-11 / DEC-96 甲）", () => {
   const h = wired();
   const sock = h.transport.sockets[0];
   sock.open();
@@ -922,20 +924,20 @@ test("四类上屏、非四类只进指标不进流；礼物按阈值收口（RE
     type: "event.sc",
     payload: { actor: actor(), amount: 3000, text: "Super Chat 正文" },
   });
-  sock.push({ type: "chat.raw", payload: { actor: actor(), text: "普通弹幕", origin: "open" } });
+  sock.push({ type: "chat.raw", payload: { actor: actor(), text: "弹幕正文", origin: "open" } });
   sock.push({ type: "event.gift", payload: giftEvent(100, 1) });
   const kinds = h.store.feed().map((r) => r.kind);
   assert.deepEqual(
     kinds,
-    ["follow", "guard", "pin"],
-    "四类之外的进了上屏流，或未达标礼物进了上屏流",
+    ["follow", "guard", "pin", "chat"],
+    "五类之外的进了上屏流，或未达标礼物进了上屏流",
   );
   assert.equal(h.store.metrics().superChatCount, 1, "SC 要计进指标（本机与上屏的差别只在流）");
   assert.equal(h.store.metrics().followCount, 1);
   assert.equal(h.store.counters().events, 6, "被筛掉的事件也应计入「看过」");
-  assert.equal(h.store.counters().feedApplied, 3);
+  assert.equal(h.store.counters().feedApplied, 4);
   assert.equal(h.root.feedNode.innerHTML.includes("Super Chat 正文"), false);
-  assert.equal(h.root.feedNode.innerHTML.includes("普通弹幕"), false);
+  assert.equal(h.root.feedNode.innerHTML.includes("弹幕正文"), true, "弹幕档没滚进上屏窗口");
   // 阈值改档（注入，不是写死）：同一帧在另一档下就该上屏
   const strict = storeMod.createStore({ now: h.clock.now, giftCoin: null });
   strict.applyEnvelope(env("event.gift", { ...giftEvent(9999, 1) }));

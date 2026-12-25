@@ -102,6 +102,22 @@ type Options struct {
 	API InboundAPI
 	// Capacity 是环形缓冲容量；0 ⇒ HubRingCapacity，且不低于 ringCapacityFloor（=20）。
 	Capacity int
+	// OverlayTextBlocked 是不上屏名单的判定谓词（REQ-17 / DEC-96 §10.2 E0）：命中即整条事件
+	// 不投给 view=="overlay" 的连接、也不进给 overlay 连接的快照事件窗口。**本包不得 import
+	// runtimecfg**（§1.2 禁边），因此名单留在传输层、这里只接一个函数。nil ⇒ 名单未接线，
+	// 行为与修复前逐字节同形（一律投递）——这不是降级开关，而是夹具缺省。
+	OverlayTextBlocked func(sub OverlaySubject) bool
+}
+
+// OverlaySubject 是一条事件里能被名单命中的那几个面（DEC-96 E0 的注入形制）。
+// 之所以带 ID：REQ-17 说的是「用户标识或关键词」，只给正文就等于悄悄把名单当关键词表实现。
+type OverlaySubject struct {
+	Type     string
+	Text     string
+	OpenID   string
+	Nickname string
+	UID      float64
+	HasUID   bool
 }
 
 // Hub 是连接总线。
@@ -484,8 +500,16 @@ func (h *Hub) rememberLocked(ts float64, envelope *contract.Object) *RingEntry {
 func (h *Hub) fanoutLocked(entry *RingEntry) {
 	typeName := entry.Envelope.Get("type").StringOr("")
 	h.counters.noteEvent(typeName)
+	// 名单命中只在「投给观众可见层」这一条路上扣；本机层与 ops 面照旧收得到（REQ-17「仍在本机层可见」）。
+	pruned := h.overlayPrunedLocked(entry)
+	if pruned {
+		h.counters.OverlaySuppressed += 1
+	}
 	for _, client := range h.snapshotClientsLocked() {
 		if client.Closed() {
+			continue
+		}
+		if pruned && client.View() == "overlay" {
 			continue
 		}
 		seq := client.nextSeq()
@@ -507,25 +531,68 @@ func (h *Hub) fanoutLocked(entry *RingEntry) {
 	}
 }
 
+// overlayPrunedLocked 是名单判定的唯一落点（不计数，供 fanout 与快照两条路复用）：
+// 谓词未接线、控制类条目、无正文且无发信人可比对时一律返回 false。
+// 计数由调用方负责——同一条事件在快照里被重放多次不该重复计数。
+func (h *Hub) overlayPrunedLocked(entry *RingEntry) bool {
+	if h.opts.OverlayTextBlocked == nil || entry == nil || entry.Event == nil {
+		return false
+	}
+	ev := entry.Event
+	sub := OverlaySubject{Type: ev.Get("t").StringOr("")}
+	if v := ev.Get("text"); v.IsString() {
+		sub.Text = v.Str
+	}
+	if actor := contract.EventActor(ev); actor != nil {
+		if v := actor.Get("openId"); v.IsString() {
+			sub.OpenID = v.Str
+		}
+		if v := actor.Get("nickname"); v.IsString() {
+			sub.Nickname = v.Str
+		}
+		if v := actor.Get("uid"); v.IsFiniteNumber() {
+			sub.UID, sub.HasUID = v.Num, true
+		}
+	}
+	return h.opts.OverlayTextBlocked(sub)
+}
+
 // SnapshotPayloadFor 造 session.snapshot 的载荷（键序 = 契约：
 // seq / metrics / events / config / link / session{busSeq,buffered,window,endedTs}）。
 // `seq` 由调用方给出：它就是快照 envelope 自己的连接内序号。
 //
 // 网关侧扩展：契约里的 session.snapshot 没有 config / link / session 三项（已登记为缺口），
 // 只允许本机层消费（DEC-35 / AC-A-52）。
+//
+// TS 形制里 clientID 在函数体内未被使用；Go 侧改用它查该连接的视图声明（DEC-96 §10.2 E0）——
+// 名单命中的事件不得从「重连补发的快照」这条旁路回到观众可见层，因此事件窗口按连接裁剪。
 func (h *Hub) SnapshotPayloadFor(clientID int, seq int) *contract.Object {
-	_ = clientID // TS 形制：该参数在函数体内未被使用
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.snapshotPayloadLocked(seq)
+	return h.snapshotPayloadLocked(seq, h.overlayViewLocked(clientID))
 }
 
-func (h *Hub) snapshotPayloadLocked(seq int) *contract.Object {
+// overlayViewLocked 报告某条连接自报的视图是否观众可见层。未声明 / 已移除 ⇒ false
+// （与投递侧同口径：扣下只针对明确声明了 overlay 的连接）。
+func (h *Hub) overlayViewLocked(clientID int) bool {
+	for _, client := range h.snapshotClientsLocked() {
+		if client.ID == clientID {
+			return client.View() == "overlay"
+		}
+	}
+	return false
+}
+
+func (h *Hub) snapshotPayloadLocked(seq int, forOverlay bool) *contract.Object {
 	view := h.effectiveViewLocked()
 	window := h.windowLocked(view)
 	list := []*contract.Value{}
 	for _, entry := range tailSlice(h.ring, window.start) {
 		if entry.Event == nil {
+			continue
+		}
+		// 重放路径只裁剪不计数（否则每次握手都会把历史命中数往上抬）。
+		if forOverlay && h.overlayPrunedLocked(entry) {
 			continue
 		}
 		list = append(list, contract.ObjectValue(entry.Event))

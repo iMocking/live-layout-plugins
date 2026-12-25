@@ -81,9 +81,9 @@ export interface StatusView {
 export interface StoreCounters {
   /** 被消费的快照数（重连对齐的证据） */
   snapshots: number;
-  /** 被消费的事件帧数（含被四类判定筛掉的：它们仍算「看过」） */
+  /** 被消费的事件帧数（含被五类判定筛掉的：它们仍算「看过」） */
   events: number;
-  /** 进入事件流窗口的条目数（四类 + 阈值达标） */
+  /** 进入事件流窗口的条目数（五类 + 阈值达标） */
   feedApplied: number;
   /** 链路状态帧数 */
   linkStatus: number;
@@ -257,7 +257,7 @@ export function createStore(opts: StoreOptions = {}): LinkStore {
         ? { seconds, atTs: now() }
         : null;
     seq = core.seq ?? 0;
-    // 历史事件按序重建窗口：与实时帧同一个构造函数，所以四类判定与阈值只有一处口径。
+    // 历史事件按序重建窗口：与实时帧同一个构造函数，所以五类判定与阈值只有一处口径。
     // 序号在循环里推进，实时帧才不会再用到快照已经用过的号（DOM 稳定键要唯一）。
     const rebuilt: FeedEntry[] = [];
     for (const event of core.events) {
