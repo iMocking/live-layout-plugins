@@ -1,4 +1,4 @@
-// Package logging 是结构化日志（对应 apps/gateway/src/logging.ts，T-1.2 / DEC-26 / REQ-34 / AC-A-28）。
+// Package logging 是结构化日志（承接退役前的 apps/gateway/src/logging.ts，T-1.2 / DEC-26 / REQ-34 / AC-A-28）。
 //
 // 一行一条 JSON（NDJSON）：业务字段**先铺**、固定键（level / ts / layer / msg）后写，
 // 于是字段名撞车时调用方覆盖不了那四枚。

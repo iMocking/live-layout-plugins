@@ -1,4 +1,4 @@
-// 每连接状态（对应 apps/gateway/src/hub.ts 的 `HubClient` 接口与 server.ts 的
+// 每连接状态（承接退役前的 apps/gateway/src/hub.ts 的 `HubClient` 接口与 server.ts 的
 // `makeHubClient` 闭包）
 //
 // 形状差异（有意，且规格 §1.2 禁边 3 要求）：TS 把 `send` / `close` 挂在连接对象上，

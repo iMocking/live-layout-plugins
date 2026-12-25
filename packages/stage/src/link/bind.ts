@@ -28,7 +28,7 @@ import type { FeedEntry } from "../feed/feed.ts";
 import type { LinkStore, StatusView } from "../link/store.ts";
 
 /**
- * 写法层实际触碰的锚点。字面量集中在这里，`apps/live/test/link.test.mjs` 拿它们去 hud 的
+ * 写法层实际触碰的锚点。字面量集中在这里，`packages/stage/test/link.test.mjs` 拿它们去 hud 的
  * 渲染结果里数命中：锚点漂移 = 接线接的是空容器，那条用例必须响（而不是静默什么都不画）。
  */
 export const BIND_ANCHORS = Object.freeze({

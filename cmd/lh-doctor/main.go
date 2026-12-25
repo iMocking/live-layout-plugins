@@ -1,4 +1,4 @@
-// Package main 是 `lh-doctor`：本机运行环境自检（对应 scripts/doctor.mjs，docs-04 P-1）。
+// Package main 是 `lh-doctor`：本机运行环境自检（承接退役前的 scripts/doctor.mjs，DEC-89 已删；docs-04 P-1）。
 //
 // 旗标面是空的（§9.2：`lh-doctor` 无旗标）——任何参数都被拒并退 2，这条判据落进契约件的
 // `launchers.doctorFlags: []`，两侧各跑一遍。

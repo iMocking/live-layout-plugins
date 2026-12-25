@@ -10,8 +10,9 @@ const base = process.env.OVERLAY_BASE ?? "/";
 /**
  * 网关端点注入位（第三棒裁决：由 vite 写注入位，运行时代码不写死端口）。
  * `transformIndexHtml` 同一条钩子覆盖 dev 响应与 build 产物，所以两条路拿到的是**同一形制**的
- * 一行 `<script>`；值随**当时的构建环境** `LH_GATEWAY_PORT`，端口本身取自 packages/shared/ports.ts。
- * 覆盖通道只在 dev 侧自动接上：`--gateway-port` 由 scripts/dev.mjs 转成该环境变量，而
+ * 一行 `<script>`；值随**当时的构建环境** `LH_GATEWAY_PORT`，端口本身取自 packages/shared/src/ports.ts。
+ * 覆盖通道只在 dev 侧自动接上：`--gateway-port` 由 Go 启动器 `cmd/lh-dev` 转成该环境变量（键名单源
+ * `internal/contract.GatewayPortEnv`），而
  * `npm run build:live` 不带它——静态托管要指向别的端口，得在构建时显式给 env，否则注入的是默认值
  * （两侧通道是否分叉由 packages/stage/test/gateway-inject.test.mjs 按现状锁住；形制与优先级见
  *  packages/stage/src/vite/gateway-inject.ts）。

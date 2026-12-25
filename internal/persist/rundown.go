@@ -1,4 +1,4 @@
-// 当日计划（rundown）的读盘 / 校验 / 整表替换（对应 apps/gateway/src/persist.ts 的 rundown 段）
+// 当日计划（rundown）的读盘 / 校验 / 整表替换（承接退役前的 apps/gateway/src/persist.ts 的 rundown 段）
 package persist
 
 import (

@@ -1,4 +1,4 @@
-// 环回绑定闸门（对应 apps/gateway/src/loopback.ts，T-1.2 / DEC-18 / DEC-26 / REQ-21 / REQ-30 / AC-A-23）
+// 环回绑定闸门（承接退役前的 apps/gateway/src/loopback.ts，T-1.2 / DEC-18 / DEC-26 / REQ-21 / REQ-30 / AC-A-23）
 //
 // 两道**本机准入**，同一口径的两个面：
 //   - 地址面：EvaluateBind / StatusAllowed —— 谁能连上来（只允许环回）；

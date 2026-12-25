@@ -1,7 +1,7 @@
 // Package main 是 `lh-dev`：一键起「网关 + live / console 两枚 vite dev server」并打照抄区；
 // `--only <live|console>` 收成单端（根 `package.json` 的 dev:live / dev:console 两枚键）。
 //
-// 对应 scripts/dev.mjs（规格 §9.2 / §9.5 / §9.6）。三件事决定它的形制：
+// 承接退役前的 scripts/dev.mjs（DEC-89 的 switch-4 已删；规格 §9.2 / §9.5 / §9.6）。三件事决定它的形制：
 //  1. **旗标与消息是契约**：拒收清单与文案落进 `contract/gateway-v1.json` 的 rejections 族，
 //     两侧跑同一批向量（§6.3）。增删旗标必须同批改 `internal/launch` 的旗标表、
 //     `scripts/lib/dev.mjs`、生成器里的向量与「可用：…」那一串——漏一侧就是两侧读数分叉。

@@ -1,4 +1,4 @@
-// Package main 是 `lh-stop`：按 dev 账本收尾并复测端口释放（对应 scripts/stop.mjs）。
+// Package main 是 `lh-stop`：按 dev 账本收尾并复测端口释放（承接退役前的 scripts/stop.mjs，DEC-89 已删）。
 //
 // 两条纪律从 JS 侧原样搬过来，都是有意为之：
 //  1. **只按账本动手**。账本里没有的 PID，即使占着端口也不杀——只报「谁占着 + 怎么释放」。

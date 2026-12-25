@@ -1,4 +1,4 @@
-// Package persist 是本机层的写盘通道（对应 apps/gateway/src/persist.ts，逐字复刻）
+// Package persist 是本机层的写盘通道（承接退役前的 apps/gateway/src/persist.ts，逐字复刻）
 //
 // 网关此前**只有读盘**（`paths.ts` 的 `readJsonFile`、`runtime-config.ts` 的 `loadFilterList`），
 // `config.apply` 只改运行期有效值。本包是第一条写通道，因此把 T-2b.2 的四条纪律一次性立住：

@@ -1,5 +1,5 @@
 // Package runtimecfg 是运行期生效值、热改补丁校验/合并、生效值投影，
-// 以及配置 + 密钥的装载三态（对应 apps/gateway/src/runtime-config.ts 与 apps/gateway/src/bootstrap.ts）。
+// 以及配置 + 密钥的装载三态（承接退役前的 apps/gateway/src/runtime-config.ts 与 bootstrap.ts，DEC-89 已删）。
 //
 // 分层（规格 §1.2）：本包只允许 import contract / paths / redact，且不得被 contract、paths 反向引用。
 //
@@ -31,7 +31,7 @@ type EnhancerSwitches struct {
 	AckRisk bool
 }
 
-// Effective 是运行期生效值，字段与 apps/gateway/src/runtime-config.ts 的 EffectiveRuntime 一一对应。
+// Effective 是运行期生效值，字段与退役前的 apps/gateway/src/runtime-config.ts 的 EffectiveRuntime 一一对应。
 //
 // 它是**扁平**的（volume / audioEnabled / giftCoin…），而补丁用契约的分段形状（audio.volume /
 // thresholds.giftCoin），两者之间唯一的映射是 leafTargets。

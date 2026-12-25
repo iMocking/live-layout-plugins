@@ -2,10 +2,10 @@
  * T-2.2 / T-2.3 · 本机层面板的 DOM 底座 —— 最小 DOM 形状、文本转义、时刻格式化、顶栏计数 chip
  *
  * 三件事决定了这一份单独存在，而不是顺手写进面板模块：
- *  1. **转义不复用上屏面**。`escapeText` 的原件在 `src/feed/feed.ts`，那是观众可见层的渲染模块；
- *     本机层的分区判据只放行令牌面（见 `apps/live/test/ops-entry.test.mjs` 那条「本机层不引用
+ *  1. **转义不复用上屏面**。`escapeText` 的原件在 `packages/stage/src/feed/feed.ts`，那是观众可见层的渲染模块；
+ *     本机层的分区判据只放行令牌面（见 `apps/console/test/ops-entry.test.mjs` 那条「本机层不引用
  *     观众可见层的渲染模块」），把上屏渲染模块整体拖进 ops 产物会让分区在产物层变糊。这里的副本
- *     与原件逐字相同，漂移由 `apps/live/test/ops-rundown.test.mjs` 的源文本对照钉住。
+ *     与原件逐字相同，漂移由 `apps/console/test/ops-rundown.test.mjs` 的源文本对照钉住。
  *  2. **DOM 形状写成最小接口**。面板要读写 `value` / `checked` / `hidden`，比 `link/bind.ts` 的
  *     `ElementLike` 宽一档；只声明真正被触碰到的成员，测试用假根驱动（本仓 DOM 判据跑在模块层，
  *     真浏览器读数另记在交付报告）。
@@ -16,7 +16,7 @@
  */
 import { EMPTY_VALUE_PLACEHOLDER } from "@soforge/live-layout-shared";
 
-/** 与 `src/feed/feed.ts` 的 `escapeText` 同一份规则（漂移锁见 apps/live/test/ops-rundown.test.mjs） */
+/** 与 `packages/stage/src/feed/feed.ts` 的 `escapeText` 同一份规则（漂移锁见 apps/console/test/ops-rundown.test.mjs） */
 export function escapeOpsText(value: string): string {
   return value
     .replace(/&/g, "&amp;")

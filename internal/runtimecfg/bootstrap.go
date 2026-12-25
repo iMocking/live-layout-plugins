@@ -1,4 +1,4 @@
-// 配置装载与「未配置」状态（对应 apps/gateway/src/bootstrap.ts，T-0.4 / REQ-27 / REQ-26 / DEC-1 / DEC-22）。
+// 配置装载与「未配置」状态（承接退役前的 apps/gateway/src/bootstrap.ts，T-0.4 / REQ-27 / REQ-26 / DEC-1 / DEC-22）。
 //
 // 关键行为：真实配置或密钥文件缺失时**返回状态对象**，不 panic、不调用 os.Exit。
 // M1 的 WS 服务与状态端点会复用这里的返回值，因此这里不能有任何副作用。

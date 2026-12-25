@@ -1,5 +1,5 @@
 // Package source 是数据源侧：种子随机、桩时间线、桩源、指标累加器与源注册表
-// （对应 apps/gateway/src/{rng,timeline,metrics-view,stub-source,sources}.ts）。
+// （承接退役前的 apps/gateway/src/{rng,timeline,metrics-view,stub-source,sources}.ts）。
 //
 // 确定性是这里的唯一硬要求（REQ-25 / AC-A-26）：同种子 → 逐条一致，换种子 → 内容不同。
 // 因此 rng 逐位复刻 JS 的 32 位无符号溢出语义（Math.imul / >>> 0 ↔ Go uint32），

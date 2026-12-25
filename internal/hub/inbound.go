@@ -1,4 +1,4 @@
-// 入站处理（对应 apps/gateway/src/hub.ts 的 handleInbound / admitWriteOrigin /
+// 入站处理（承接退役前的 apps/gateway/src/hub.ts 的 handleInbound / admitWriteOrigin /
 // pushRundownState / applyHello，REQ-24 / REQ-47 / AC-A-54 / DEC-51 / DEC-61～DEC-64）
 //
 // 三条贯穿全文件的判据：
@@ -483,7 +483,8 @@ func (h *Hub) admitWriteOriginLocked(client *Client, kind string) bool {
 		if client.HasOrigin {
 			shown = client.Origin
 		}
-		// 先脱敏再截断（顺序是有意的，反证见 test/gateway-redact.test.mjs）：Origin 是客户端
+		// 先脱敏再截断（顺序是有意的，反证见 `internal/hub/origin_test.go`；判据自退役前的
+		// test/gateway-redact.test.mjs 迁入，DEC-89 已删）：Origin 是客户端
 		// 自填的头，验收棒实测一枚凭据形态的头让 `findLeaks` 在 /status 的 detail 上报
 		// secret-key / high-entropy / room-id-shape 三类命中；而**先截后脱**会把高熵串切成
 		// 不足 28 位的残片，脱敏层与审计器双双认不出来，原值前缀却照样留在状态端点里。

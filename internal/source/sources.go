@@ -1,4 +1,4 @@
-// 数据源注册表（对应 apps/gateway/src/sources.ts，T-1.2 / T-3.1 / docs/02 §3.4 / REQ-20 / REQ-26 / DEC-7）
+// 数据源注册表（承接退役前的 apps/gateway/src/sources.ts，T-1.2 / T-3.1 / docs/02 §3.4 / REQ-20 / REQ-26 / DEC-7）
 //
 // 本批只有 stub 是真实现。open / enhancer 返回**占位源**：满足接口全部签名，
 // 但 available === false 且一发不出事件，于是「切到尚未交付的通道」表现为可读状态而不是崩溃。

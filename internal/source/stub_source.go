@@ -1,4 +1,4 @@
-// 桩数据源与调度器（对应 apps/gateway/src/stub-source.ts，T-1.1 / docs/02 §3.4、§4.3 / REQ-20 / REQ-25 / DEC-7）
+// 桩数据源与调度器（承接退役前的 apps/gateway/src/stub-source.ts，T-1.1 / docs/02 §3.4、§4.3 / REQ-20 / REQ-25 / DEC-7）
 //
 // 实现 Source 接口：把 BuildStubTimeline 的步骤按 atMs 排出去，事件走 onEvent（envelope），
 // 断链窗口走 onStatus（LinkStatus）。桩自己**不发 link.status** —— 那是链路层的消息。

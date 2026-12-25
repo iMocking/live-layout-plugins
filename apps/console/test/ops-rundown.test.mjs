@@ -10,7 +10,7 @@
  *    对同一份契约件对账（`internal/persist/pack_test.go`）。
  *  - **「清单文本在 overlay DOM 中出现次数为 0」**——三面同判：上屏源码面（`src/` 除 `src/ops/`）、
  *    上屏渲染结果（`compose.renderOverlay()`）、以及 index / probe 两枚产物页**实际装载的 chunk**。
- *    手法照抄 apps/live/test/ops-entry.test.mjs：每条负向断言前先断「同一谓词在本机层 ≥1 命中」，
+ *    手法照抄 apps/console/test/ops-entry.test.mjs：每条负向断言前先断「同一谓词在本机层 ≥1 命中」，
  *    否则「0 命中」只说明谓词什么都没抓（假绿）。
  *
  * `dist/` 在 .gitignore 里，所以产物面那条先断产物存在再断内容（缺产物报红，不静默绿）。

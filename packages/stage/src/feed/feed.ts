@@ -23,7 +23,7 @@ import {
 /**
  * 观众可见层的滚动窗口条数。与 `packages/shared/src/config.ts` 里 `feed.maxItems` 的示例值
  * 同数（那边是配置表、不可从浏览器入口取，DEC-35 也禁止上屏侧读快照的配置投影）；
- * 一致性由 `apps/live/test/feed.test.mjs` 现读配置表文本比对，改一处就会红。
+ * 一致性由 `packages/stage/test/feed.test.mjs` 现读配置表文本比对，改一处就会红。
  */
 export const FEED_WINDOW = 8;
 

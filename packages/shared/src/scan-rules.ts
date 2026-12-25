@@ -1,7 +1,7 @@
 /**
  * 仓库扫描规则（纯数据 + 纯函数）
  *
- * `npm run lint:repo` 与 `test/repo.test.mjs` 共用这一张表，让「零硬编码房间标识」
+ * `npm run lint:repo` 与 `test/repo-scan.test.mjs` 共用这一张表，让「零硬编码房间标识」
  * 「颜色单一来源」「无常驻循环动画」「无竖屏实现」「var 回落不许塞色值」
  * 「浏览器面无常驻定时器」这类**负向验收**有可执行断言
  * （REQ-1 / REQ-4 / REQ-7 / REQ-8 / AC-A-01 / AC-A-08 / AC-A-09）。

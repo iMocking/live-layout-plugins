@@ -6,8 +6,7 @@
  * 换平台或换落点时必然漏一处。所以本模块是**唯一**持有者，`scripts/build-go.mjs`（三条命令的
  * 唯一入口）与 `scripts/lib/contract-pack.mjs`（契约件的 `launchers` 族）都从这里取。
  *
- * 「缺工具链」必须给**下一步**而不是只把 `go: command not found` 抛给用户（与 `scripts/dev.mjs`
- * 里 `loadShared()` 失败那写法同形制）：这三条命令是 `npm run build` / `typecheck` / `test` 的一环，
+ * 「缺工具链」必须给**下一步**而不是只把 `go: command not found` 抛给用户（与原 `scripts/dev.mjs`（已随 DEC-89 删除）里 `loadShared()` 失败那写法同形制）：这三条命令是 `npm run build` / `typecheck` / `test` 的一环，
  * 报「命令不存在」等于把一个可自解的环境问题说成代码问题。
  */
 import { spawnSync } from "node:child_process";

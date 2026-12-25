@@ -6,7 +6,7 @@ import { vendorChunks } from "@soforge/live-layout-stage/vite/vendor-chunks.ts";
 
 /**
  * 网关端点注入位：与 live 的 vite.config.ts 同形（hook 返回字符串、锚 `<head>` 独立一行）。
- * 端口本身取自 packages/shared/ports.ts；覆盖通道与优先级由 stage 的 gateway-inject.test 锁住。
+ * 端口本身取自 packages/shared/src/ports.ts；覆盖通道与优先级由 stage 的 gateway-inject.test 锁住。
  */
 const gateway = gatewayInjection(process.env);
 const HEAD_ANCHOR = "<head>";

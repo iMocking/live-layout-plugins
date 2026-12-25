@@ -1,4 +1,4 @@
-// 桩时间线（对应 apps/gateway/src/timeline.ts，docs/02 §4.3 / T-1.1 / REQ-25 / REQ-10 / REQ-11 / DEC-7）
+// 桩时间线（承接退役前的 apps/gateway/src/timeline.ts，docs/02 §4.3 / T-1.1 / REQ-25 / REQ-10 / REQ-11 / DEC-7）
 //
 // **纯函数**：给定 (seed, giftCoin) 就得到完全确定的步骤数组。时钟、调度、socket 都不在这里。
 //

@@ -1,4 +1,4 @@
-// 网关装配层（对应 apps/gateway/src/server.ts 的 startGateway，T-1.2 / §4.1 / §4.2）
+// 网关装配层（承接退役前的 apps/gateway/src/server.ts 的 startGateway，T-1.2 / §4.1 / §4.2）
 //
 // 本包是「唯一碰 net/http 的地方」（规格 §1.2 禁边 3 的正面对：hub 只吃注入的 Sender）。
 // 三条从 TS 原样搬过来的不变量：
@@ -1024,7 +1024,8 @@ func (a inboundAPI) SaveStorage(payload *contract.Value) *contract.Object {
 
 // StatusPayload 是 /status 的载荷（§4.1.3 的十六段键序，逐键手写而不是反射拼）。
 // bind 段的 wsUrl **不带** `/ws`，而 Bound() 给的 wsUrl 带 —— 这处不对称是现盘事实：
-// 状态端点与横幅各有出口，TS 由 test/gateway-server.test.mjs 的同源断言锁着。
+// 状态端点与横幅各有出口，二者的地址关系由本包 server_test.go 的同源断言锁着
+// （该断言自退役前的 test/gateway-server.test.mjs 迁入，DEC-89 已删）。
 func (s *Server) StatusPayload() *contract.Object {
 	src := s.currentSource()
 	// 现读磁盘，不留投影（DEC-51）：读失败 / 形状不对一律退化为空文档，绝不抛

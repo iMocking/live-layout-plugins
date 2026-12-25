@@ -1,4 +1,4 @@
-// Package redact 是日志与状态脱敏（对应 apps/gateway/src/redact.ts，T-1.2 / DEC-26 / REQ-34 / REQ-21）。
+// Package redact 是日志与状态脱敏（承接退役前的 apps/gateway/src/redact.ts，T-1.2 / DEC-26 / REQ-34 / REQ-21）。
 //
 // 两层：
 //  1. 按键名脱敏（结构化字段）：字段名长得像凭据就把值换成掩码，不看内容。

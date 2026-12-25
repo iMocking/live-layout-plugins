@@ -1,4 +1,4 @@
-// 计数器与状态端点投影（对应 apps/gateway/src/hub.ts 的 HubCounters / zeroCounters /
+// 计数器与状态端点投影（承接退役前的 apps/gateway/src/hub.ts 的 HubCounters / zeroCounters /
 // stats / clientSummaries）
 //
 // **键序即契约**：`/status` 的 hub 块直接内嵌 `stats()`，而 `stats().counters` 是

@@ -17,7 +17,7 @@
  * 落点、入口名单、缺工具链时说什么，三件事都只在 `scripts/lib/go.mjs` 里各存在一次。
  *
  * 缺 Go 工具链时判红而不是跳过（规格 §6.4 甲的代价项，写在话术里而不是静默）：本脚本必须给出
- * 「下一步」，与 `scripts/dev.mjs` 里 `loadShared()` 失败那句同形制——报 `go: command not found`
+ * 「下一步」，与原 `scripts/dev.mjs`（已随 DEC-89 的 switch-4 删除）里 `loadShared()` 失败那句同形制——报 `go: command not found`
  * 等于把一个可自解的环境问题说成代码问题。
  */
 import { cpSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";

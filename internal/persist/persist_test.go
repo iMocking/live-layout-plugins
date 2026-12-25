@@ -1,7 +1,7 @@
 // internal/persist 的 Go 侧原生测试。
 //
-// 判据来自两处现读：`apps/gateway/src/persist.ts` 的逐字文案 + 用 `node` 跑
-// `dist/gateway/persist.js` 抓到的同输入读数（副本名、落盘文本、拒因码与 detail 全表）。
+// 判据出处属历史而非现读：`apps/gateway/src/persist.ts` 的逐字文案 + 当时用 `node` 跑
+// `dist/gateway/persist.js` 抓到的同输入读数（那两处取证面已随 DEC-89 删除，本文件自此是冻结的回归锁）。
 // 夹具一律 `t.TempDir()` + `filepath.Join` 现场造，源码里不出现任何真实路径 / 房间号形态字面量。
 package persist
 

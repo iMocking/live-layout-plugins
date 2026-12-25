@@ -1,5 +1,5 @@
 /**
- * `@soforge/live-layout-shared/server` —— 本机 Node 侧入口（apps/gateway 专用）
+ * `@soforge/live-layout-shared/server` —— 本机 Node 侧入口（`scripts/` 与 `test/` 用；原 `apps/gateway` 已随 DEC-89 删除）
  *
  * 为什么要有这个入口而不是全用 `@soforge/live-layout-shared`：配置校验器与密钥引用机制
  * （`config.ts` / `secrets.ts`）的字段说明里必然要写「身份码」「access_secret」

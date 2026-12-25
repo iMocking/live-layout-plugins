@@ -1,8 +1,8 @@
 /**
  * 令牌 → CSS 自定义属性（唯一生成路径）
  *
- * overlay 侧的 `apps/live/src/tokens/tokens.css` 是**生成物**，本函数是唯一来源。
- * `apps/live/test` 会断言：文件内容与本函数输出逐字节一致（漂移即失败），
+ * 上屏侧的 `packages/stage/src/tokens/tokens.css` 是**生成物**，本函数是唯一来源。
+ * `npm run gen:check`（`scripts/generate.mjs` 的派生文件表）断言文件内容与本函数输出逐字节一致（漂移即失败），
  * 且除该文件外 overlay 侧不再出现任何色值字面量 —— 于是「改一处主色令牌」不需要第二处同步。
  *
  * 本模块是纯函数：不碰文件系统、不碰浏览器 API（docs/02 §2 对 shared 的约束）。

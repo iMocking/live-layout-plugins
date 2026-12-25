@@ -11,7 +11,8 @@
  *    并让 `scripts/lint.mjs` 扫到自己被序列化进产物的规则定义（自污染）。
  *
  * 因此这些模块从这里移出，改由两个专用入口导出（同一份源码，不做第二份）：
- *   `@soforge/live-layout-shared/server` → apps/gateway（Node：本入口 + config + secrets）
+ *   `@soforge/live-layout-shared/server` → `scripts/` 与 `test/` 的 Node 面（本入口 + config + secrets；
+ *    Go 网关不 import 本包，经契约件 `contract/gateway-v1.json` 取同一批常量，原 `apps/gateway` 已随 DEC-89 删除）
  *   `@soforge/live-layout-shared/dev`    → scripts/ 与 test/（仓库扫描规则表）
  */
 export * from "./common.js";

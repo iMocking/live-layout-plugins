@@ -1,4 +1,4 @@
-// 网关侧指标累加器（对应 apps/gateway/src/metrics-view.ts，T-1.1 / T-1.2 / REQ-9 / REQ-11 / REQ-14）
+// 网关侧指标累加器（承接退役前的 apps/gateway/src/metrics-view.ts，T-1.1 / T-1.2 / REQ-9 / REQ-11 / REQ-14）
 //
 // contract.ApplyEventToMetrics 覆盖了点赞、上舰、新关注、Super Chat、翻牌文本，
 // 但**不覆盖** giftQualifiedCount（需要阈值）与 liveDuration（需要时钟）——

@@ -1,4 +1,4 @@
-// 广播中枢（对应 apps/gateway/src/hub.ts，T-1.2 / docs/02 §3.1、DEC-18、DEC-21 /
+// 广播中枢（承接退役前的 apps/gateway/src/hub.ts，T-1.2 / docs/02 §3.1、DEC-18、DEC-21 /
 // REQ-12 / REQ-24 / REQ-25 / REQ-47 / DEC-51 / DEC-61～DEC-64）
 //
 // 职责边界（逐条随 TS 文件头搬过来，判据都在 internal/hub 的这一侧）：
