@@ -110,9 +110,11 @@ export interface StorageView {
 /**
  * `secrets.state` 的投影（DEC-95 卡 A / DEC-96 C1）：**只装三态脱敏读数，原值根本不进这一层**。
  *
- * 载荷形制由 `packages/shared/src/events.ts` 的 `SecretsStatePayload` 钉住：`room` / `sessdata`
- * 取值是 `missing | placeholder | set(len=N)`（`maskSecret` 同形制），`idRef` / `sessdataRef`
- * 是网关生效配置给出的**键名**（不是键的值）。这里刻意不校验、不解释、不拼接任何原文，
+ * 载荷形制由 `packages/shared/src/events.ts` 的 `SecretsStatePayload` 钉住：`room` / `sessdata` /
+ * `accessKey` / `accessSecret` / `authCode` 取值是 `missing | placeholder | set(len=N)`
+ * （`maskSecret` 同形制），`appId` 只有三态（它是数字，见 `SecretsView.appId`），
+ * `idRef` / `sessdataRef` / `credentialRef` 是网关给出的**键名或条目名**（不是键的值）。
+ * 这里刻意不校验、不解释、不拼接任何原文，
  * 也不把它并进事件缓冲——收帧侧一旦留了第二个形制，脱敏面就要在两处守。
  */
 export interface SecretsView {
@@ -123,6 +125,20 @@ export interface SecretsView {
   /** 三态读数（形制外原样留着，由面板按「读不出」处理，不回显、不夹回三档之一） */
   room: string;
   sessdata: string;
+  /**
+   * 官方通道凭据的**条目名**（`secrets.credentials.<credentialRef>`）。它不是秘密——运营要靠它
+   * 核对「界面写的到底是哪条凭据 / 手填 appId 的那一条是不是同一句」，因此原样外显。
+   */
+  credentialRef: string;
+  /** 同 `room` / `sessdata` 的三态读数，落在 `credentials.<ref>` 的对应键上 */
+  accessKey: string;
+  accessSecret: string;
+  authCode: string;
+  /**
+   * app_id 只有三态、**没有** `set(len=N)`：它是数字，而 `maskSecret` 对非字符串恒念 placeholder，
+   * 拿它报 app_id 会把「填对了」显示成「没填」（Go 侧 `transport.parseAppID` 自判）。
+   */
+  appId: string;
   /** true = 值已在盘上但本进程还没用上（要重启网关）；区别于失败 */
   reloadRequired: boolean;
   /** 仅本次 secrets.set 被拒时出现 */
@@ -488,6 +504,13 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
           sessdataRef: textOrEmpty(payload["sessdataRef"]),
           room: textOrEmpty(payload["room"]),
           sessdata: textOrEmpty(payload["sessdata"]),
+          // 官方通道四条腿同一条凭据：条目名原样投影，三态读数按 maskSecret 形制投影，
+          // appId 只出三态。缺键一律落空串（面板按「读不出」处理，不夹回某一档）。
+          credentialRef: textOrEmpty(payload["credentialRef"]),
+          accessKey: textOrEmpty(payload["accessKey"]),
+          accessSecret: textOrEmpty(payload["accessSecret"]),
+          authCode: textOrEmpty(payload["authCode"]),
+          appId: textOrEmpty(payload["appId"]),
           reloadRequired: payload["reloadRequired"] === true,
           ...(typeof reason === "string" && reason !== "" ? { reasonCode: reason } : {}),
           ...(issues.length > 0 ? { issues } : {}),

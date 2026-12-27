@@ -12,6 +12,17 @@ export interface CredentialEntry {
   accessSecret?: string;
   /** 非官方增强链路的观众态 cookie（DEC-95 §2.2 的落点，与 accessKey 同层） */
   sessdata?: string;
+  /**
+   * 开放平台项目 ID（REQ-26）。两种形制都收：YAML 裸标量（number）与带引号的数字串——
+   * 只认一种会让人被自己多加的引号判成「没填」。判据在 Go 侧 `transport.parseAppID`。
+   */
+  appId?: string | number;
+  /**
+   * 主播身份码（官方通道 start 的入参）。2026-12-27 现网复核：**长期有效直到在后台手动重置**，
+   * 旧记载「约 5 分钟有效」已作废。
+   * 与 `codes.<codeRef>`（SESSDATA）**不同格**：两通道各自一格才不会互相覆盖（DEC-100 的落点更正）。
+   */
+  authCode?: string;
 }
 
 export interface DatabaseEntry {

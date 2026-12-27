@@ -62,6 +62,12 @@ const ROOM_SAMPLE = ["1234", "5678"].join("");
 const SESSDATA_SAMPLE = ["sessdata", "abcdef", "0123", "4567"].join("-");
 /** 原文的首段：抓「只截断留了一部分」这类残留 */
 const SESSDATA_HEAD = ["sessdata", "abcdef"].join("-");
+/**
+ * 主播身份码夹具（官方通道 start 的入参，现网形制是 32 位十六进制串）。
+ * 同样分段拼：`secret-shaped-literal` 门按形制扫真值串，写成整串会被当成仓内出现真凭据。
+ */
+const AUTHCODE_SAMPLE = ["0123", "4567", "89ab", "cdef"].join("");
+const AUTHCODE_HEAD = ["0123", "4567"].join("");
 
 /* ------------------------------------------------------------------ *
  * 假根（与 ops-sources.test.mjs 同一份最小 DOM）
@@ -185,6 +191,12 @@ function credPayload(over = {}) {
     sessdataRef: "host",
     room: `set(len=${ROOM_SAMPLE.length})`,
     sessdata: "missing",
+    // 官方通道那四条腿（secrets.set 只写 authCode，另三枚由本机文件手填）
+    credentialRef: "default",
+    accessKey: "set(len=32)",
+    accessSecret: "set(len=32)",
+    authCode: "missing",
+    appId: "present",
     reloadRequired: true,
     ...over,
   };
@@ -286,7 +298,7 @@ test("提交：只填房间号 → 一帧 secrets.set，载荷逐字 {room}（�
   assert.notEqual(JSON.stringify(h.sent[0].payload), JSON.stringify({ roomId: ROOM_SAMPLE }));
 });
 
-test("提交：只填 SESSDATA → 载荷只有 sessdata；两格都填 → 键序固定 room 在前", () => {
+test("提交：只填 SESSDATA → 载荷只有 sessdata；多格都填 → 键序固定 room → sessdata → authCode", () => {
   const h = harness();
   h.send({ sessdata: SESSDATA_SAMPLE });
   assert.equal(h.sent.length, 1);
@@ -296,6 +308,20 @@ test("提交：只填 SESSDATA → 载荷只有 sessdata；两格都填 → 键�
   h.send({ room: ROOM_SAMPLE, sessdata: SESSDATA_SAMPLE });
   assert.equal(h.sent.length, 2);
   assert.deepEqual(Object.keys(h.sent[1].payload), [CRED_FIELDS.room, CRED_FIELDS.sessdata]);
+
+  // 只填身份码：官方通道续命的那条路不能顺带把房号或 SESSDATA 写空
+  h.send({ authCode: AUTHCODE_SAMPLE });
+  assert.equal(h.sent.length, 3);
+  assert.deepEqual(Object.keys(h.sent[2].payload), [CRED_FIELDS.authCode]);
+  assert.equal(h.sent[2].payload.authCode, AUTHCODE_SAMPLE, "身份码被改了形制才发出去");
+
+  h.send({ room: ROOM_SAMPLE, sessdata: SESSDATA_SAMPLE, authCode: AUTHCODE_SAMPLE });
+  assert.equal(h.sent.length, 4);
+  assert.deepEqual(Object.keys(h.sent[3].payload), [
+    CRED_FIELDS.room,
+    CRED_FIELDS.sessdata,
+    CRED_FIELDS.authCode,
+  ]);
 });
 
 test("提交：房间号两侧空白不算内容，夹到纯数字再发（粘贴带空格是常态）", () => {
@@ -304,11 +330,11 @@ test("提交：房间号两侧空白不算内容，夹到纯数字再发（粘�
   assert.equal(h.sent[0].payload.room, ROOM_SAMPLE, "输入里的空白被原样写进了配置文件");
 });
 
-test("空着 = 不改这一项：两格都空时不发帧，并把这句话写在读数里", () => {
+test("空着 = 不改这一项：三格都空时不发帧，并把这句话写在读数里", () => {
   const h = harness();
   h.send({});
   assert.deepEqual(h.sent, [], "空提交也发了帧（等于让网关去清一个没人要求清的项）");
-  assert.match(h.read("src-cred").innerHTML, /两格都空着/);
+  assert.match(h.read("src-cred").innerHTML, /三格都空着/);
   assert.equal(h.chip().textContent, "未提交", "没发出去的提交被数进了发帧计数");
 });
 
@@ -318,9 +344,10 @@ test("空着 = 不改这一项：两格都空时不发帧，并把这句话写�
 
 test("提交后控件立即清空；清空后再按一次不会把上一轮的值再发一遍", () => {
   const h = harness();
-  h.send({ room: ROOM_SAMPLE, sessdata: SESSDATA_SAMPLE });
+  h.send({ room: ROOM_SAMPLE, sessdata: SESSDATA_SAMPLE, authCode: AUTHCODE_SAMPLE });
   assert.equal(h.cred(CRED_FIELDS.room).value, "", "房间号留在控件里（会进浏览器的表单历史）");
   assert.equal(h.cred(CRED_FIELDS.sessdata).value, "", "SESSDATA 留在控件里");
+  assert.equal(h.cred(CRED_FIELDS.authCode).value, "", "身份码留在控件里（它会反复覆盖写）");
   h.send({});
   assert.equal(h.sent.length, 1, "面板另存了一份值，清空后还能把旧值发出去");
   assert.equal(h.chip().textContent, "本机已发 1 次 secrets.set");
@@ -328,7 +355,7 @@ test("提交后控件立即清空；清空后再按一次不会把上一轮的�
 
 test("原文不落任何一处状态：内存态、面板状态、读数区 HTML 全为 0 命中（唯一持有者是那一帧）", () => {
   const h = harness();
-  h.send({ room: ROOM_SAMPLE, sessdata: SESSDATA_SAMPLE });
+  h.send({ room: ROOM_SAMPLE, sessdata: SESSDATA_SAMPLE, authCode: AUTHCODE_SAMPLE });
   assert.equal(h.sent.length, 1);
   assert.equal(
     stringsIn(h.sent).join("\n").includes(SESSDATA_SAMPLE),
@@ -343,6 +370,9 @@ test("原文不落任何一处状态：内存态、面板状态、读数区 HTML
   );
   assert.equal(rest.includes(SESSDATA_SAMPLE), false, "SESSDATA 原文活过了发帧那一瞬");
   assert.equal(rest.includes(SESSDATA_HEAD), false);
+  // 身份码与另两枚同档（凭据纪律）：漏在内存态或读数区就是「不进日志、不进外显」这条纪律破了
+  assert.equal(rest.includes(AUTHCODE_SAMPLE), false, "身份码原文活过了发帧那一瞬");
+  assert.equal(rest.includes(AUTHCODE_HEAD), false, "身份码原文截断后仍留在某一处状态里");
 });
 
 test("回执把原文当值送来（form 外载荷）时，读数区一个字都不回显", () => {
@@ -409,6 +439,31 @@ test("收帧：secrets.state 入内存态并计数，且不进事件缓冲（否
     { idRef: c.secrets().idRef, sessdataRef: c.secrets().sessdataRef, room: c.secrets().room },
     { idRef: "primary", sessdataRef: "host", room: "missing" },
   );
+  // 官方通道那五条腿同帧投影（条目名原样、四枚读数按三态），旧网关帧没有它们时一律空串
+  assert.deepEqual(
+    {
+      credentialRef: c.secrets().credentialRef,
+      accessKey: c.secrets().accessKey,
+      accessSecret: c.secrets().accessSecret,
+      authCode: c.secrets().authCode,
+      appId: c.secrets().appId,
+    },
+    {
+      credentialRef: "default",
+      accessKey: "set(len=32)",
+      accessSecret: "set(len=32)",
+      authCode: "missing",
+      // 载荷里 authCode 被 over 覆盖成了 missing，accessKey 保持夹具值
+      appId: "present",
+    },
+  );
+  c.applyEnvelope(env("secrets.state", { idRef: "primary", room: "set(len=8)" }));
+  const stale = c.secrets();
+  assert.deepEqual(
+    [stale.credentialRef, stale.accessKey, stale.accessSecret, stale.authCode, stale.appId],
+    ["", "", "", "", ""],
+    "旧回执的缺键被发明成了某个三态值（面板会把它念成「未填」）",
+  );
   // 回执只读不写：这一帧不该发任何上行帧
   // 坏载荷不炸：缺字段一律空串，非布尔 reloadRequired 当 false，非数组 issues 不发明清单
   c.applyEnvelope(env("secrets.state", { room: 5, issues: "nope" }));
@@ -453,15 +508,44 @@ test("回执三态各自念法，且回执没给引用名时点名「无从核�
   assert.match(renderCredRead(credView({ sessdataRef: "" }), ""), /secrets\.codes\./);
   // D6 反向锁（2026-12-27，与 DEC-100 同批）：这一页的理由句曾写「secrets.codes.* 写进去没有消费者、
   // 画出来就是一格死值」——enhancer 拿这一格当登录态之后，那句话是假话，且它正是 D7 抄草案键名的成因。
-  // 旧句回流即红，新句必须在场（同一条判据的两半）。
+  // 2026-12-27 官方通道接线批（DEC-101 同批）：用户裁决「身份码走运营面新增输入框」，
+  // DEC-100 那句「没有单独的主播身份码那一格」随之作废——两通道共用一格会让官方通道把
+  // SESSDATA 当身份码去打线上。旧句回流即红，独立控件必须在场（同一条判据的两半）。
   const shell = renderSourceShell();
   assert.equal(
     shell.includes("没有消费者"),
     false,
     "「secrets.codes 无消费者」的旧死值理由回流（DEC-100 起 enhancer 读这一格）",
   );
-  assert.match(shell, /没有单独的「主播身份码」那一格/);
+  assert.equal(
+    shell.includes("没有单独的「主播身份码」那一格"),
+    false,
+    "DEC-100 的「身份码与 SESSDATA 同格」文案回流",
+  );
+  assert.match(shell, /data-lh-ops-cred="authCode"/);
   assert.match(shell, /secrets\.codes\.\*/);
+  assert.match(shell, /secrets\.credentials\.\*\.authCode/);
+  // 三条手填腿（access_key / access_secret / app_id）要能核对到缺哪一条，且页面对它们只读
+  const legs = renderCredRead(credView({ appId: "missing", accessKey: "placeholder" }), "");
+  assert.match(legs, /access_key <b>占位<\/b>/);
+  assert.match(legs, /app_id <b>未填<\/b>/);
+  assert.match(legs, /credentials\.default/);
+  assert.match(legs, /本页不写/);
+  // 旧网关回执没有这五枚键：按「读不出」处理，不许抛错把整块读数画空
+  const stale = renderCredRead(
+    {
+      idRef: "primary",
+      sessdataRef: "host",
+      room: "set(len=8)",
+      sessdata: "missing",
+      reloadRequired: false,
+      receivedTs: NOW_TS,
+    },
+    "",
+  );
+  assert.match(stale, /回执没给 credentialRef/);
+  assert.match(stale, /app_id <b>读不出<\/b>/);
+  assert.match(stale, /身份码 <b>—<\/b>/);
 
   // 还没收到回执时的空态也要说清「本页仍会把值写出去」，别让人以为按钮是死的
   const empty = renderCredRead(null, "");
@@ -524,11 +608,11 @@ test("issues 只念前三条并点名剩余条数（长清单不撑爆读数区�
 
 test("新回执到时会清掉上一轮的操作结果，两条结论不同时挂在外显上", () => {
   const h = harness();
-  h.send({}); // 只留「两格都空着」这条本机回执
-  assert.match(h.read("src-cred").innerHTML, /两格都空着/);
+  h.send({}); // 只留「三格都空着」这条本机回执
+  assert.match(h.read("src-cred").innerHTML, /三格都空着/);
   h.collector.applyEnvelope(env("secrets.state", credPayload()));
   assert.equal(
-    h.read("src-cred").innerHTML.includes("两格都空着"),
+    h.read("src-cred").innerHTML.includes("三格都空着"),
     false,
     "旧的操作结果赖在了回执下面",
   );
@@ -692,7 +776,9 @@ test("自检是只读的：重画一遍不发帧、不改内存态、不动控�
   assert.equal(h.sent.length, sentCount, "自检块发出了帧（它必须只读）");
   assert.deepEqual(
     boxes.map((b) => b.value),
-    ["", ""],
+    // 逐枚点名空串，而不是 CRED_FIELD_LIST.map(() => "")：期望值取自同一个名单就成了自证，
+    // 控件多发一枚或少发一枚都照样绿。三格＝房号 / SESSDATA / 身份码。
+    ["", "", ""],
     "自检把值写回了控件",
   );
   assert.equal(h.read("src-check").innerHTML.includes("C5"), true, "自检块没在重画时画出来");
@@ -756,17 +842,27 @@ test("自检摘要优先：只展开「不满足」的依据，满足 / 未接�
  * 6. 与现盘的接缝：壳、挂载、样式、留位纪律
  * ------------------------------------------------------------------ */
 
-test("壳：两格凭据控件 + 唯一动作位，且文案不再说「两条通道都没落码」", () => {
+test("壳：三格凭据控件 + 唯一动作位，且文案不再说「两条通道都没落码」", () => {
   const shell = renderSourceShell();
   const credInputs = [...shell.matchAll(/<input[^>]*data-lh-ops-cred="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(credInputs, [CRED_FIELDS.room, CRED_FIELDS.sessdata]);
+  assert.deepEqual(credInputs, [CRED_FIELDS.room, CRED_FIELDS.sessdata, CRED_FIELDS.authCode]);
+  // 身份码与 SESSDATA 同为真值，控件必须同为 password（模板里可见的 inputmode="numeric" 只属于房号）
+  const authInput = shell.match(/<input[^>]*data-lh-ops-cred="authCode"[^>]*>/);
+  assert.ok(authInput, "身份码控件没进壳");
+  assert.match(authInput[0], /type="password"/, "身份码控件是明文输入框");
+  assert.match(authInput[0], /autocomplete="off"/, "浏览器会把它存进密码管理器");
+  assert.match(
+    authInput[0],
+    new RegExp(`maxlength="${String(sourcesMod.AUTHCODE_MAX_CHARS)}"`),
+    "控件 maxlength 与客户端长度判据不同源",
+  );
   const acts = [...shell.matchAll(/data-lh-ops-act="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(acts, [CRED_SEND_ACTION], "凭据段之外又长了动作位（20 页只有这一枚写盘按钮）");
   assert.match(shell, /直播间凭据/);
   assert.equal(shell.includes("两条通道都没落码"), false, "旧前提还挂在页面上（增强链路正在落码）");
   assert.match(shell, /还差三步/);
   assert.match(shell, /ackRisk|已确认存续与合规风险/);
-  assert.match(shell, /secrets\.codes/, "「没有主播身份码那一格」的理由没写在页面上");
+  assert.match(shell, /secrets\.codes/, "SESSDATA 的落点没写在页面上");
   assert.match(shell, /另一条写通道/);
 });
 

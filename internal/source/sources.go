@@ -122,13 +122,15 @@ func (s *UnavailableSource) publish(status *contract.Object) {
 	}
 }
 
-// PlaceholderFor 是通道未就绪时的可读原因（M3 会替换 open / enhancer 两个分支）。
+// PlaceholderFor 是通道未就绪时的可读原因。**它只在工厂没接线时出现**（注册表被别的构造方
+// 建起来、或该通道被构建门摘除），不是「通道正常但没连上」——后者由真实源的 disconnected /
+// degraded 状态表达，两者在 ops 上必须是两种念法。
 func PlaceholderFor(kind string) *UnavailableSource {
 	if kind == "open" {
 		return NewUnavailableSource(
 			"open",
 			"source-not-ready",
-			"官方通道在 M3（T-3.2/T-3.3）交付；当前需要 access_key/access_secret 与已审核项目（REQ-26）",
+			"官方通道未接线（注册表没有 OpenFactory）；已接线的实现是 internal/openlive，需 access_key/access_secret 与已建项目（REQ-26）",
 		)
 	}
 	return NewUnavailableSource(
@@ -148,6 +150,11 @@ type RegistryOptions struct {
 	// 只认这个接缝）。nil ⇒ enhancer 仍走占位源，于是删掉 internal/enhancer 后注册表照旧编译。
 	// 每次调用要返回同一实例（注册表按通道缓存），因此工厂本身应当是闭包持有的单例。
 	EnhancerFactory func() Source
+	// OpenFactory 造官方直播开放平台通道的实例（T-3.3～T-3.6 接线点）。与 EnhancerFactory
+	// 同形制：本包**不认识** openlive 是谁，只认这个接缝，于是删掉 internal/openlive 后
+	// 注册表仍编译、仍给 `open` 通道返回占位源（source-not-ready）。
+	// 每次调用要返回同一实例（注册表按通道缓存），因此工厂本身应当是闭包持有的单例。
+	OpenFactory func() Source
 }
 
 // SourceRegistry 按通道惰性建实例，并保证阈值热改覆盖到已建实例。
@@ -207,6 +214,19 @@ func (r *SourceRegistry) SetEnhancer(enabled bool) {
 	}
 }
 
+// factoryFor 按通道取注入的工厂（未接线 ⇒ nil，于是该通道落回占位源）。
+// stub 不在这里：它由本包自己实现，没有「换一份实现」的形态。
+func (r *SourceRegistry) factoryFor(kind string) func() Source {
+	switch kind {
+	case "enhancer":
+		return r.opts.EnhancerFactory
+	case "open":
+		return r.opts.OpenFactory
+	default:
+		return nil
+	}
+}
+
 // Get 取（并惰性建）某通道的实现。命中缓存时仍要把阈值同步进去，
 // 否则热改之后再取旧实例会带着旧口径。
 func (r *SourceRegistry) Get(kind string) Source {
@@ -225,8 +245,8 @@ func (r *SourceRegistry) Get(kind string) Source {
 			PaceScale: r.opts.PaceScale,
 			Note:      r.opts.Note,
 		})
-	} else if kind == "enhancer" && r.opts.EnhancerFactory != nil {
-		made = r.opts.EnhancerFactory()
+	} else if factory := r.factoryFor(kind); factory != nil {
+		made = factory()
 		if made == nil {
 			made = PlaceholderFor(kind)
 		}

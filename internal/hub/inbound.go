@@ -458,6 +458,9 @@ func (h *Hub) HandleInbound(clientID int, raw string, api InboundAPI) Outcome {
 				"clientId", clientID,
 				"room", state.Get("room"),
 				"sessdata", state.Get("sessdata"),
+				// 官方通道两枚同样是脱敏位（state 里本来就只有 missing/placeholder/set(len=N)）
+				"credentialRef", state.Get("credentialRef"),
+				"authCode", state.Get("authCode"),
 				"reloadRequired", state.Get("reloadRequired"),
 			))
 			ack := secretsPayloadFrom(state, "", nil)
@@ -607,7 +610,9 @@ func storagePayloadFrom(state *contract.Object, reasonCode string, issues *contr
 }
 
 // secretsPayloadFrom 把 api 的脱敏凭据视图搬成 secrets.state 载荷。键序 = TS
-// SecretsStatePayload 的声明序；**先取白名单四键**，因此 api 侧若误带原文键也不会漏到线上。
+// SecretsStatePayload 的声明序；**先取白名单十键**，因此 api 侧若误带原文键也不会漏到线上。
+// 白名单是「先列出的才上线」而不是「过滤掉已知的原文键」：新增字段忘在这里登记时，
+// 界面会看不见它（可发现的失效），而不是把秘密广播出去（不可发现的失效）。
 func secretsPayloadFrom(state *contract.Object, reasonCode string, issues *contract.Value) *contract.Object {
 	payload := contract.NewObject()
 	if state != nil {
@@ -615,6 +620,11 @@ func secretsPayloadFrom(state *contract.Object, reasonCode string, issues *contr
 		payload.SetIf("sessdataRef", state.Get("sessdataRef"))
 		payload.SetIf("room", state.Get("room"))
 		payload.SetIf("sessdata", state.Get("sessdata"))
+		payload.SetIf("credentialRef", state.Get("credentialRef"))
+		payload.SetIf("accessKey", state.Get("accessKey"))
+		payload.SetIf("accessSecret", state.Get("accessSecret"))
+		payload.SetIf("authCode", state.Get("authCode"))
+		payload.SetIf("appId", state.Get("appId"))
 		payload.SetIf("reloadRequired", state.Get("reloadRequired"))
 	}
 	if reasonCode != "" {

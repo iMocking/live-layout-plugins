@@ -34,7 +34,8 @@ export type ChatFrameType = (typeof CHAT_FRAME_TYPES)[number];
  * （`internal/source/timeline.go:190-193`：默认 enhancer 关闭，所以普通弹幕标 `open`，
  * 最后一条留给 `unofficial` 演示标注本身）。它说的是「这一条从哪条通道进来」，**不是**本机层
  * 能选的通道——现跑的通道是 `source.active`，读数和切换都在「直播数据源」页（DEC-91 P3）。
- * 旧文案把那两档写成「官方通道 / 非官方增强」，等于用一枚筛选器宣称了两条根本没建立的连接。
+ * 旧文案把那两档写成「官方通道 / 非官方增强」，等于用一枚筛选器宣称本机层当前跑着哪条通道——
+ * 而这一档的取值来自**每条帧的标注**，与 `source.active` 无关（两条腿同时在场时它也不该改名）。
  * `cmd` 型载荷没有该字段（契约联合类型里没有），所以它只在「全部标注」下出现。
  */
 export const FEED_SOURCE_FILTERS = ["all", "open", "unofficial"] as const;

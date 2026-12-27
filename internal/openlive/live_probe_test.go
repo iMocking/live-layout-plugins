@@ -19,12 +19,15 @@ package openlive
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -132,4 +135,88 @@ func TestLiveSignProbe(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLiveSessionProbe 是「现网一整轮」探针：start 然后连发两次 heartbeat，最后无条件 end 收尾。
+//
+// 与上面的签名探针分档的原因：本探针会在平台侧**真的开一个项目**（占五路并发里的一路），
+// 所以默认 Skip，必须显式 LH_PROBE_SESSION=1 才跑；跑完无论如何都发 end，不留悬场。
+// 读数的价值：循环层那两条 20s 定时器与 180s 死线靠的都是「同一场次的重复心跳会被接受」
+// 这句现网事实，而它此前只有离线假件证明。
+//
+// 出面纪律同签名探针：只念业务码、message、长度与布尔，game_id / auth_body 原文不进日志。
+func TestLiveSessionProbe(t *testing.T) {
+	if os.Getenv("LH_PROBE_SESSION") != "1" {
+		t.Skip("会在平台侧开真项目，需显式 LH_PROBE_SESSION=1 才跑")
+	}
+	accessKeyID, accessKeySecret := readDevKeys(t)
+	appID := mustProbeAppID(t)
+	code := mustProbeCode(t)
+	client := &Client{Signer: &Signer{AccessKeyID: accessKeyID, AccessKeySecret: accessKeySecret}}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	info, err := client.Start(ctx, code, appID)
+	if err != nil {
+		t.Fatalf("start 未成功（本轮探针不成立，未开项目）：%v", err)
+	}
+	t.Logf("start ok: gameIDLen=%d authBodyLen=%d links=%d insecure=%d openIDLen=%d roomIDLen=%d",
+		len(info.GameID), len(info.AuthBody), len(info.WSSLinks), info.InsecureLinks, len(info.OpenID), len(info.RoomID))
+	defer func() {
+		ectx, ecancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer ecancel()
+		if err := client.End(ectx, appID, info.GameID); err != nil {
+			t.Logf("end 未被接受：%v", err)
+			return
+		}
+		t.Logf("end ok（场次已收尾，不占并发）")
+	}()
+
+	// 两次心跳之间隔一个生产档位（20s）：单发只证明「此刻服务端认」，
+	// 隔档再发才证明循环里那枚定时器依赖的语义在现网成立。
+	for i := 0; i < 2; i++ {
+		if i > 0 {
+			time.Sleep(defaultProjectHeartbeat)
+		}
+		hctx, hcancel := context.WithTimeout(ctx, 15*time.Second)
+		err := client.Heartbeat(hctx, info.GameID)
+		hcancel()
+		if err == nil {
+			t.Logf("heartbeat #%d ok", i+1)
+			continue
+		}
+		var api *APIError
+		if errors.As(err, &api) {
+			t.Errorf("heartbeat #%d 被拒：http=%d code=%d message=%q", i+1, api.HTTP, api.Code, api.Message)
+			continue
+		}
+		t.Errorf("heartbeat #%d 失败（非业务码形制）：%v", i+1, err)
+	}
+}
+
+// mustProbeAppID / mustProbeCode 从环境取两枚本机参数。缺任一枚即 Skip：
+// 「没配」与「配了但被服务端拒」是两种读数，不能混着报（裁决 3 的同一条口径）。
+func mustProbeAppID(t *testing.T) int64 {
+	t.Helper()
+	v := os.Getenv("LH_PROBE_APP_ID")
+	if v == "" {
+		t.Skip("LH_PROBE_APP_ID 未给，探针不作数")
+	}
+	parsed, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || parsed <= 0 {
+		t.Fatalf("LH_PROBE_APP_ID 形制不对（长度 %d）", len(v))
+	}
+	return parsed
+}
+
+func mustProbeCode(t *testing.T) string {
+	t.Helper()
+	v := strings.TrimSpace(os.Getenv("LH_PROBE_CODE"))
+	if v == "" {
+		t.Skip("LH_PROBE_CODE 未给，探针不作数")
+	}
+	if len(v) < 8 {
+		t.Fatalf("身份码长度异常（%d），探针中止", len(v))
+	}
+	return v
 }

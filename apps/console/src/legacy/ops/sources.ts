@@ -95,7 +95,7 @@ export const SOURCE_KIND_SHORT: Readonly<Record<string, string>> = Object.freeze
 
 export const SOURCE_KIND_NOTICES: Readonly<Record<string, string>> = Object.freeze({
   stub: "本机演示流，离线可跑；发的是脚本化事件序列，不是真弹幕",
-  open: "本仓未接入（T-3.1～T-3.6 未落）：切过去会立刻变 unconfigured，普通弹幕停流",
+  open: "官方开放平台通道（T-3.1～T-3.6 已落码）：要本机 credentials 条目里的 access_key / access_secret / app_id，加下方「主播身份码」那一格；缺任一腿就显式停在未就绪并报理由码，不会自动改走非官方增强",
   enhancer:
     "非官方增强链路（DEC-96 已落码）：双开关同真且已填房间号才出事件，缺一即停流；观众可见层的普通弹幕来自这一路",
 });
@@ -112,8 +112,10 @@ const STATE_LABELS: Readonly<Record<string, string>> = Object.freeze({
  *
  * 这一格是「配了却没弹幕」能不能自证的关键：网关状态帧只给 `kind / state / reasonCode` 三位，
  * 裸码对运营没有信息量。键集与 Go 侧**生产者**同源，由
- * `apps/console/test/ops-reason-labels.test.mjs` 现读 `internal/enhancer` 与 `internal/source`
- * 的码集双向对表（少一枚、多一枚、或留一枚没有生产者的死标签都会红）。
+ * `apps/console/test/ops-reason-labels.test.mjs` 现读 `internal/enhancer`、`internal/source`
+ * 与 `internal/openlive` 的码集双向对表（少一枚、多一枚、或留一枚没有生产者的死标签都会红）。
+ * `open-*` 这族必须整族在册：官方通道是「显式失败、不回落 enhancer」的路线（用户裁决），
+ * 界面念不出它的理由码，用户手上就只剩「没弹幕」这一句。
  */
 export const SOURCE_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
   /* 占位源（internal/source/sources.go 的 PlaceholderFor） */
@@ -145,6 +147,43 @@ export const SOURCE_REASON_LABELS: Readonly<Record<string, string>> = Object.fre
   "enhancer-link-drop": "读路径拿到网络错误（既非超时也非对端 close）",
   "enhancer-source-stopped": "通道被主动停止：切源或关播的正常收尾",
   "enhancer-egress-denied": "出网目标不在本机白名单：被出网护栏拒绝",
+
+  /* 官方通道（internal/openlive 的 reasonCode 全集，REQ-26 / T-3.6） */
+  "open-cred-unconfigured":
+    "官方通道缺应用凭据：本机凭据文件的 credentials 条目里 access_key / access_secret 缺失或仍是占位值",
+  "open-appid-unconfigured":
+    "官方通道缺项目 app_id：凭据条目里没有 appId 或它不是正整数（后台建了项目但本机没填 ID 就是这一枚）",
+  "open-authcode-unconfigured":
+    "官方通道缺主播身份码：本页「主播身份码」那一格还没填，开播期从后台复制一次即可",
+  "open-connecting": "官方通道正在开项目或拨号（过渡态，不是故障）",
+  "open-link-up": "官方通道已连上并在收包（AUTH 回执 code=0 已到）",
+  "open-start-denied":
+    "官方通道开项目被业务码拒绝：多为项目未上线、房间未开播或权限未勾选，具体码值看链路读数的 startCode",
+  "open-start-invalid-reply":
+    "官方通道开项目成功但回执形制不对：缺 game_id / auth_body 或一个 wss 地址都没给",
+  "open-signature-layer":
+    "官方通道撞在验签层错误码：请求没走到业务校验，是本包签名形制问题而非本机配置问题",
+  "open-authcode-expired":
+    "官方通道身份码已失效（start 回 7007）：本页重填身份码即可续上——这一条不会自动重试，填对前停在已断开",
+  "open-dial-failed": "官方通道 wss 握手没成：TCP / TLS / HTTP 升级层失败（候选地址已按轮转试过）",
+  "open-insecure-link-denied":
+    "官方通道拿到的候选地址不是 wss 或出网护栏把目标挡下：明文地址一律不拨",
+  "open-auth-rejected":
+    "官方通道 AUTH 已发但窗口内没等到回执，或回执信封 code 非 0：多为身份码在窗口内被重置",
+  "open-read-timeout": "官方通道超过 3×心跳没收到任何帧：远端静默掉线（不发 close 的形态）",
+  "open-remote-close": "官方通道被对端关掉连接（收到 close 帧）",
+  "open-server-disconnect": "官方通道收到服务端主动断开指令（op=6）：多为同一应用并发连接超限",
+  "open-frame-error": "官方通道收到形制错误的 WS 帧或单条消息超上限",
+  "open-packet-error": "官方通道包帧解码不自洽或触发解压炸弹闸：帧头/版本/解压深度超三道闸",
+  "open-link-drop": "官方通道读路径拿到网络错误（既非超时也非对端 close）",
+  "open-interaction-end":
+    "官方通道收到服务端停推指令且场次一致：这是计划内的场次更替，网关会自动重开项目",
+  "open-session-gone": "官方通道的项目场次已被服务端关闭（心跳回 7000 / 7003）：多为心跳超 180 秒",
+  "open-heartbeat-overdue":
+    "官方通道到点没把项目心跳发出去，已逼近服务端 180 秒关场死线：网关主动收场重开而不是等死流",
+  "open-conn-budget-exceeded":
+    "官方通道连接数用到本机预算上限：正常串行拨号不会触发，响了就说明有连接没交回",
+  "open-source-stopped": "官方通道被主动停止：切源或关播的正常收尾，不是故障",
 });
 
 export function sourceStateLabel(state: string): string {
@@ -748,11 +787,21 @@ export function renderSourceScopeRead(): string {
 }
 
 /* ------------------------------------------------------------------ *
- * DEC-95 卡 A · 凭据真写面（房间号 / SESSDATA → secrets.set，回执 secrets.state）
+ * DEC-95 卡 A · 凭据真写面（房间号 / SESSDATA / 身份码 → secrets.set，回执 secrets.state）
  * ------------------------------------------------------------------ */
 
-/** 两枚真值控件的锚名（`data-lh-ops-cred` 的取值；**不在** `SOURCE_FIELDS` 里——那四项走 config.apply） */
-export const CRED_FIELDS = Object.freeze({ room: "room", sessdata: "sessdata" } as const);
+/**
+ * 三枚真值控件的锚名（`data-lh-ops-cred` 的取值；**不在** `SOURCE_FIELDS` 里——那四项走 config.apply）。
+ *
+ * `authCode` 是 DEC-101 之后加的第三格：官方通道（REQ-26）要的**主播身份码**与 enhancer 用的
+ * 观众态 SESSDATA 不是同一枚值，落点也不同格（`secrets.credentials.<ref>.authCode` vs
+ * `secrets.codes.<codeRef>`），合并成一格会让官方通道把 SESSDATA 当身份码去打线上。
+ */
+export const CRED_FIELDS = Object.freeze({
+  room: "room",
+  sessdata: "sessdata",
+  authCode: "authCode",
+} as const);
 export type CredField = keyof typeof CRED_FIELDS;
 export const CRED_FIELD_LIST = Object.freeze(Object.values(CRED_FIELDS));
 
@@ -764,30 +813,49 @@ export const ROOM_MIN_DIGITS = 1;
 export const ROOM_MAX_DIGITS = 12;
 const ROOM_PATTERN = /^[0-9]{1,12}$/;
 
+/**
+ * 身份码的客户端门：与 Go 侧 `transport.authCodeMaxChars` 同值。
+ * 刻意**不**校验字符集——现网形制是 32 位十六进制串，但它是上游发的临时值，
+ * 换成别的形制（带前缀/带连字符）时界面不该比网关先拒。上限只挡整页后台文本误粘。
+ */
+export const AUTHCODE_MAX_CHARS = 128;
+/** 与 Go 侧 `strings.IndexFunc(r < 0x20 || r === 0x7f)` 同判据（JS 侧按码点扫） */
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+
 /** `data-lh-ops-cred` 的取值来自 DOM，先过这道门（两枚之外的名字一律不认） */
 export function isCredField(value: unknown): value is CredField {
   return (CRED_FIELD_LIST as readonly string[]).includes(String(value));
 }
 
 /**
- * 提交意图：两格都**空着 = 不改这一项**，载荷里只出现被填过的键。
+ * 提交意图：三格都**空着 = 这一趟什么都不改**，载荷里只出现被填过的键。
  *
  * 三条纪律：
  *  1. 不合法就**不发帧**，且 `reason` 里绝不带用户填的原文（只说形制，不说值）；
  *  2. 返回值里的原文只活到 `send` 那一瞬——`panels.ts` 发完立即清空控件，不留副本；
- *  3. 键序固定 `room` → `sessdata`：同一份输入在两处（帧与测试）逐字同形，网关侧解析好对表。
+ *  3. 键序固定 `room` → `sessdata` → `authCode`：同一份输入在两处（帧与测试）逐字同形，
+ *     网关侧的 `secretsPayloadFrom` 白名单也按这一序核对。
  */
 export type CredPlan =
-  | { ok: true; payload: { room?: string; sessdata?: string }; keys: CredField[] }
+  | {
+      ok: true;
+      payload: { room?: string; sessdata?: string; authCode?: string };
+      keys: CredField[];
+    }
   | { ok: false; reason: string };
 
-export function credPlanPayload(roomRaw: string, sessdataRaw: string): CredPlan {
+export function credPlanPayload(
+  roomRaw: string,
+  sessdataRaw: string,
+  authCodeRaw: string,
+): CredPlan {
   const room = typeof roomRaw === "string" ? roomRaw.trim() : "";
   const sessdata = typeof sessdataRaw === "string" ? sessdataRaw.trim() : "";
-  if (room === "" && sessdata === "") {
+  const authCode = typeof authCodeRaw === "string" ? authCodeRaw.trim() : "";
+  if (room === "" && sessdata === "" && authCode === "") {
     return {
       ok: false,
-      reason: "未发送：两格都空着＝这一项不改（本页没有「清空已写入的值」这个动作，要改就填新值）",
+      reason: "未发送：三格都空着＝这一项不改（本页没有「清空已写入的值」这个动作，要改就填新值）",
     };
   }
   if (room !== "" && !ROOM_PATTERN.test(room)) {
@@ -796,8 +864,21 @@ export function credPlanPayload(roomRaw: string, sessdataRaw: string): CredPlan 
       reason: `未发送：房间号只能是 ${String(ROOM_MIN_DIGITS)}～${String(ROOM_MAX_DIGITS)} 位数字（刚填的形制不符，请重填）`,
     };
   }
+  if (authCode !== "" && CONTROL_CHAR_PATTERN.test(authCode)) {
+    // 只说「含换行/制表这类不可见字符」，不回显原文：粘贴带进来的正是这类字符，念出来等于把凭据写进日志
+    return {
+      ok: false,
+      reason: "未发送：身份码含换行或控制字符（多半是整段粘贴带进来的），请只填那一串码",
+    };
+  }
+  if (authCode !== "" && authCode.length > AUTHCODE_MAX_CHARS) {
+    return {
+      ok: false,
+      reason: `未发送：身份码超过 ${String(AUTHCODE_MAX_CHARS)} 字符（刚填的形制不像一枚码，请重填）`,
+    };
+  }
   const keys: CredField[] = [];
-  const payload: { room?: string; sessdata?: string } = {};
+  const payload: { room?: string; sessdata?: string; authCode?: string } = {};
   if (room !== "") {
     payload.room = room;
     keys.push(CRED_FIELDS.room);
@@ -805,6 +886,10 @@ export function credPlanPayload(roomRaw: string, sessdataRaw: string): CredPlan 
   if (sessdata !== "") {
     payload.sessdata = sessdata;
     keys.push(CRED_FIELDS.sessdata);
+  }
+  if (authCode !== "") {
+    payload.authCode = authCode;
+    keys.push(CRED_FIELDS.authCode);
   }
   return { ok: true, payload, keys };
 }
@@ -849,12 +934,16 @@ function credShell(): string {
     '      <label class="lh-src-field lh-src-field--wide" for="lh-ops-cred-sessdata"><span class="lh-src-field-k">SESSDATA</span>',
     '        <input class="lh-ops-inp lh-ops-inp--cred" id="lh-ops-cred-sessdata" type="password" autocomplete="off" spellcheck="false" placeholder="留空则不改" data-lh-ops-cred="sessdata" />',
     "      </label>",
+    '      <label class="lh-src-field lh-src-field--wide" for="lh-ops-cred-authcode"><span class="lh-src-field-k">主播身份码</span>',
+    `        <input class="lh-ops-inp lh-ops-inp--cred" id="lh-ops-cred-authcode" type="password" autocomplete="off" spellcheck="false" maxlength="${String(AUTHCODE_MAX_CHARS)}" placeholder="官方通道用；留空则不改" data-lh-ops-cred="authCode" />`,
+    "      </label>",
     `      <button type="button" class="lh-ops-btn lh-ops-btn--primary lh-src-cred-btn" data-lh-ops-act="${CRED_SEND_ACTION}">写入本机配置</button>`,
     "    </div>",
     '    <details class="lh-src-more"><summary>写入规则与生效步骤</summary><div class="lh-src-more-body">',
-    "      <p><b>空着的那一格不改这一项</b>；按下后两格立即清空——值不回显、不进日志，回执只念键名与三态。</p>",
-    "      <p><b>没有单独的「主播身份码」那一格</b>：上面那格 SESSDATA 写的就是 <b>secrets.codes.*</b>（enhancer 拿它当登录态，2026-12-27 现网实测空值走匿名照常收流）；官方通道要的身份码真值仍在这同一格里，所以再画一格会把一处落点写成两处（DEC-95 §2.2 反对的那件事，DEC-100 点名这一格两职）。</p>",
-    "      <p>凭据写进的是<b>本机文件</b>，但要看到弹幕还差三步：① 把上面「当前通道」切到<b>非官方增强 enhancer</b>；② 同时打开<b>允许非官方连接</b>与<b>已确认存续与合规风险</b>（两枚缺一不连，REQ-19）；③ 房间号得是你自己直播间的房号，或你手上有的房号。</p>",
+    "      <p><b>空着的那一格不改这一项</b>；按下后三格立即清空——值不回显、不进日志，回执只念键名与三态。</p>",
+    "      <p><b>SESSDATA 与主播身份码是两格、两个落点</b>：前者写 <b>secrets.codes.*</b>（enhancer 拿它当登录态，2026-12-27 现网实测空值走匿名照常收流），后者写 <b>secrets.credentials.*.authCode</b>（官方通道 start 的入参）。合成一格会让官方通道把 SESSDATA 当身份码去打线上——这一格因此独立，DEC-100 的落点按本批更正。</p>",
+    "      <p>身份码是<b>开播期临时值</b>（长期有效直到你在后台主动重置），换播或重置后重填一次即可；写入会让当前通道<b>立刻重拨</b>，因为码失效时官方通道会停手不重试，不重拨就永远停在已断开。</p>",
+    "      <p>凭据写进的是<b>本机文件</b>，但要看到弹幕还差三步：① 把上面「当前通道」切到目标通道；② 走 <b>enhancer</b> 时同时打开<b>允许非官方连接</b>与<b>已确认存续与合规风险</b>（两枚缺一不连，REQ-19），走<b>官方通道</b>时 access_key / access_secret / app_id 仍要手填本机凭据文件（本页只写身份码；落点路径见验收清单）；③ 房间号得是你自己直播间的房号，或你手上有的房号。</p>",
     "      <p>凭据走<b>另一条写通道</b>（secrets.set），会真写本机文件；与上面四项热改（config.apply 不写盘）是两回事。</p>",
     "    </div></details>",
   ].join("\n");
@@ -862,7 +951,7 @@ function credShell(): string {
 
 /** 被拒理由码 → 人话（只列网关写盘这条路上真会出现的码；认不出的一律原样念码名，不编解释） */
 const CRED_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  "invalid-payload": "载荷无效（两格都空、或形制不在网关接受范围）",
+  "invalid-payload": "载荷无效（三格都空、或形制不在网关接受范围）",
   "config-invalid": "配置校验未过",
   "dir-unavailable": "本机配置目录不可用",
   "backup-failed": "写盘前的备份失败",
@@ -887,15 +976,63 @@ function credIssuesText(issues: readonly { path: string; message: string }[] | u
 }
 
 /**
+ * 面板对本批新增键的容错读数。
+ *
+ * `credentialRef` / `accessKey` / `accessSecret` / `authCode` / `appId` 五枚是这轮才进
+ * `secrets.state` 的：控制台与网关是两条独立交付的产物，界面遇到**旧网关**的回执（这些键不存在）
+ * 必须按「读不出」处理，而不是抛错把整块读数区画空——抛一次异常，这一页后续所有 paint 都不再执行。
+ */
+function credKeyText(value: string | undefined): string {
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * 官方通道另外三条腿（access_key / access_secret / app_id）的一行读数。
+ *
+ * 这三枚**都不由本页写入**（用户裁决：运营面只加身份码那一格，access_key / access_secret /
+ * app_id 仍手填被 gitignore 的本机配置文件），所以这一行只做缺项核对：界面念「身份码已写入」
+ * 而链路仍报 `open-cred-unconfigured` / `open-appid-unconfigured` 时，答案就在这一行里。
+ *
+ * `appId` 只有三态、没有 `set(len=N)`（它是数字，见 Go 侧 `transport.parseAppID`），
+ * 因此它与另外两枚走不同读法；回执里缺键（旧网关）一律念「读不出」而不是夹一个「未填」。
+ */
+function openLegsText(view: SecretsView): string {
+  const secretLeg = (state: string): string => {
+    if (state === "missing") return "未填";
+    if (state === "placeholder") return "占位";
+    if (state === "unknown" || state === "") return "读不出";
+    return "已写入";
+  };
+  const appLeg = (state: string): string => {
+    if (state === "present") return "已填";
+    if (state === "missing") return "未填";
+    if (state === "placeholder") return "形制不对";
+    return "读不出";
+  };
+  const ref = credKeyText(view.credentialRef);
+  const entry = ref === "" ? "回执没给 credentialRef" : `credentials.${escapeOpsText(ref)}`;
+  return [
+    `条目 <b>${entry}</b>`,
+    `access_key <b>${secretLeg(credStateKind(credKeyText(view.accessKey)))}</b>`,
+    `access_secret <b>${secretLeg(credStateKind(credKeyText(view.accessSecret)))}</b>`,
+    `app_id <b>${appLeg(credKeyText(view.appId))}</b>`,
+    "（这三枚由本机凭据文件手填，本页不写）",
+  ].join(" · ");
+}
+
+/**
  * 凭据读数（`secrets.state` 回执 + 本机操作结果）。
- * 念的是**键名**与**三态**：`idRef` / `sessdataRef` 由网关生效配置给出，页面上要能核对「写去哪条」。
+ * 念的是**键名**与**三态**：`idRef` / `sessdataRef` / `credentialRef` 由网关给出，
+ * 页面上要能核对「写去哪条」——身份码写错条目是官方通道「显示已写入却仍报未配置」的头号成因。
  */
 export function renderCredRead(view: SecretsView | null, notice: string): string {
   const meta: (readonly [string, string])[] = [];
   let roomHtml = EMPTY_VALUE_PLACEHOLDER;
   let sessHtml = EMPTY_VALUE_PLACEHOLDER;
+  let authHtml = EMPTY_VALUE_PLACEHOLDER;
   let roomKey = "键名 —";
   let sessKey = "键名 —";
+  let authKey = "键名 —";
   if (view === null) {
     meta.push([
       "回执",
@@ -908,6 +1045,7 @@ export function renderCredRead(view: SecretsView | null, notice: string): string
     ]);
     roomHtml = credStateHtml(view.room);
     sessHtml = credStateHtml(view.sessdata);
+    authHtml = credStateHtml(credKeyText(view.authCode));
     roomKey =
       view.idRef === ""
         ? "回执没给 idRef"
@@ -916,12 +1054,17 @@ export function renderCredRead(view: SecretsView | null, notice: string): string
       view.sessdataRef === ""
         ? "回执没给 codeRef · secrets.codes.&lt;room.codeRef&gt;"
         : `<b>${escapeOpsText(`secrets.codes.${view.sessdataRef}`)}</b>`;
+    authKey =
+      credKeyText(view.credentialRef) === ""
+        ? "回执没给 credentialRef · secrets.credentials.&lt;条目名&gt;.authCode"
+        : `<b>${escapeOpsText(`secrets.credentials.${credKeyText(view.credentialRef)}.authCode`)}</b>`;
     meta.push([
       "生效",
       view.reloadRequired
         ? "<b>本次进程尚未用上这枚新值</b>：无 SIGHUP，要重启网关（DEC-95 §2.4）"
         : "本进程已装载这枚值（无需重启）",
     ]);
+    meta.push(["官方通道另三条腿", openLegsText(view)]);
     if (view.reasonCode !== undefined) {
       const label = credReasonLabel(view.reasonCode);
       const detail = credIssuesText(view.issues);
@@ -945,11 +1088,18 @@ export function renderCredRead(view: SecretsView | null, notice: string): string
       ? ""
       : view.sessdataRef === ""
         ? "落点是 secrets.codes.<生效配置里的 room.codeRef>，回执没给引用名"
-        : "这一格现盘装 SESSDATA；契约语义是主播身份码";
+        : "非官方增强链路（enhancer）的登录态，落点是 secrets.codes.*；官方通道的主播身份码在表单里另有独立一格，两者不同落点";
+  const authTip =
+    view === null
+      ? ""
+      : credKeyText(view.credentialRef) === ""
+        ? "落点是 secrets.credentials.<条目名>.authCode，回执没给条目名"
+        : "官方通道 start 的入参；本页只写这一条腿，access_key / access_secret / app_id 要手填本机凭据文件";
   const tiles =
     '<div class="lh-src-tiles">' +
     `<div class="lh-src-tile" title="${escapeOpsText(roomTip)}"><em>房间号</em><span class="lh-src-tile-v">${roomHtml}</span><small>${roomKey}</small></div>` +
     `<div class="lh-src-tile" title="${escapeOpsText(sessTip)}"><em>SESSDATA</em><span class="lh-src-tile-v">${sessHtml}</span><small>${sessKey}</small></div>` +
+    `<div class="lh-src-tile" title="${escapeOpsText(authTip)}"><em>主播身份码</em><span class="lh-src-tile-v">${authHtml}</span><small>${authKey}</small></div>` +
     "</div>";
   const rows =
     '<dl class="lh-src-meta">' +
@@ -964,7 +1114,9 @@ export function renderCredRead(view: SecretsView | null, notice: string): string
   const summary =
     view === null
       ? '<p class="lh-src-line">还没收到凭据回执</p>'
-      : `<p class="lh-src-line">房间号 <b>${short(view.room)}</b> · SESSDATA <b>${short(view.sessdata)}</b></p>`;
+      : `<p class="lh-src-line">房间号 <b>${short(view.room)}</b> · SESSDATA <b>${short(
+          view.sessdata,
+        )}</b> · 身份码 <b>${short(credKeyText(view.authCode))}</b></p>`;
   const noticeHtml =
     notice === "" ? "" : `<p class="lh-src-cred-notice">${escapeOpsText(notice)}</p>`;
   return (
@@ -1052,9 +1204,15 @@ export function credCheckRows(
 
   /* C2 */
   const notReady = link.reasonCode === "source-not-ready";
-  /* `enhancer-` 这族理由码只有 `internal/enhancer` 会发（`source-not-ready` 来自注册表的占位源），
-   * 所以读到其中任何一枚就是「这块代码在跑」的读数本身，不是本页对落码状态的推断。 */
-  const enhancerCode = (link.reasonCode ?? "").startsWith("enhancer-");
+  /* `enhancer-` 这族理由码只有 `internal/enhancer` 会发、`open-` 这族只有 `internal/openlive` 会发
+   * （`source-not-ready` 来自注册表的占位源），所以读到其中任何一枚就是「这块代码在跑」的读数本身，
+   * 不是本页对落码状态的推断。两族都算这一道满足——它问的是「网关有没有能连 B站的代码」，不是哪一条。 */
+  const code = link.reasonCode ?? "";
+  const landedFamily = code.startsWith("enhancer-")
+    ? "enhancer（非官方增强，DEC-96）"
+    : code.startsWith("open-")
+      ? "open（官方开放平台通道，REQ-26）"
+      : "";
   const c2: CredCheckRow = notReady
     ? {
         id: "C2",
@@ -1063,14 +1221,14 @@ export function credCheckRows(
         detail:
           "link.status 给了 source-not-ready（该通道尚未实现，占位源不发事件）——真实拉流还没落码",
       }
-    : enhancerCode
+    : landedFamily !== ""
       ? {
           id: "C2",
           title: "网关有能连 B站的代码",
           tone: "ok",
-          detail: `已落码（DEC-96）：链路自报 reasonCode=${link.reasonCode} · state=${
+          detail: `已落码：链路自报 reasonCode=${link.reasonCode} · state=${
             STATE_LABELS[link.state] ?? link.state
-          }——这族理由码只有 enhancer 那条源发得出，占位源只会给 source-not-ready`,
+          }——这族理由码只有 ${landedFamily} 那条源发得出，占位源只会给 source-not-ready`,
         }
       : {
           id: "C2",

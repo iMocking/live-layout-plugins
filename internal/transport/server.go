@@ -246,6 +246,10 @@ func Start(o Options) (*Server, *StartFailure) {
 		// enhancer 通道本体（DEC-96 Q1 = A 档）：只有带 !lh_no_enhancer 的那个文件认识 internal/enhancer，
 		// 摘除构建里这里是 nil ⇒ 注册表继续给占位源，`/status` 的 source.built 念 unavailability。
 		EnhancerFactory: enhancerFactory(logger, now),
+		// open 通道本体（REQ-26）：无条件接线（合规主路，没有反向构建门），
+		// 凭据齐不齐由源自己在 Start 里判 ⇒ 未配置时状态是 unconfigured + 可读理由码，
+		// 而不是退回占位源（那会把「没配凭据」显示成「本仓没实现」）。
+		OpenFactory: openliveFactory(logger, now),
 	})
 	s.setFilter(runtimecfg.LoadFilterList(filterRulesOf(boot.Config), runtimecfg.FilterLoadOptions{
 		Now: now,
@@ -485,6 +489,9 @@ func (s *Server) attachSource(src source.Source) {
 	s.detachFn = func() { offEvent(); offStatus() }
 	seed := s.effective.Seed
 	enh := s.effective.Enhancer
+	// 阈值取**生效值**而不是注册表构造时那份指针：注册表的 GiftCoin 指针自装载起就不再更新，
+	// 拿它喂注入源会把「热改过的礼物折算阈值」冻在启动值上。
+	gift := s.effective.GiftCoin
 	s.mu.Unlock()
 
 	// 房间引用只在本机内存里；未装载到房间时退化成 "unset"（TS 的 `bootstrap.room?.idRef ?? "unset"`，
@@ -513,6 +520,10 @@ func (s *Server) attachSource(src source.Source) {
 	}
 	ctx.Enhancer.Enabled = enh.Enabled
 	ctx.Enhancer.AckRisk = enh.AckRisk
+	ctx.GiftCoin = gift
+	// 官方通道那一格（REQ-26）：两条通道**互斥消费**——enhancer 不看 ctx.Open，openlive 不看
+	// ctx.SessData / ctx.Enhancer，因此这里可以一次性把两格都填上而不用分支。
+	s.attachOpenContext(&ctx)
 
 	kind := src.Kind()
 	available := src.Available()

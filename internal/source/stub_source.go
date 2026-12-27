@@ -208,15 +208,37 @@ type handler struct {
 // RoomID / SessData 是**例外**：它们是 DEC-95 卡 A 写进本机 gitignored 文件的真值，
 // 只在进程内存里流到增强链路这一处消费者（桩源不看）。二者绝不允许进 envelope、快照、
 // `/status` 与日志——写盘的正是「真值不进任何外显面」这条纪律（REQ-34 / AC-A-34）。
+//
+// Open 是同一条例外的第二个消费者（官方通道，REQ-26）：应用级密钥、app_id 与主播身份码
+// 同样只从 gitignored 的本机文件流到这一条链路，且比 SessData 更敏感（身份码可直接换一整场推流）。
+// 因此接线方必须遵守：Enhancer 与 Open **互斥填充**（各源只读本自己的那一格），
+// 且二者都不得被写进 envelope / 快照 / 日志（openlive 的外显一律 MaskSecret 形制）。
+// GiftCoin 是礼物折算阈值（DEC-31 的 `metrics.giftCoin`），transport 每轮从生效配置塞进来；
+// 零值表示「未给」，消费者按契约默认回落——不给它，注入源就只能自带一份会漂移的阈值副本。
 type Context struct {
 	RoomRef  string
 	CodeRef  string
 	RoomID   string
 	SessData string
 	Seed     float64
+	GiftCoin float64
 	Enhancer struct {
 		Enabled bool
 		AckRisk bool
+	}
+	// Open 是官方通道（`Kind == "open"`）专用格；其余通道必须当它不存在。
+	Open struct {
+		// CredentialRef 是 secrets 里的条目**名**（不是值）——状态面可以念它，用于核对用了哪条凭据。
+		CredentialRef string
+		// AppID 是开放平台项目 ID（后台「我的项目」里那枚）。它是标识符不是密钥，
+		// 但按「不进跟踪件」的本机纪律处理：只从 config.local.yaml 读，绝不写进代码与文档。
+		AppID int64
+		// AuthCode 是主播身份码原文（2026-12-27 现网复核：长期有效直到在后台手动重置；
+		// 旧记载「约 5 分钟有效」已作废）。
+		AuthCode string
+		// AccessKeyID / AccessKeySecret 是应用级密钥原文。
+		AccessKeyID     string
+		AccessKeySecret string
 	}
 	Now func() float64
 }

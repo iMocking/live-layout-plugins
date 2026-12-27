@@ -31,7 +31,7 @@ const { SOURCE_REASON_LABELS, sourceReasonLabel, linkReadOf, renderSourceLinkRea
 const { createOpsCollector } = collectMod;
 
 /** reasonCode 的全部生产者所在包（其余包只搬运、不造码） */
-const PRODUCER_DIRS = ["internal/enhancer", "internal/source"];
+const PRODUCER_DIRS = ["internal/enhancer", "internal/source", "internal/openlive"];
 
 function producerGoText() {
   const paths = [];
@@ -47,9 +47,9 @@ function producerGoText() {
 /** 四条结构式：装配点 / 常量块 / 占位源构造 / 码名映射函数 */
 const PATTERNS = [
   { name: "reasonCode 装配点", re: /"reasonCode",\s*"([a-z][a-z0-9-]+)"/g },
-  { name: "enhancer 常量块", re: /^\s*reason[A-Za-z]*\s*=\s*"([a-z][a-z0-9-]+)"/gm },
+  { name: "生产者常量块", re: /^\s*reason[A-Za-z]*\s*=\s*"([a-z][a-z0-9-]+)"/gm },
   { name: "占位源构造", re: /NewUnavailableSource\(\s*"[a-z]+",\s*"([a-z][a-z0-9-]+)"/g },
-  { name: "码名映射返回", re: /return\s+"((?:stub|source|enhancer|room)-[a-z0-9-]+)"/g },
+  { name: "码名映射返回", re: /return\s+"((?:stub|source|enhancer|room|open)-[a-z0-9-]+)"/g },
 ];
 
 function census(text) {
@@ -77,13 +77,18 @@ test("理由码提取器四条结构式各有命中，总数不低于下限", ()
     );
   }
   assert.ok(
-    PRODUCER_CODES.length >= 24,
-    `提取到的生产者码只有 ${String(PRODUCER_CODES.length)} 枚（曾实测 24 枚）：${PRODUCER_CODES.join(",")}`,
+    PRODUCER_CODES.length >= 47,
+    `提取到的生产者码只有 ${String(PRODUCER_CODES.length)} 枚（2026-12-27 官方通道接线后实测 47，其中 open 族 23）：${PRODUCER_CODES.join(",")}`,
   );
-  // 三枚代表码各自只由一条结构式命中（enhancer 常量块 / 码名映射返回 / 占位源构造）
+  // 三枚代表码各自只由一条结构式命中（生产者常量块 / 码名映射返回 / 占位源构造）
   for (const need of ["enhancer-link-up", "stub-session-ended", "source-not-ready"]) {
     assert.ok(PRODUCER_CODES.includes(need), `生产者码集缺 ${need}`);
   }
+  // open 族整族在册：它是「显式失败、不回落」那条路线的唯一自证面，漏一族会让这条锁对新码恒绿
+  assert.ok(
+    PRODUCER_CODES.filter((code) => code.startsWith("open-")).length >= 23,
+    `open 族只提取到 ${String(PRODUCER_CODES.filter((c) => c.startsWith("open-")).length)} 枚（实测 23）：写法变了？`,
+  );
 });
 
 /* ------------------------------------------------------------------ *

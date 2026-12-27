@@ -712,13 +712,13 @@ test("留位：只剩「确实读不到的两项」留位，凭据那一格已�
     false,
     "留位格仍宣称凭据没有写帧面（secrets.set 已落，读着像还没做）",
   );
-  // 反向锁：仍留位的两项之外不许混进没接线的输入控件——真值输入只在 shell 里，且只两枚
+  // 反向锁：仍留位的两项之外不许混进没接线的输入控件——真值输入只在 shell 里，且只这三枚
   assert.equal(/<input/.test(scope), false, "留位格里画了控件（那里的读数根本没有字段源）");
   const shell = renderSourceShell();
   const credInputs = [...shell.matchAll(/<input[^>]*data-lh-ops-cred="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(
     credInputs,
-    [sourcesMod.CRED_FIELDS.room, sourcesMod.CRED_FIELDS.sessdata],
+    [sourcesMod.CRED_FIELDS.room, sourcesMod.CRED_FIELDS.sessdata, sourcesMod.CRED_FIELDS.authCode],
     `凭据控件与 CRED_FIELDS 不同源：${JSON.stringify(credInputs)}`,
   );
   // 真值纪律的控件侧：SESSDATA 必须是密码框且关掉自动填/拼写检查；房间号只收数字
@@ -736,6 +736,13 @@ test("留位：只剩「确实读不到的两项」留位，凭据那一格已�
     "true|true",
     `房间号控件缺 inputmode / maxlength：${room}`,
   );
+  // 身份码是第三枚真值控件，形制必须与 SESSDATA 同档（同为凭据，不是同为输入框）
+  const authCode = shell.match(/<input[^>]*data-lh-ops-cred="authCode"[^>]*>/)?.[0] ?? "";
+  assert.equal(
+    `${/type="password"/.test(authCode)}|${authCode.includes('autocomplete="off"')}|${authCode.includes("spellcheck=")}`,
+    "true|true|true",
+    `身份码控件缺三项之一（它会随每次开播覆盖写，留痕面比 SESSDATA 更宽）：${authCode}`,
+  );
   // 页面上必须印出「还差三步」的动作口径（DEC-96 §11 的直接产物），且不再留旧稿那句假话
   assert.match(shell, /还差三步/);
   assert.match(shell, /ackRisk|已确认存续与合规风险/);
@@ -744,8 +751,9 @@ test("留位：只剩「确实读不到的两项」留位，凭据那一格已�
     false,
     "仍写着「两条通道都没落码」——本轮增强链路正在落码，这句已是假话",
   );
-  // 不给身份码那一格：页面上要说出为什么不给（secrets.codes.* 无消费者）
+  // 两条通道两个落点，页面上要各自说出写去哪（DEC-101 起身份码另有独立一格）
   assert.match(shell, /secrets\.codes/);
+  assert.match(shell, /secrets\.credentials\.\*\.authCode/);
 });
 
 test("跨页：弹幕页把「帧标注」与「当前通道」分成两行，旧口径的字面已退场", () => {

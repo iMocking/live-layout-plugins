@@ -136,11 +136,12 @@ export interface StorageStatePayload {
 }
 
 /**
- * 下行 `secrets.state` 的载荷：本机凭据的**三态脱敏**回执（DEC-95 卡 A / DEC-96 C1）。
+ * 下行 `secrets.state` 的载荷：本机凭据的**脱敏**回执（DEC-95 卡 A / DEC-96 C1 / REQ-26）。
  *
- * 载荷里任何字段都不是原文：房间号与 SESSDATA 只以 `missing | placeholder | set(len=N)`
- * 出现（`maskSecret` 同形制），因此这一帧可以进广播面而不违反 REQ-34。引用名由网关侧
- * 生效配置给出并在回执里念出来——「写去哪条」必须能在页面上核对（DEC-95 §2.2）。
+ * 载荷里任何字段都不是原文：房间号、SESSDATA 与官方通道三枚串只以 `missing | placeholder | set(len=N)`
+ * 出现（`maskSecret` 同形制），`appId` 是数字所以只出三态（present / missing / placeholder）——
+ * 因此这一帧可以进广播面而不违反 REQ-34。引用名由网关侧生效配置给出并在回执里念出来——
+ * 「写去哪条」必须能在页面上核对（DEC-95 §2.2）。
  */
 export interface SecretsStatePayload {
   /** 房间号写进的键名（生效配置 `room.idRef`） */
@@ -149,6 +150,17 @@ export interface SecretsStatePayload {
   sessdataRef: string;
   room: string;
   sessdata: string;
+  /**
+   * 官方通道用的凭据**条目名**（`secrets.credentials.<credentialRef>`，REQ-26）。
+   * 条目名不是秘密：运营要靠它核对「界面写的和源读的是同一条」。
+   */
+  credentialRef: string;
+  accessKey: string;
+  accessSecret: string;
+  /** 主播身份码的脱敏位（写进 `credentials.<ref>.authCode`，与 `codes.<codeRef>` 不同格） */
+  authCode: string;
+  /** app_id 只出三态不出长度：它是标识符不是秘密，但按「不进跟踪件」的纪律处理 */
+  appId: "present" | "missing" | "placeholder";
   /** 真值已在盘上且本进程已重装载（DEC-95 §2.4 的「无需重启」由此位外显） */
   reloadRequired: boolean;
   /** 仅在本次 secrets.set 被拒时出现 */
@@ -187,8 +199,11 @@ export type ControlMessage =
   | ({
       t: "storage.state";
     } & StorageStatePayload)
-  /** ops → 网关：把房间号 / SESSDATA 写进本机 gitignored 覆盖文件的 secrets 段（DEC-95 卡 A） */
-  | { t: "secrets.set"; room?: string; sessdata?: string }
+  /**
+   * ops → 网关：把房间号 / SESSDATA / 官方通道身份码写进本机 gitignored 覆盖文件的
+   * secrets 段（DEC-95 卡 A；authCode 一枚是 REQ-26 加的，落点见 SecretsStatePayload.credentialRef）
+   */
+  | { t: "secrets.set"; room?: string; sessdata?: string; authCode?: string }
   /** 网关 → 发起 secrets.set / 握手过的 ops 连接：三态脱敏回执，永不含原文 */
   | ({
       t: "secrets.state";

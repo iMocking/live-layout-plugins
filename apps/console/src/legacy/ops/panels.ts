@@ -149,7 +149,7 @@ export const PANEL_ANCHORS = Object.freeze({
   srcTabs: `[data-lh-ops="${SOURCE_TABS_ANCHOR}"]`,
   srcPanel: `[data-lh-ops="${SOURCE_PANEL_ANCHOR}"]`,
   srcTab: (kind: string) => `[data-lh-ops-kind="${kind}"]`,
-  /** DEC-95 卡 A：凭据读数、五道自检、两枚真值控件、提交按钮 */
+  /** DEC-95 卡 A：凭据读数、五道自检、两枚真值控件、提交按钮；DEC-100 起第三枚是官方通道身份码（`authCode`） */
   srcCred: '[data-lh-ops="src-cred"]',
   srcCheck: '[data-lh-ops="src-check"]',
   credSent: '[data-lh-ops-value="cred-sent"]',
@@ -533,7 +533,7 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     if (srcEffect !== null) srcEffect.innerHTML = renderSourceEffectRead(src, srcNotice);
     if (srcLink !== null) srcLink.innerHTML = renderSourceLinkRead(link);
     /**
-     * 凭据两格的读数（回执 + 五道自检）。刻意**不**回写控件：`secrets.state` 只有三态与键名，
+     * 凭据三格的读数（回执 + 五道自检）。刻意**不**回写控件：`secrets.state` 只有三态与键名，
      * 拿它往输入框里填就是拿脱敏值冒充原文，而清空后的控件本来就该是空的（DEC-95 §2.3）。
      */
     const secrets = collector.secrets();
@@ -547,14 +547,14 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     if (srcScope !== null) srcScope.innerHTML = renderSourceScopeRead();
   }
 
-  /** 凭据控件本体（两格 + 提交按钮）；锚缺位时返回 null，由 `missing()` 那条路点名 */
+  /** 凭据控件本体（三格 + 提交按钮）；锚缺位时返回 null，由 `missing()` 那条路点名 */
   function credBox(field: CredField): OpsField | null {
     if (sourceMount === null) return null;
     return sourceMount.querySelector(PANEL_ANCHORS.credField(field)) as OpsField | null;
   }
 
   /**
-   * 凭据提交（DEC-95 卡 A 的唯一写通道）：读两格 → **同一趟清空控件** → 现校 → 发一帧 `secrets.set`。
+   * 凭据提交（DEC-95 卡 A 的唯一写通道）：读三格 → **同一趟清空控件** → 现校 → 发一帧 `secrets.set`。
    *
    * 清控件先于发送是这条判据的全部：`send` 抛错、链路未就绪、被拒、未发送四种收场里，原文都不再
    * 比局部变量活得更久。回执文本只念被改的**字段名**（`plan.keys`），绝不拼原文（DEC-95 §2.3）。
@@ -563,6 +563,7 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     const values: Record<CredField, string> = {
       [CRED_FIELDS.room]: "",
       [CRED_FIELDS.sessdata]: "",
+      [CRED_FIELDS.authCode]: "",
     };
     for (const field of CRED_FIELD_LIST) {
       const box = credBox(field);
@@ -570,7 +571,11 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       values[field] = typeof box.value === "string" ? box.value : "";
       box.value = "";
     }
-    const plan = credPlanPayload(values[CRED_FIELDS.room], values[CRED_FIELDS.sessdata]);
+    const plan = credPlanPayload(
+      values[CRED_FIELDS.room],
+      values[CRED_FIELDS.sessdata],
+      values[CRED_FIELDS.authCode],
+    );
     if (!plan.ok) {
       credNotice = plan.reason;
       paintSource();
