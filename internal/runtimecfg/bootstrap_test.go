@@ -496,3 +496,51 @@ func credentialShapedRuns(text string) []string {
 	}
 	return nil
 }
+
+// TestLoadBootstrapEnhancerNeedsNoCode 锁 DEC-100 的装载面：enhancer 通道只填房号就算就绪，
+// 且下一步文案不许再点名身份码——「叫你去填一个这一轮不要求的键」正是「配了却没弹幕」最难归因的地方。
+func TestLoadBootstrapEnhancerNeedsNoCode(t *testing.T) {
+	p := scratchPaths(t, true)
+	mustWrite(t, p.ConfigBaseFile, templateConfigYAML(t))
+	mustWrite(t, p.ConfigLocalFile, "source:\n  active: enhancer\n  enhancer:\n    enabled: true\n    ackRisk: true\nsecrets:\n  rooms:\n    primary: \""+fixtureRoomID+"\"\n")
+	b := LoadBootstrap(p)
+	if b.State != StateReady {
+		t.Fatalf("enhancer 只缺身份码不该判未配置：%+v missing=%v msg=%q issues=%+v", b.State, b.Missing, b.Message, b.Issues)
+	}
+	if b.Room == nil || b.Room.NeedCode {
+		t.Fatalf("Room.NeedCode 要为假：%+v", b.Room)
+	}
+	if strings.Contains(b.Message, "secrets.codes.") {
+		t.Errorf("就绪态文案不该点身份码的名：%q", b.Message)
+	}
+	if b.Config == nil || b.Config.Get("source").Get("active").Str != "enhancer" {
+		t.Error("本机覆盖的通道名要落进生效配置")
+	}
+
+	// 对照臂：同样的 secrets，通道换成 stub 就把身份码算回缺项（规则只放宽 enhancer 一枚）
+	p2 := scratchPaths(t, true)
+	mustWrite(t, p2.ConfigBaseFile, templateConfigYAML(t))
+	mustWrite(t, p2.ConfigLocalFile, "secrets:\n  rooms:\n    primary: \""+fixtureRoomID+"\"\n")
+	b2 := LoadBootstrap(p2)
+	if b2.State != StateUnconfigured || len(b2.Missing) != 1 || b2.Missing[0] != "codes.host（占位值）" {
+		t.Errorf("stub 通道仍要算身份码缺项：%+v missing=%v", b2.State, b2.Missing)
+	}
+	if !strings.Contains(b2.Message, "secrets.codes.host") || !strings.Contains(b2.Message, "secrets.rooms.primary") {
+		t.Errorf("stub 的下一步要点名两枚引用：%q", b2.Message)
+	}
+
+	// enhancer 且房号也没填：缺项只剩房号，文案只指房号
+	p3 := scratchPaths(t, true)
+	mustWrite(t, p3.ConfigBaseFile, templateConfigYAML(t))
+	mustWrite(t, p3.ConfigLocalFile, "source:\n  active: enhancer\n  enhancer:\n    enabled: true\n    ackRisk: true\n")
+	b3 := LoadBootstrap(p3)
+	if b3.State != StateUnconfigured || len(b3.Missing) != 1 || b3.Missing[0] != "rooms.primary（占位值）" {
+		t.Errorf("enhancer 缺房号要照判未配置：%+v missing=%v", b3.State, b3.Missing)
+	}
+	if strings.Contains(b3.Message, "secrets.codes.host") {
+		t.Errorf("免掉的键不许出现在下一步文案里：%q", b3.Message)
+	}
+	if !strings.HasPrefix(b3.Message, b3.Room.Summary+"。下一步：") {
+		t.Errorf("message 仍要以 Room.Summary 起头：%q", b3.Message)
+	}
+}

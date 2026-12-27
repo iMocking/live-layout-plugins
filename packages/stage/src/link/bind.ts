@@ -22,7 +22,7 @@ import {
   type MetricMap,
   type OverlayMetricKey,
 } from "@soforge/live-layout-shared";
-import { renderEmptyFeed, renderFeed } from "../feed/feed.ts";
+import { renderEmptyFeed, renderFeed, type EmptyFeedKind } from "../feed/feed.ts";
 import { metricCellValues, withMetricValues } from "../hud/hud.ts";
 import type { FeedEntry } from "../feed/feed.ts";
 import type { LinkStore, StatusView } from "../link/store.ts";
@@ -92,9 +92,16 @@ export function feedSignature(entries: readonly FeedEntry[]): string {
   return JSON.stringify(entries.map((e) => [e.id, e.text]));
 }
 
-/** 事件流容器的内容：空序列回到零数据形态的空态行（REQ-14），不是留白 */
-export function feedMarkup(entries: readonly FeedEntry[]): string {
-  return entries.length === 0 ? renderEmptyFeed() : renderFeed(entries);
+/**
+ * 事件流容器的内容：空序列回到零数据形态的空态行（REQ-14），不是留白。
+ * `emptyKind` 只在**空序列**时生效：有事件时文案不参与，首屏静态骨架走缺省 `events`（那时
+ * 还没收过 `link.status`，按「不知道」画）。
+ */
+export function feedMarkup(
+  entries: readonly FeedEntry[],
+  emptyKind: EmptyFeedKind = "events",
+): string {
+  return entries.length === 0 ? renderEmptyFeed(emptyKind) : renderFeed(entries);
 }
 
 /**
@@ -120,10 +127,17 @@ export function statusPatch(view: StatusView): StatusPatch {
 
 export function computePatch(store: LinkStore): RenderPatch {
   const entries = store.feed();
+  const view = store.status();
+  // 空态分档（DEC-104 档①）：通道未就绪时要说「数据通道未接入」——
+  // 说「暂无达标事件」等于把「没有数据源」报成「没人说话」。
+  const emptyKind: EmptyFeedKind = view.channel === "unconfigured" ? "channel" : "events";
+  // 指纹只在空态那一段带通道位：有序列时通道翻转不该复播脉冲（feedSignature 语义一字未动）。
+  const signature =
+    entries.length === 0 ? emptyKind + "#" + feedSignature(entries) : feedSignature(entries);
   return {
     cells: cellPatches(store.metrics()),
-    feed: { markup: feedMarkup(entries), signature: feedSignature(entries) },
-    status: statusPatch(store.status()),
+    feed: { markup: feedMarkup(entries, emptyKind), signature },
+    status: statusPatch(view),
   };
 }
 

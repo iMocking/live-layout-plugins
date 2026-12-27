@@ -148,11 +148,23 @@ func LoadBootstrap(p paths.Paths) Bootstrap {
 	room := contract.ResolveRoomRefs(config, secrets)
 
 	if room.State == "unconfigured" {
+		// 下一步只点名**就绪判定真要求**的那几枚（DEC-100）：把已经填好的房号和 enhancer 不要求的
+		// 身份码一起念出来，会让用户读成「界面没看见我填的房号」——这正是「配了却没弹幕」最难归因的地方。
+		wants := make([]string, 0, 2)
+		if room.NeedRoom {
+			wants = append(wants, "secrets.rooms."+room.IDRef)
+		}
+		if room.NeedCode {
+			wants = append(wants, "secrets.codes."+room.CodeRef)
+		}
+		step := "下一步：按 " + p.ConfigLocalFile + " 里 secrets 段的引用名补全（该文件已被 gitignore）"
+		if len(wants) > 0 {
+			step = "下一步：在 " + p.ConfigLocalFile + " 的 secrets 段中填写 " +
+				strings.Join(wants, " / ") + "（该文件已被 gitignore）"
+		}
 		return Bootstrap{
-			State: StateUnconfigured,
-			Message: room.Summary + "。下一步：在 " + p.ConfigLocalFile +
-				" 的 secrets 段中填写 secrets.rooms." + room.IDRef + " / secrets.codes." + room.CodeRef +
-				"（该文件已被 gitignore）",
+			State:   StateUnconfigured,
+			Message: room.Summary + "。" + step,
 			Issues:  []contract.Issue{},
 			Missing: room.Missing,
 			Config:  config,

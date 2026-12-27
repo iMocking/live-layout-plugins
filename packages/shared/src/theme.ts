@@ -89,7 +89,17 @@ export type ThemeRadius = Record<(typeof THEME_RADIUS_KEYS)[number], number>;
 export type ThemeLineWidth = Record<(typeof THEME_LINE_KEYS)[number], number>;
 export type ThemeFonts = Record<(typeof THEME_FONT_KEYS)[number], string>;
 
-export const THEME_BACKGROUND_KINDS = ["plain", "gradient", "image"] as const;
+/**
+ * 整屏底景档位（DEC-66 / DEC-102）：
+ * - `plain` 令牌派生的主题默认场景（底色 + 光晕 + 斜向光带 + 底部栅格）；
+ * - `gradient` 主题渐变底；`image` 主题内嵌位图（`--lh-theme-bg-image`）铺满画布；
+ * - `none` **完全不画底景**——只留边框描线与槽位面板，给「浏览器源叠在下层画面之上」用。
+ *
+ * 三档之外的 `image` 与 `none` 组合都不报错：`none` 下已上传的背景位图只是不被绘制，与
+ * 「plain + 有图」同口径（现盘既有行为）。切到 `none` 要同时看 `alpha.*`——玻璃面板的
+ * 透明度是按暗场底设计的，缺底景那层会把面板冲成灰白（`hud.css` 同句警告）。
+ */
+export const THEME_BACKGROUND_KINDS = ["plain", "gradient", "image", "none"] as const;
 export type ThemeBackgroundKind = (typeof THEME_BACKGROUND_KINDS)[number];
 
 export interface ThemeBackground {

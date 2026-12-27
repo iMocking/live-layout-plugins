@@ -504,7 +504,7 @@ test/contract-pack.test.mjs     # Node 侧对账 + 反空断言（§6.3）
 
 ### 7.1 论证
 
-1. **预算的定义面没被触碰**：上限常量与分组判据都在 `test/bundle-purity.test.mjs`（现读 `ON_AIR_LIMIT = 40960` / `PROBE_LIMIT = 4096`；上限值是 DEC-52 的用户裁决，**代码侧不许改**）。分组按「产物引用图」算：`index.html` 引用的 JS chunk = 播出面，其余入口各归其组，且有 `orphan` 为空、组间不相交两条口径锁。
+1. **预算的定义面没被触碰**：上限常量与分组判据都在 `test/bundle-purity.test.mjs`（本件写作时现读 `ON_AIR_LIMIT = 40960` / `PROBE_LIMIT = 4096`；上限值当时是 DEC-52 的用户裁决，**代码侧不许改**——该句现态已由 DEC-103 更正为「抬限须同批立 DEC + 附现跑实测 + 写明授权来源」，现值 **49152**）。分组按「产物引用图」算：`index.html` 引用的 JS chunk = 播出面，其余入口各归其组，且有 `orphan` 为空、组间不相交两条口径锁。
 2. **播出面内容的唯一来源是 `apps/overlay/src/**` + `packages/shared/src` 经根入口 / `/theme` 的导出面**。本批三条不变量成立即不受影响：① 不动 `apps/overlay/**` 任何源文件；② 不给 `packages/shared/src/index.ts` 加任何新再导出（§2 约束 A + 播出面禁集双重锁）；③ 不改 `apps/overlay/vite.config.ts` 的 `input` 表与 `outDir`。
 3. **网关产物与播出面物理隔离**：Go 二进制落 `dist/gateway/`（§1.3），`bundle-purity` 只 `readdir` `dist/overlay`，二者唯一的公共面是「同一枚根 `dist`」——那也只是 `emptyOutDir` 的互删风险（DEC-41 已用 `test/build-outdir.test.mjs` 的形制机检挡住清空**之前**那一腿，端到端那一腿仍是登记欠账）。
 4. **一个真实的间接风险**：`npm test` 自带 `npm run build`，而 `ensureFreshBuild()` 拿产物 mtime 与手写面比。把 `go build` 插进 `build:gateway` 会改变 `dist/gateway/*` 的时间戳，但**不改变** `apps/overlay/src/**` 与 `packages/shared/src/**` 的 mtime ⇒ 不触发判过期。反例（要避开）：若让 Go 构建顺带改写 `packages/shared/src` 下任何文件（例如把契约件生成到源码目录里），下一轮纯净性会判产物过期并自己重跑 vite 构建——多花一次构建是小，「谁改写了源码目录」是大。
@@ -534,7 +534,7 @@ test/contract-pack.test.mjs     # Node 侧对账 + 反空断言（§6.3）
 | 6 | Go 侧是否保留 `layout.slots` 的越界校验（要就得同源搬槽名表 + 几何推导） | **保留**（与 §3.4 的字段表完整性一致，且 `config.apply` 的拒因面不能缩水） | 裁掉＝**行为差异**：同一条补丁 TS 侧拒、Go 侧收。若选裁，必须同时把 §2 表里 `slots` / `tokens` 两行改成「TS 保留」并在 DEC 里写明这条差异，否则 accept 棒会把差异读成 bug |
 | 7 | 官方通道（`/v2/app/start` + 双签 + 长连，M3 的 T-3.2/T-3.3）随本批 Go 化，还是等 M3 再说 | **随本批：Go 直接实现，不留 TS 半成品**（现读实现数为 0，此刻没有返工成本） | 等 M3：会出现「Go 只有桩源，官方通道要用 TS 或再翻一次」的二次迁移。风险要点名：本批因此**不能**用官方通道做验收证据（现盘本来也不能，REQ-26 / DEC-17 已定「官方通道不进 v1 验收」） |
 | 8 | `config.applied` 回显帧（DEC-34 双证缺的那一半）是否随批补 | **不补**，另批 | 随批＝把「契约迁移」和「新增契约」混在一轮，红因无法归因（本仓纪律：注入与新增判据不同批评审） |
-| — | （不属于本批，但必须重复一次以免被误改）`ON_AIR_LIMIT = 40960` 与播出面基线 | **只有用户能改**，且必须附现跑 `npm run build` 的实测 | 代码侧为跑绿而改预算数＝缺陷（DEC-40 / DEC-52 已两次明写这条纪律） |
+| — | （不属于本批，但必须重复一次以免被误改）本件写作时的 `ON_AIR_LIMIT = 40960` 与播出面基线 | **拍板权在用户**，且必须附现跑 `npm run build` 的实测 | 代码侧为跑绿而改预算数＝缺陷（DEC-40 / DEC-52 已两次明写这条纪律）。**2026-12-27 更正**：该值已被抬到 **49152** 并换成「基线 + 单批涨幅」两臂（DEC-103）；纪律未被废除，变的是落账形态——本行原句保留作历史读数 |
 
 ---
 

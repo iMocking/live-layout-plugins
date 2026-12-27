@@ -9,6 +9,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   ENVELOPE_VERSION,
   EMPTY_VALUE_PLACEHOLDER,
@@ -21,6 +22,7 @@ import {
   THEME_ASSET_MAX_CHARS,
   THEME_ASSET_PREFIX,
   THEME_ASSET_TOTAL_MAX_CHARS,
+  THEME_BACKGROUND_KINDS,
   THEME_TICKER_ITEM_MAX,
   THEME_TICKER_MAX,
   isValidThemeAsset,
@@ -272,7 +274,8 @@ test("classicMarkup：五分区包围盒与布局表同源，全在安全区内�
   const theme = resolveTheme({ template: "classic", style: "cute" });
   const markup = classic.classicMarkup(theme);
   assert.ok(
-    markup.startsWith('<div class="lh-classic" data-template="classic" data-style="cute">'),
+    // 根节点自 DEC-102 起还带 data-bg-kind（云朵挂在 .lh-classic 的伪元素上，按档撤掉），故不收尾于 `>`
+    markup.startsWith('<div class="lh-classic" data-template="classic" data-style="cute"'),
   );
   assert.ok(
     markup.includes('<div class="lh-classic-bg" data-bg-kind="plain" aria-hidden="true"></div>'),
@@ -1370,5 +1373,139 @@ test("位图上传：fitWithin 等比缩不放、只认四种位图 MIME、压�
     assert.equal(result.ok, false, `${type} 被当位图收下`);
     assert.match(result.message, /PNG/, "拒收文案要说明只收哪几种位图");
     assert.equal(result.asset, undefined);
+  }
+});
+
+/* ------------------------------------------------------------------ *
+ * DEC-102 · 透明底景档（background.kind = "none"）
+ * ------------------------------------------------------------------ */
+
+/** 取选择器的声明块正文（与 frame-static.test.mjs 的 .lh-slot--x 取块同一口径） */
+function cssBlock(css, selector) {
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // 选择器组写成 `a,\nb {…}` 时两枚都要取得到块，故允许 selector 后面先跟逗号表
+  const m = new RegExp(`${esc}\\s*(?:,\\s*[^{}]*)?\\{([^}]*)\\}`).exec(css);
+  return m ? m[1] : null;
+}
+
+const HUD_CSS = readFileSync(new URL("hud/hud.css", SRC), "utf8");
+const CLASSIC_CSS = readFileSync(new URL("classic/classic.css", SRC), "utf8");
+
+test("DEC-102 加档位必须连着样式表面：枚举里每一档在两模板各有自己的规则", () => {
+  // 断「每一档都有规则」而不是只断 none 有——下一枚档位加进来时这条仍咬得住
+  for (const kind of THEME_BACKGROUND_KINDS) {
+    assert.ok(
+      HUD_CSS.includes(`.lh-hud-bg[data-bg-kind="${kind}"] {`),
+      `hud.css 没有 ${kind} 档的底景规则（枚举加了、样式忘了＝该档在 cyber 上是死面）`,
+    );
+    assert.ok(
+      CLASSIC_CSS.includes(`.lh-classic-bg[data-bg-kind="${kind}"] {`),
+      `classic.css 没有 ${kind} 档的天空板规则（枚举加了、样式忘了＝该档在 classic 上是死面）`,
+    );
+  }
+  assert.ok(THEME_BACKGROUND_KINDS.includes("none"));
+  assert.deepEqual(
+    // 入参是整份主题配置（缺 template / style 会先报 missing），不是裸 overrides
+    validateThemeConfig({
+      template: "cyber",
+      style: "cyber",
+      overrides: { background: { kind: "none" } },
+    }),
+    [],
+    "透明档应通过主题校验（否则存盘被拒）",
+  );
+});
+
+test("DEC-102 透明档 markup：只换档位属性，边框 / 槽位 / 立绘一个都不动", () => {
+  const left = asset("png");
+  const none = resolveTheme({
+    template: "cyber",
+    style: "cyber",
+    overrides: { background: { kind: "none" }, decor: { left } },
+  });
+  const page = compose.renderOverlayFor(none, false);
+  assert.ok(
+    page.includes('<div class="lh-hud-bg" data-bg-kind="none" aria-hidden="true"></div>'),
+    "档位要写到底景节点上（CSS 靠它撤底色）",
+  );
+  const base = compose.renderOverlay(false);
+  const count = (text, re) => (text.match(re) ?? []).length;
+  for (const re of [/data-layer="frame"/g, /data-slot="/g, /<section/g, /id="lh-main-cutout"/g]) {
+    assert.equal(count(page, re), count(base, re), `透明档动了整屏结构（${re.source}）`);
+  }
+  assert.ok(page.includes('class="lh-hud-scene"'), "场景层不因透明档消失（立绘还要排在里面）");
+  assert.ok(page.includes(`src="${left}"`), "立绘在透明档仍出节点：透明的是底景，素材由用户自己清");
+
+  // classic：根节点也带档位——云朵挂在 .lh-classic 的伪元素上，只能由根属性撤掉
+  const classicNone = classic.classicMarkup(
+    resolveTheme({
+      template: "classic",
+      style: "cute",
+      overrides: { background: { kind: "none" } },
+    }),
+  );
+  assert.ok(
+    classicNone.includes(
+      '<div class="lh-classic" data-template="classic" data-style="cute" data-bg-kind="none">',
+    ),
+    "classic 根节点要带档位，否则云朵无法按档撤",
+  );
+  assert.ok(
+    classicNone.includes(
+      '<div class="lh-classic-bg" data-bg-kind="none" aria-hidden="true"></div>',
+    ),
+  );
+  assert.ok(
+    classic
+      .classicMarkup(resolveTheme({ template: "classic", style: "cute" }))
+      .includes('data-style="cute" data-bg-kind="plain">'),
+    "档位属性恒发（不是只有透明档才发），两档的云朵钩子形制必须一致",
+  );
+
+  // 换档要重画 DOM 而不只刷变量（structureKey 已吃 background.kind）
+  assert.notEqual(
+    stageMod.structureKey(none),
+    stageMod.structureKey(resolveTheme({ template: "cyber", style: "cyber" })),
+    "透明档没进结构键：切档后底景节点不会重画",
+  );
+});
+
+test("DEC-102 透明档样式：两模板各自撤掉整屏底景，且压得住默认档", () => {
+  const hudNone = cssBlock(HUD_CSS, '.lh-hud-bg[data-bg-kind="none"]');
+  assert.ok(hudNone, 'hud.css 缺 .lh-hud-bg[data-bg-kind="none"] 规则');
+  assert.match(hudNone, /background[^;]*transparent/, "cyber 透明档没撤底色");
+  // 基座底色不许顺手改成 transparent：image 档靠它兜底（DEC-66），撤了会连带改三档观感
+  assert.match(
+    cssBlock(HUD_CSS, ".lh-hud-bg"),
+    /background-color:\s*var\(--lh-color-surface\)/,
+    "基座 .lh-hud-bg 的兜底色被动过",
+  );
+
+  const classicNone = cssBlock(CLASSIC_CSS, '.lh-classic-bg[data-bg-kind="none"]');
+  assert.ok(classicNone, 'classic.css 缺 .lh-classic-bg[data-bg-kind="none"] 规则');
+  assert.match(classicNone, /background[^;]*transparent/, "classic 透明档没撤天空板");
+  assert.match(classicNone, /box-shadow:\s*none/, "classic 透明档没撤天空板描边");
+  // 顶部压暗带与那颗 ✦ 是伪元素盒，只有 content:none 才真的不出盒
+  for (const pseudo of ["::before", "::after"]) {
+    assert.match(
+      cssBlock(CLASSIC_CSS, `.lh-classic-bg[data-bg-kind="none"]${pseudo}`) ?? "",
+      /content:\s*none/,
+      `classic 透明档没撤天空板的 ${pseudo} 装饰`,
+    );
+    assert.match(
+      cssBlock(CLASSIC_CSS, `.lh-classic[data-bg-kind="none"]${pseudo}`) ?? "",
+      /content:\s*none/,
+      `classic 透明档没撤根节点的 ${pseudo} 云朵`,
+    );
+  }
+
+  // none 与 plain / gradient / image 特异性并列 (0,2,0)，压过它们靠的是来源序 ⇒ 顺序锁
+  const at = (sel) => CLASSIC_CSS.indexOf(sel);
+  const noneAt = at('.lh-classic-bg[data-bg-kind="none"] {');
+  for (const kind of ["plain", "gradient", "image"]) {
+    assert.ok(
+      at(`.lh-classic-bg[data-bg-kind="${kind}"] {`) < noneAt,
+      `${kind} 档规则排到了透明档之后：同特异性下天空板会盖回底色`,
+    );
   }
 });

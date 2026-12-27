@@ -164,6 +164,49 @@ test("模板 secrets 段原样带占位 → 未配置；两个引用都填真值
   assert.match(noSecrets.summary, /未配置/);
 });
 
+/**
+ * 必需集按通道取（DEC-100）：`secrets.codes.<codeRef>` 现盘装的是观众态 SESSDATA，enhancer 空着
+ * 也能出事件（2026-12-27 现网实测 uid=0 收到 chat.raw）⇒ 不为它判「未配置」；官方通道要的是
+ * credentials 段的 access_key/access_secret（REQ-26）。Go 侧同规则在 `internal/contract/secrets.go`。
+ */
+test("缺身份码只在 stub / open 通道算未配置；enhancer 只填房号就算就绪", () => {
+  const roomOnly = structuredClone(secretsExample);
+  roomOnly.rooms[configExample.room.idRef] = ["27", "13", "22", "04"].join("");
+  // codes 段维持模板占位值 = 等于没填
+
+  const forKind = (active) => {
+    const cfg = structuredClone(configWithoutSecrets());
+    cfg.source.active = active;
+    cfg.source.enhancer = { enabled: true, ackRisk: true };
+    const checked = validateOverlayConfig(cfg);
+    assert.equal(checked.ok, true, `${active} 夹具本身非法：${JSON.stringify(checked.issues)}`);
+    return resolveRoomRefs(checked.value, roomOnly);
+  };
+
+  const enh = forKind("enhancer");
+  assert.equal(enh.state, "configured", "enhancer 只缺身份码不该判未配置");
+  assert.equal(enh.needRoom, true);
+  assert.equal(enh.needCode, false);
+  assert.match(enh.summary, /本通道不要求身份码/);
+  assert.ok(!enh.summary.includes("code=missing"), "摘要不许留一个假缺项");
+
+  for (const kind of ["stub", "open"]) {
+    const r = forKind(kind);
+    assert.equal(r.state, "unconfigured", `${kind} 通道仍把身份码算进必需集`);
+    assert.deepEqual(r.missing, [`codes.${configExample.room.codeRef}（占位值）`]);
+    assert.equal(r.needCode, true);
+    assert.match(r.summary, /^未配置：codes\./);
+  }
+
+  // 房号对任何通道都必需：enhancer 缺房号照样判未配置
+  const enhCfg = structuredClone(configWithoutSecrets());
+  enhCfg.source.active = "enhancer";
+  enhCfg.source.enhancer = { enabled: true, ackRisk: true };
+  const placeholder = resolveRoomRefs(validateOverlayConfig(enhCfg).value, secretsExample);
+  assert.equal(placeholder.state, "unconfigured");
+  assert.deepEqual(placeholder.missing, [`rooms.${configExample.room.idRef}（占位值）`]);
+});
+
 /* ------------------------------------------------------------------ *
  * 3. 忽略规则与逐字段说明
  * ------------------------------------------------------------------ */

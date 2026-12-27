@@ -25,6 +25,17 @@ type RoomResolution struct {
 	// HasRoomID / HasCode 表达 JS 的「键存在与否」（undefined 与空串在摘要里不同形制）。
 	HasRoomID bool
 	HasCode   bool
+	// NeedRoom / NeedCode 是**当前数据源通道**对就绪判定的必需引用集（DEC-100）。
+	//
+	// `codes.<codeRef>` 在现盘的真实内容是观众态 SESSDATA（写入面 `internal/transport/secretscfg.go`，
+	// 消费点 `internal/transport/server.go:512` → `internal/enhancer/enhancer.go:361`），而 enhancer
+	// 空 SESSDATA 走匿名：2026-12-27 现网实测 uid=0、昵称打码、`chat.raw` 照常流入 ⇒ enhancer 不为
+	// 它判「未配置」。官方通道的凭据是 `credentials.*.access_key/access_secret`（REQ-26），不吃这一格。
+	// `stub` 与 `open`（含未知值）维持两枚都必需：默认通道是 `stub`，T-0.4 / AC-A-01 锁的「模板原样
+	// 复制过去仍算未配置」就落在这一形制上；`open` 还没接流（占位源发 `source-not-ready`），
+	// 宁可多报一条缺项，也不让它在缺凭据时静默出一屏空板。
+	NeedRoom bool
+	NeedCode bool
 }
 
 var placeholderPatterns = []string{
@@ -82,14 +93,32 @@ func refState(table *Object, key string) string {
 	return RefPresent
 }
 
+// roomRefsFor 是就绪判定对密钥引用的必需集（DEC-100；TS 侧 `secrets.ts` 的 `roomRefsFor` 同源）。
+//
+// 只有 `enhancer` 免掉 `codes.<codeRef>`：这一条是现网实测出来的，不是推断——空 SESSDATA 走完
+// room_init → getDanmuInfo → WS AUTH 后 `DANMU_MSG` 正常流入（观众态匿名，uid=0）。免它不等于
+// 它没用：填了就以登录态收流，所以外显要说「不要求」，不能说「用不上」。`open` 与未知值仍算必需
+// （理由见 `RoomResolution.NeedCode`）。
+func roomRefsFor(active string) (needRoom bool, needCode bool) {
+	if active == "enhancer" {
+		return true, false
+	}
+	return true, true
+}
+
 // ResolveRoomRefs 解析房间引用：缺文件、缺键、值是占位形态都是「未配置」，不抛异常。
+//
+// 「缺什么」按 `config.source.active` 取必需集（DEC-100）：enhancer 通道不因缺身份码而判未配置。
 func ResolveRoomRefs(config *Object, secrets *Object) RoomResolution {
 	idRef := ""
 	codeRef := ""
+	active := ""
 	if config != nil {
 		idRef = config.Get("room").ObjOrEmpty().Get("idRef").StringOr("")
 		codeRef = config.Get("room").ObjOrEmpty().Get("codeRef").StringOr("")
+		active = config.Get("source").ObjOrEmpty().Get("active").StringOr("")
 	}
+	needRoom, needCode := roomRefsFor(active)
 	missing := []string{}
 	if config == nil {
 		missing = append(missing, "config（未找到运行配置文件）")
@@ -108,14 +137,14 @@ func ResolveRoomRefs(config *Object, secrets *Object) RoomResolution {
 		idState = refState(rooms, idRef)
 		codeState = refState(codes, codeRef)
 	}
-	if secrets != nil && idState != RefPresent {
+	if secrets != nil && needRoom && idState != RefPresent {
 		if idState == RefMissing {
 			missing = append(missing, "rooms."+orEmptyRef(idRef))
 		} else {
 			missing = append(missing, "rooms."+idRef+"（占位值）")
 		}
 	}
-	if secrets != nil && codeState != RefPresent {
+	if secrets != nil && needCode && codeState != RefPresent {
 		if codeState == RefMissing {
 			missing = append(missing, "codes."+orEmptyRef(codeRef))
 		} else {
@@ -124,15 +153,22 @@ func ResolveRoomRefs(config *Object, secrets *Object) RoomResolution {
 	}
 
 	out := RoomResolution{
-		State:   "unconfigured",
-		IDRef:   idRef,
-		CodeRef: codeRef,
-		Missing: missing,
+		State:    "unconfigured",
+		IDRef:    idRef,
+		CodeRef:  codeRef,
+		Missing:  missing,
+		NeedRoom: needRoom,
+		NeedCode: needCode,
 	}
 	if len(missing) == 0 {
 		out.State = "configured"
-		out.Summary = "房间引用已解析（idRef=" + idRef + ", code=" +
-			MaskSecret(codes.Get(codeRef)) + "）"
+		if needCode {
+			out.Summary = "房间引用已解析（idRef=" + idRef + ", code=" +
+				MaskSecret(codes.Get(codeRef)) + "）"
+		} else {
+			// 本通道不要求这一格：摘要既不许留 `code=missing` 的假缺项，也不许说成「用不上」（DEC-100）
+			out.Summary = "房间引用已解析（idRef=" + idRef + "，本通道不要求身份码）"
+		}
 	} else {
 		out.Summary = "未配置：" + strings.Join(missing, "、")
 	}

@@ -76,6 +76,16 @@ export interface StatusView {
   text: string;
   /** 最后一个**携带数据**的帧的本地时刻；null = 从未收到 */
   lastKnownTs: number | null;
+  /**
+   * 网关 `link.status` 内层报回来的**数据通道**态（DEC-104）；null = 这一场还没收到过该帧。
+   *
+   * 它与 `state` 是两条轴，别合并：`state` 是这条页面与网关之间的 WS 相位，
+   * `channel` 是网关与真实数据源之间的通道态。`connected + unconfigured` 是合法组合
+   * （页面连上了网关、通道没就绪），而它正是「配了房号却没弹幕」在画面上唯一能落地的证据。
+   * 本批只把它交给事件流空态分流，不参与 `state` 推导——那条（档②）要动链路语义与既有
+   * AC 读数，代价明显更大，仍待裁（docs/design/danmaku-ledger-and-room-credentials.md §9 末条）。
+   */
+  channel: LinkState | null;
 }
 
 export interface StoreCounters {
@@ -178,6 +188,8 @@ export function createStore(opts: StoreOptions = {}): LinkStore {
   let phase: LinkState = "unconfigured";
   /** 网关 `link.status` 的降级位；null = 这一场还没收到过该帧 */
   let gatewayDegraded: boolean | null = null;
+  /** 网关报的数据通道态（DEC-104）；null = 还没收到该帧，此时按「不知道」画 */
+  let channelState: LinkState | null = null;
   let lastKnownTs: number | null = null;
   /** 时长锚点：`atTs` 时刻的时长是 `seconds`；`live` 结束后 anchor 关闭、数值冻结 */
   let liveAnchor: { seconds: number; atTs: number } | null = null;
@@ -283,6 +295,12 @@ export function createStore(opts: StoreOptions = {}): LinkStore {
   function applyLinkStatus(payload: Record<string, unknown>): ApplyKind {
     counters.linkStatus += 1;
     gatewayDegraded = payload["degraded"] === true;
+    // 载荷真实形制是顶层 degraded / reasonCode + 内层 status{kind,state,…}（internal/hub/hub.go
+    // 的 PublishStatus）。认档用 STATUS_WORDS 的键集而不是再抄一份四枚字面：本层对外显的
+    // 不变量正是「每一档都有词」，漏一档会在角落标记上现形。
+    const inner = payload["status"] as Record<string, unknown> | undefined;
+    const state = inner && typeof inner === "object" ? inner["state"] : undefined;
+    channelState = typeof state === "string" && state in STATUS_WORDS ? (state as LinkState) : null;
     touch();
     return "control";
   }
@@ -348,7 +366,7 @@ export function createStore(opts: StoreOptions = {}): LinkStore {
         phase === "connected" && gatewayDegraded === true ? "degraded" : phase;
       const word = STATUS_WORDS[state];
       const text = lastKnownTs === null ? word : `${word} · 最后已知 ${formatClock(lastKnownTs)}`;
-      return { state, text, lastKnownTs };
+      return { state, text, lastKnownTs, channel: channelState };
     },
     counters() {
       return { ...counters };

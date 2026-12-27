@@ -14,7 +14,7 @@
 | DEC-81 | 双工程边界 | 拆两工程 | `apps/live` ＝ 播出面 index ＋ 探针 probe（2 个 HTML 入口、无路由）；`apps/console` ＝ editor / ops / preview 三页合成一个 SPA（单 HTML 入口 + Hash 路由）；`apps/overlay` 经 `git mv` 纯搬移变为 `apps/live`；产物 `dist/live` / `dist/console`，`dist/overlay` 退场 |
 | DEC-81 | 共享渲染核 | 新包 `packages/stage` | `@soforge/live-layout-stage`（源码直出，不用 tsc 产物）承接 22 个渲染 / 链路模块 + 2 个 vite 构建助手（`gateway-inject`、`vendor-chunks`）；**网关客户端不进 `packages/shared`** |
 | DEC-82 | 路由形制 | react-router v8 + Hash | console 用 `createHashRouter` 数据路由（集中 routes 表、`children` + `<Outlet/>`、`handle`、`lazy`、`loader` redirect）；live **不装路由**；probe 保持独立 HTML + 纯 TS（不加 React、不加路由） |
-| DEC-83 | 体积门禁换形制 | 三面口径 | 自有面（上限 40960，用户所有，未动）／ vendor 面（**新上限待用户拍板**，拍板前只记录 + 下限）／ 探针入口 chunk（上限 4096，未动）；同批补 AC-A-44 的机检 runner |
+| DEC-83 | 体积门禁换形制 | 三面口径 | 自有面（**本件写作时**上限 40960、拍板权在用户、未动 → 2026-12-27 DEC-103 抬到 49152 并加「基线 + 单批涨幅」两臂）／ vendor 面（**新上限待用户拍板**，拍板前只记录 + 下限 → 同由 DEC-103 结案，现落 `320 * 1024`）／ 探针入口 chunk（上限 4096，未动）；同批补 AC-A-44 的机检 runner |
 | DEC-84 | console 端口 | 5174 | 三处单一来源（`DEFAULT_PORTS.console`、Go `contract/ports.go`、契约件 `ports.defaults`）；白名单扩至含 `http://127.0.0.1:5174`；**修订 DEC-44**（ops / preview 随 console 迁出 5173，5173 只留 live 两页 + 网关）；`lh-dev` 起第二枚 vite |
 | DEC-85 | GORM 持久化 | opt-in 默认不落库 | 配置在 overlay 配置第 10 个顶层键 `persist`（**改文件 + 重启生效**，不可热改）；sqlite 默认 `<dataDir>/events.local.sqlite`，PG 经 `secrets.local.json` 的 `databases.<ref>.dsn`；**自带版本化迁移**（不用裸 AutoMigrate）；单 `events` 表 + `sessions` + `schema_migrations` |
 | DEC-86 | 写入与查询面 | hub 旁路 + 只读 GET `/api/*` | 有界队列满则丢弃计数，**绝不阻塞播出面**；`/status.storage` 状态块 + 契约新族 `storage`；`/api/events`、`/api/events/count`、`/api/sessions`；白名单 Origin 才发 ACAO，否则 403；不推 WS、不引第三方迁移库 |
@@ -707,7 +707,7 @@ PG 实机自动化测试、WS / SSE 推送、查询 UI、DELETE、全文搜索�
 
 ### 8.1 已裁决（不再问；本文沿用）
 
-两端 React（DEC-27 / 28）；结构锚逐字保留 + 纯函数 HTML 路径保留（DEC-29）；不引 SSR 元框架；体积闸门换形制与 React 同批（DEC-29）；`ON_AIR_LIMIT 40960` / `PROBE_LIMIT 4096` 用户所有；docs 四份 + 设计件并立；并行棒在改的 `scripts/…` 不得互踩。
+两端 React（DEC-27 / 28）；结构锚逐字保留 + 纯函数 HTML 路径保留（DEC-29）；不引 SSR 元框架；体积闸门换形制与 React 同批（DEC-29）；`ON_AIR_LIMIT 40960` / `PROBE_LIMIT 4096` 用户所有（**2026-12-27 更正**：自有面现值 49152，抬限的授权来源与形制见 `docs/02` DEC-103；`PROBE_LIMIT 4096` 未动）；docs 四份 + 设计件并立；并行棒在改的 `scripts/…` 不得互踩。
 
 ### 8.2 待用户拍板（6 条；各带推荐）
 
@@ -731,7 +731,7 @@ PG 实机自动化测试、WS / SSE 推送、查询 UI、DELETE、全文搜索�
 ### 8.3 风险登记
 
 - R-1 **B-1 阻塞**（拍板 3）：缓释——P0 / P1 与 console 不涉渲染实现，可先落。
-- R-2 **vendor 上限缺位**（拍板 1 前）：靠「vendor 混入自有面 → 40960 立刻红」+ 下限 + 结构根因 + 禁 token 兜底。
+- R-2 **vendor 上限缺位**（拍板 1 前）：靠「vendor 混入自有面 → 自有面上限立刻红」+ 下限 + 结构根因 + 禁 token 兜底。**已随 DEC-103 结案**：`VENDOR_LIMIT` 现落 `320 * 1024`（本件写作时自有面是 40960，该值现为 49152——原句里的裸数保留作那一刻的历史读数）。
 - R-3 **`@vitejs/plugin-react` 6.x 与 vite 7.3.8 不兼容**：锁 `^5.2.0`；将来升 vite 8 再升 6.x。
 - R-4 **并行改冲突**：`scripts/lib/contract-pack.mjs`、`test/contract-pack.test.mjs`、`test/dev-entrypoint.test.mjs`、`cmd/lh-dev`、`internal/launch`、`internal/contract` 正被 switch-2 改。缓释：串行 P0 → P1 → P2 → P3 → P4 → P5，动前 `git status` / `git log` 现读。
 - R-5 **editor 孤岛包装风险**（69KB 模块顶层 `byId` 常量内移）：机械包装可能漏清理（listener 重复挂）。缓释：`git diff -w` 审阅；清理函数逐条对 `addEventListener` 现扫；路由往返（editor → ops → editor）手测进回报。

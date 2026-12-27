@@ -92,7 +92,8 @@ function regionBody(name: ThemeRegionKey, theme: ResolvedTheme): string {
 /** 解析后的主题 → 「经典分区」整页 markup（纯函数，Node 测试直接调用） */
 export function classicMarkup(theme: ResolvedTheme): string {
   const parts: string[] = [
-    `<div class="lh-classic" data-template="classic" data-style="${theme.style}">`,
+    // 根节点也带底景档：云朵挂在 .lh-classic 的伪元素上，透明档要连它们一起撤（DEC-102）
+    `<div class="lh-classic" data-template="classic" data-style="${theme.style}" data-bg-kind="${theme.background.kind}">`,
     `  <div class="lh-classic-bg" data-bg-kind="${theme.background.kind}" aria-hidden="true"></div>`,
   ];
   if (theme.decor.left !== "") {

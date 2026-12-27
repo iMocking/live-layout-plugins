@@ -109,7 +109,7 @@
 
 - 新增入站写帧 `secrets.set` + 出站回执 `secrets.state`，形制照 `storage.save` / `storage.state`
   （`hub.ts` 来源门五条 + `hub.counters` 计数 + ops / editor 握手补发），**不复用** `config.apply`
-  ——`inbound.go:166-203` 的 `config.apply` 只动计数器，且热改跳过 `crossFieldIssues`，语义是「生效配置」而不是「落盘真值」。
+  ——`inbound.go:176-213` 的 `config.apply` 只动计数器，且热改跳过 `crossFieldIssues`，语义是「生效配置」而不是「落盘真值」。
 - 每对写帧让 `CONTROL_TYPES` 13 → 15、`WIRE_TYPES` 24 → 26。若与 DEC-92 的 `config.save` / `config.state` 同批落，
   就是 13 → **17** / 24 → **28**；分两批各自 +2。契约件（`contract/gateway-v1.json`）须重新生成（`npm run gen:check` 对账）。
 

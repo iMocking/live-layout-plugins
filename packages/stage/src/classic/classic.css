@@ -16,7 +16,7 @@
   pointer-events: none;
 }
 
-/* 整块天空板：圆点 + 斜纹 + 天空渐变；kind=image 时换成用户背景图 */
+/* 整块天空板：圆点 + 斜纹 + 天空渐变；kind=image 时换成用户背景图，kind=none 时整层不画（DEC-102） */
 .lh-classic-bg {
   position: absolute;
   top: 0;
@@ -81,6 +81,28 @@
   color: var(--lh-color-surface);
   opacity: 0.9;
   text-shadow: 0 2px 0 rgba(var(--lh-color-ink-rgb), 0.22);
+}
+
+/*
+ * 透明档（DEC-102）：与 cyber 的 .lh-hud-bg[data-bg-kind="none"] 同语义——整屏底景不画。
+ * classic 的底景由三处组成，逐一撤：天空板自身的底色 / 图案、它的双圈 inset 描边、顶部压暗带
+ * 与那颗 ✦；再就是挂在模板根节点上的两团云（故 classic.ts 把 data-bg-kind 同时写到根上）。
+ * 与 plain / gradient / image 同为 (0,2,0)，生效靠**本规则排在三档之后**（勿上移）。
+ * 分区面板仍由 data-filled / regions 控制，本档不越权改它们。
+ */
+.lh-classic-bg[data-bg-kind="none"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+.lh-classic-bg[data-bg-kind="none"]::before,
+.lh-classic-bg[data-bg-kind="none"]::after {
+  content: none;
+}
+
+.lh-classic[data-bg-kind="none"]::before,
+.lh-classic[data-bg-kind="none"]::after {
+  content: none;
 }
 
 /* 云朵：左下 / 右上两团（三枚圆叠成云形，整体模糊） */

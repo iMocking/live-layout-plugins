@@ -1,4 +1,12 @@
-# 单文件交付与系统托盘规格（草案 · **DEC-90 待签核，未落码**）
+# 单文件交付与系统托盘规格（**DEC-90 已落码，2026-12-27 追认签核**）
+
+> **现态（2026-12-27）**：`cmd/lh-app` + `internal/webfs` + `internal/tray` 已落码入库（代码笔 `77d6428`），
+> DEC-90 已在 `docs/02` 立为**追认条目**（登记在落码之后，顺序与理由写在该条里），用户同日选定它当**上线入口**。
+> 本件下文所有「草案 / 待签核 / 未落码」措辞自本条起按**历史态**读；§8 的阶段与 §9 的未决项变成「已完成」与
+> 「仍待人工」两栏。**同日实测**：`npm run dist:desktop` rc 0 出 `dist/desktop/desktop_liveapp_windows_amd64_portable.exe`
+  30,757,888 B；真起该 exe（空配置目录 + `--source stub` + `--port 5399`）四址横幅齐、`/live/` `/console/` `/status` 200、
+  `/ws` 101、`/api/events` 503 —— 逐项读数与未证面见 `docs/04` AC-A-81。
+> **仍未跑**：双击 → 托盘菜单收尾的人工腿；macOS / Linux 托盘面（`internal/tray` 非 Windows 只有编译面 stub）。
 
 读者与用途：本件回答「打包结果是单文件启动 + 托盘常驻」这一形态要怎么在现盘落、会动到哪几处既有锁、哪些必须用户拍板。**本件不给代码、不改任何既有文件**；§8 的阶段与 §9 的未决项是签核轮的唯一议题清单。
 
@@ -117,6 +125,7 @@
 - **P2 `cmd/lh-app` + 托盘**：Windows 先行（纯 syscall 路径），mac/Linux 只保证**编译面**、运行面按 §5 记未验证。红证：菜单项 URL 生成函数逐条断（状态 / 日志 / 配置台三枚）。
 - **P3 构建矩阵与发行件**：版本单点先行（Go 侧 `Version` 常量 + `-ldflags -X`，`lh-app --version` 与 doctor 指纹同源），再 `scripts/build-go.mjs` 的 `--os/--arch/--flavor`，最后把 descriptor 的 `versionInPackage` 翻成真并扩在册档位。红证：手改一枚在册产物字节 ⇒ `sha256sum -c dist/desktop/SHA256SUMS.txt` 红（清单由范式自动出账，本批不再自建 `dist:check`）。
 - **P4 docs 面**：DEC-90 落 `docs/02`（含对 DEC-24 / DEC-41 的修订句）、REQ 新增「单文件交付」条、`docs/03` 新任务号（建议并到 M4 之后的 M6「桌面发行」而不是塞 T-4.x）、`docs/04` 新 AC + B 组真机项（mac/Linux 托盘）、README 启动面重写。
+  - **2026-12-27 执行现状（按偏差登记，不当成已满足）**：`docs/02` DEC-90 已立（追认形制，DEC-24 / DEC-41 的修订句在同条内点名）；`docs/04` 新 AC = **AC-A-81** 已立；README 启动面已重写（新增「上线（本机单文件）」小节 + `dist:desktop` 行的过期句翻正）；**REQ 未新立编号**，改为在 `docs/01` REQ-32 的需求与验收口径两处追加 dated 句（判据同源、少一枚编号面）；**`docs/03` 的新任务号未开**、**B 组 mac/Linux 托盘真机项未立**（本机取不到证，开了也是空行）。
 
 ## 9. 待用户拍板
 

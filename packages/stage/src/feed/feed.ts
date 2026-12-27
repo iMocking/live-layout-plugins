@@ -166,7 +166,27 @@ export function renderFeed(entries: readonly FeedEntry[]): string {
   return entries.map((entry) => itemMarkup(entry, isFreshest(entries, entry))).join("\n");
 }
 
+/**
+ * 事件流空态的两档文案（DEC-104 档①）：「没有数据源」与「有数据源但没过阈值」是两件事，
+ * 挤进同一句话就对主播撒了谎——用户实测「配了房号仍无弹幕」最难归因的正是这一句
+ * （docs/design/danmaku-ledger-and-room-credentials.md §9 末条与 §0.10 末条）。
+ *
+ * - "events"：通道在跑，事件被阈值 / 筛选 / 名单挡在门外（REQ-14 的原句口径）；
+ * - "channel"：网关报数据通道未就绪（`link.status` 内层 `state === "unconfigured"`）。
+ *
+ * 只出这一句低对比文案，**不外显理由码**：`LinkStatus.reasonCode` 的既有分工是「供本机层排障，
+ * 观众可见层只显示低对比标记」（packages/shared/src/common.ts），归因面在 ops 的链路读数与
+ * DEC-101 那套中文理由标签。
+ */
+export const EMPTY_FEED_TEXT = Object.freeze({
+  events: "暂无达标事件",
+  channel: "数据通道未接入",
+} as { events: string; channel: string });
+
+/** 空态档位（由 `link.status` 的通道位选出，见 bind.ts 的 computePatch） */
+export type EmptyFeedKind = keyof typeof EMPTY_FEED_TEXT;
+
 /** 空态：一条 em dash 行，与指标格的无值形态同一词汇（REQ-14） */
-export function renderEmptyFeed(): string {
-  return '      <div class="lh-feed-empty" data-feed="empty">暂无达标事件</div>';
+export function renderEmptyFeed(kind: EmptyFeedKind = "events"): string {
+  return '      <div class="lh-feed-empty" data-feed="empty">' + EMPTY_FEED_TEXT[kind] + "</div>";
 }

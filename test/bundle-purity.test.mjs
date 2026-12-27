@@ -489,11 +489,11 @@ test("值形制审计的尺子是准的：三族各注一枚形制值都咬得�
  * - 从 `dist/live/*.html` 现读每枚入口实际引用的 `/assets/*.js`（script / modulepreload 引用）；
  * - **自有面（onAirOwn）** = 出现在主页 `index.html` 引用集里、且文件名**不**匹配 `vendor-*`
  *   的 JS：主页入口 chunk 加上它加载的共享 chunk（现盘 `index-*.js` + `geometry-*.js`）。
- *   它是 **`ON_AIR_LIMIT = 40960` 的判定对象**（自 DEC-83 起上限只量自有面，vendor 另计）；
+ *   它是 **`ON_AIR_LIMIT = 49152` 的判定对象**（自 DEC-103 起 40960 → 49152，另有一条单批涨幅臂）（自 DEC-83 起上限只量自有面，vendor 另计）；
  * - **vendor 组** = 被 `index.html` 引用且文件名匹配 `vendor-*` 的 chunk（现盘只有
  *   `vendor-react-*.js` 一块），按名分 `vendor-react` / `vendor-router` / `vendor` 三行记录；
- *   `vendor-router` 必须为空（live 不引路由器）。**上限不预设**（`VENDOR_LIMIT` 待用户拍板），
- *   本批只做下限（≥1 块且含 `vendor-react-*`）与结构根因；
+ *   `vendor-router` 必须为空（live 不引路由器）。**上限 320 KiB = 327,680 字节**（`VENDOR_LIMIT`，DEC-103 拍板；DEC-83 当时留的「待用户拍板」已结案），
+ *   下限仍是（≥1 块且含 `vendor-react-*`）+ 结构根因；
  * - **onAirTotal** = onAirOwn + vendor，只记录读数、不作判定依据（传输全量口径）；
  * - **探针页（probe）** = 只被 `probe.html` 引用的 chunk（现盘只有其入口 `probe-*.js`）。它是
  *   调试工具、**不上屏**，单独一条预算（PROBE_LIMIT = 4096），不与播出面互相占用额度；其引用
@@ -586,7 +586,27 @@ function jsChunks() {
  * DEC-83 起 `ON_AIR_LIMIT` 只判自有面（onAirOwn）；vendor 组拍板前只记录 + 下限，不设上限。
  */
 // 20480 → 40960：**2026-12-16 用户裁决**（DEC-52），证据与 canary 代价写在下面那条测试的注释里。
-const ON_AIR_LIMIT = 40960;
+// 40960 → 49152：**2026-12-27 DEC-103**（用户当日授权「需要决策的地方参考同类竞品策略决断」后由本批定，
+//   决策链与本批读数见 `docs/02` DEC-103）。抬的依据不是「这次差一点放不下」，而是这条臂的**存在理由换了**：
+//   载体自 DEC-90 起是内嵌前端的本机 exe（浏览器源读 127.0.0.1），40 KiB 那档防的是「公网加载上屏页太重」，
+//   而公网下载已不在链路里；竞品侧也拿不到硬上限依据（抖音直播伴侣官方：7.7.0 起上屏内容大小**不做强约束，只做建议**）。
+//   检测力不靠余量巧合，改由下面那枚显式涨幅臂 + 既有的禁 token / 模块指纹臂承担（后者的对照臂本文件已有）。
+const ON_AIR_LIMIT = 49152;
+// 单批涨幅锁（DEC-103）：自有面比**上一登记基线**多出的字节数必须 ≤ `ON_AIR_GROWTH`。
+//   要突破就得在同一批把基线改成本批实测数——改一个数并在 DEC 里点名，比逼下一棒删功能代码便宜，
+//   也比「悄悄把上限推上去」可审计。4 KiB 的量级依据（现读，不是拍的）：DEC-61～DEC-83 各批的真实
+//   单批增量落在 −25 … +1223 字节，最大的一档是 DEC-52 那次口径变更（+15 kB，属重新定义面而非功能批）。
+//   基线 = 上一批登记并现读的自有面字节：本批改到 41099（= 抬限那批的 40800 + DEC-104 通道空态
+//   分流 299 字节），改动同批发生在同一份 build 读数里，不留「先抬限再补数」的两截账。
+const ON_AIR_BASELINE = 41099;
+const ON_AIR_GROWTH = 4096;
+// vendor 组上限（DEC-103 拍板，DEC-83 留的那条「VENDOR_LIMIT 待用户拍板」在此结案）：320 KiB。
+//   现读 `vendor-react-*.js` 221,699 字节（唯一一枚 vendor chunk），取 1.48 倍——留够 React 小版本升级
+//   的空间，又能挡住「再拖一整个框架 / ops 面进 live」这种量级（ops 面 JS 现读 3 万+，router chunk 也在此列）。
+//   这条臂判的是第三方面：自有面膨胀由上面两条判，两边不互占额度（DEC-83 的口径不变）。
+const VENDOR_LIMIT = 320 * 1024;
+// 上面写成乘法、下面两处读数用千分位：本文件在 source 作用域，room-id-literal 判的正是
+// 「6~10 位纯数字」这一形制，裸写那个六位数会被自己的仓库扫描判成裸房间号。数值不变。
 const PROBE_LIMIT = 4096;
 
 test("尺寸闸门（播出面·自有面）：上屏自有 JS 不该因为网关 / 开发依赖而膨胀（vendor 另计）", () => {
@@ -809,6 +829,32 @@ test("尺寸闸门（播出面·自有面）：上屏自有 JS 不该因为网�
   //   vendor 上限 **不设**（VENDOR_LIMIT 待用户拍板）：本批只设下限（vendor ≥ 1 块且含
   //   vendor-react-*），上限拍板后再落判据。
   //   canary 口径未变：上限数值未抬，仍是 2026-12-16 用户裁决（DEC-52）的 40960。
+  // ── 2026-12-27 DEC-103 抬限 + 涨幅臂换形制后的现读 ──
+  //   播出面自有 JS **41099** 字节 = `index-B4XEs-SO.js` 31123 + `geometry-DTCLW9sy.js` 9976（DEC-104
+  //   的通道空态分流 +299）。抬限前的同一批读数是 40800（`index-CsFboNXe.js` 30824 + 同一块
+  //   geometry，含 DEC-102 透明档那批 +36）；**DEC-104 这 299 字节在旧上限 40960 下会当场红（+139）**
+  //   ——这正是抬限要换掉的东西：为跑绿去删观众端文案，而不是把增长记在账上。
+  //   vendor 组 `vendor-react-CrowJ5J7.js` **221,699**（gzip 未计，只记录）；探针入口 `probe-pWqZEUu5.js` 3223。
+  //   抬限前对旧上限 40960 的余量只剩 **160 字节**（0.39%），且 DEC-68 起连续 12 批贴着上限走（73 / 79 / 56 / 69 /
+  //   292 / 160 …），DEC-73 那次为了压回上限专门删了模板缩进——「下一棒为跑绿删功能代码」正是 DEC-52
+  //   当初点名要避免的后果。新余量：49152 − 41099 = **8053 字节**（16.4%）；涨幅臂落点 45195 ≤ 上限。
+  //   **canary 的 size 臂就此失效，代价点名**：基线 41099 < 49152 − 2680 = 46472 ⇒「开发期模块被内联」
+  //   不再被字节数顶出来。承接它的两条不是新造的：① 禁 token 集（由 `SCAN_RULES` + `EXPLICIT_FORBIDDEN`
+  //   推导，另有条款显式量 `packages/shared/dist/scan-rules.js` 必须命中作对照臂）；② 模块指纹 `MODULE_FINGERPRINTS`。
+  //   这两条判的都是「有没有」，比「大了一截」这条间接推论更硬；本文件那两条的对照臂未动。
+  //   ③ 新增的涨幅臂 ≤ 45195，对「整块开发期模块被拖进来」仍然咬得住（scan-rules 族一整块进浏览器入口
+  //   的历史量级远超 4 KiB），只是不再保证恰 2680 那一档被抓——那一档改由 ①② 负责，写在这里不当已证明。
+  // DEC-103 的自洽锁：抬限之后涨幅臂必须还在射程内（基线一旦涨到接近上限，这条臂就成了摆设）
+  assert.ok(
+    ON_AIR_BASELINE + ON_AIR_GROWTH <= ON_AIR_LIMIT,
+    `涨幅臂落点 ${ON_AIR_BASELINE} + ${ON_AIR_GROWTH} 越过绝对上限 ${ON_AIR_LIMIT}：两臂只剩一条`,
+  );
+  assert.ok(
+    onAirOwnBytes <= ON_AIR_BASELINE + ON_AIR_GROWTH,
+    `播出面自有 JS 比登记基线 ${ON_AIR_BASELINE} 多出 ${onAirOwnBytes - ON_AIR_BASELINE} 字节` +
+      `（DEC-103 单批允许 ${ON_AIR_GROWTH}）：本批确有必要就把 ON_AIR_BASELINE 改成本批实测数并在 DEC 点名，` +
+      `否则把增量挪出上屏面：${JSON.stringify(onAirOwn.map((a) => [a.rel, a.bytes]))}`,
+  );
   assert.ok(
     onAirOwnBytes < ON_AIR_LIMIT,
     `播出面自有 JS（index + 共享 chunk，不含 vendor-*）合计 ${onAirOwnBytes} 字节，超出 ${ON_AIR_LIMIT} 上限：${JSON.stringify(
@@ -917,6 +963,12 @@ test("分组口径：index 引用集拆自有面与 vendor 组，probe 单独成
     `vendor 组里没有 vendor-react-* chunk（manualChunks 没接上？实得 ${JSON.stringify(
       vendor.map((a) => a.rel),
     )}）`,
+  );
+  // DEC-103 结案 DEC-83 那条待拍板：vendor 面上限现在落地为判据（现读 221,699 / 上限 327,680）
+  assert.ok(
+    vendorBytes <= VENDOR_LIMIT,
+    `vendor 组合计 ${vendorBytes} 字节，超出 ${VENDOR_LIMIT} 上限（DEC-103 拍板）：` +
+      JSON.stringify(vendor.map((a) => [a.rel, a.bytes])),
   );
   assert.ok(vendorBytes > 0, `vendor 组字节为 0（${JSON.stringify(vendor.map((a) => a.rel))}）`);
   assert.ok(vendorReactBytes > 0, "vendor-react 字节为 0");

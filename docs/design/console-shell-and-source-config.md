@@ -39,7 +39,9 @@ enhancer 通道**仍未落码**。
 5. **可热改路径只有 9 条**：`leafTargets`（`internal/runtimecfg/runtimecfg.go:329-340`）=
    `thresholds.giftCoin` / `audio.volume` / `audio.enabled` / `feed.maxItems` / `feed.opsBuffer` /
    `source.active` / `source.seed` / `source.enhancer.enabled` / `source.enhancer.ackRisk`。
-   **`room.*` 与 `secrets` 不在其中**——房间号与身份码现在只能手改 `config/config.local.yaml` 并重启。
+   **`room.*` 与 `secrets` 不在其中**——本件写作时房间号与身份码只能手改 `config/config.local.yaml` 并重启。
+   **2026-12-27 现读更正**：§5 那条新帧已落码——`secrets.set` / `secrets.state` 两型在 `internal/contract/events.go:61-62`（`ControlTypes` 15 枚 / `WIRE_TYPES` 26 枚），入站点 `internal/hub/inbound.go:433`（Origin 门槛先于载荷校验），写盘后日志原话是「本机凭据已写入覆盖文件并重装载」（`internal/hub/inbound.go:457`）并回三态回执；
+   所以「手改文件 + 重启」不再是唯一路径。`leafTargets` 仍是上面那 9 条不变——**热改面与凭据写面是两条通道**，别把这句读成 secrets 进了 `config.apply`。
 6. **secrets 是四表结构**：`rooms` / `codes` / `credentials` / `databases`
    （`packages/shared/src/secrets.ts:155-165`、`internal/contract/secrets.go:201-206`）。已有的三态与脱敏原语可直接复用：
    `MaskSecret` → `set(len=N)`（`internal/contract/secrets.go:60-69`）、`refState` →
@@ -101,21 +103,21 @@ enhancer 通道**仍未落码**。
 
 | 界面项 | 配置路径 | 现盘状态 | 生效 |
 | --- | --- | --- | --- |
-| 当前通道 | `source.active` | 可热改 | 即时（会重建数据源，属预期） |
+| 当前通道 | `source.active` | 可热改 | 即时（会重建数据源，属预期）；**控件自 DEC-105 起是「三档 tab 条 + 当前档说明面板」，不是下拉**——代价就写在切换件正下方，按下之前看得见 |
 | 桩源种子 | `source.seed` | 可热改 | 即时 |
 | 允许非官方连接 | `source.enhancer.enabled` | 可热改 | 即时 |
 | 已确认存续与合规风险 | `source.enhancer.ackRisk` | 可热改 | 即时；两枚同真才连（DEC-11 摩擦设计） |
 
-**四枚已按本表落码**（2026-12-25，DEC-94）：一控件一帧、单键路径、值现校，且**没收到 `session.snapshot` 就拒发**。落码时现读到三条事实，得和这张表一起看——① `config.apply` **既无回执帧也不广播**（`internal/hub/inbound.go:166-203` 只动计数；`internal/transport/server.go:1494-1496` 的收帧循环只认 `OutcomeHello` / `OutcomeSnapshotSent`，`OutcomeConfig` 无下游消费者），所以页面把「已发出」与「已生效」拆成三档证据说；② 切 `source.active` 会**重启数据源**（`internal/transport/server.go:593`），`stub → enhancer` 未配凭据即断流，表里那句「即时」是有代价的；③ 热改**不过跨字段校验**（`crossFieldIssues` 只在装载期跑，`internal/contract/config.go:541`），只开 enhancer 一枚会被静默接受，故页内另设双开关点名句。
+**四枚已按本表落码**（2026-12-25，DEC-94）：一控件一帧、单键路径、值现校，且**没收到 `session.snapshot` 就拒发**。落码时现读到三条事实，得和这张表一起看——① `config.apply` **既无回执帧也不广播**（`internal/hub/inbound.go:176-213` 只动计数；`internal/transport/server.go:1525` 的收帧循环只认 `OutcomeHello` / `OutcomeSnapshotSent`，`OutcomeConfig` 无下游消费者），所以页面把「已发出」与「已生效」拆成三档证据说；② 切 `source.active` 会**重启数据源**（`internal/transport/server.go:616-623`），`stub → enhancer` 未配凭据即断流，表里那句「即时」是有代价的；③ 热改**不过跨字段校验**（`crossFieldIssues` 只在装载期跑，`internal/contract/config.go:541`），只开 enhancer 一枚会被静默接受，故页内另设双开关点名句。
 
 ### 卡 B · 凭据（走新的 secrets 写帧，**写盘 + 重启网关才生效**）
 
 | 界面项 | 落点 | 外显 | 备注 |
 | --- | --- | --- | --- |
 | 房间号 | `secrets.rooms.<idRef>` | `set(len=N)` / `missing` / `placeholder` | 真值只进本机文件，永不回显 |
-| 登录态 SESSDATA | `secrets.credentials.<name>.sessdata`（**新键**） | 同上 | 留空＝匿名：昵称打码、`mid=0`、部分事件收不到 |
+| 登录态 SESSDATA | **实物**：`secrets.codes.<room.codeRef>`（既有一格，**不是**本行原写的 `secrets.credentials.<name>.sessdata` 新键） | 同上 | 留空＝匿名：昵称打码、`mid=0`、部分事件收不到。**2026-12-27 按实物翻正**：写入面 `internal/transport/secretscfg.go`、消费点 `internal/enhancer/enhancer.go`；`credentials` 表自 DEC-99 起只装官方通道的 `accessKey` / `accessSecret`。本行草案曾被 ops 回执页照抄成外显文案（缺陷 D7，已修，见 DEC-100 同批段） |
 | 房间号引用名 | `room.idRef` | 明文 | 非密；配置里只存引用名 |
-| 身份码引用 | `room.codeRef` | 明文 | 仅官方通道读；enhancer 不读它 |
+| 身份码引用 | `room.codeRef` | 明文 | 本行原句「仅官方通道读；enhancer 不读它」**已按实物更正（2026-12-27）**：`codeRef` 指的是 `secrets.codes.<codeRef>` 那一格，enhancer **读它**当观众态登录态（空值走匿名照常收流，2026-12-27 现网实测）；官方通道将来用的也是同一格——「一格两职」的落差与不迁移的理由见 `docs/02` DEC-100 |
 
 页内右侧常驻**只读链路读数**：`kind / state / degraded / reasonCode / sinceTs`，**出处随行外显**——优先取
 `link.status` 广播（真实形制是顶层 `degraded` / `reasonCode` 加内层 `status{kind,state,sinceTs}`，见
@@ -182,6 +184,7 @@ enhancer 通道**仍未落码**。
 1. **SESSDATA 的落点键名**：扩在现有 `secrets.credentials.<name>` 条目里加 `sessdata` 字段，还是新起一张
    `secrets.bilibili` 表？前者复用四表结构与 `resolveCredential` 形制，后者语义更干净但要改 `exampleSecretsDocument`
    与契约的 secrets 表清单。
+   → **已随落码结案（2026-12-27 追记，两枚选项都没选）**：实物写进既有的 `secrets.codes.<codeRef>` 一格（该格现盘装观众态 SESSDATA、契约语义是主播身份码＝DEC-100 点名的「一格两职」），**没有**在 `credentials` 条目里加 `sessdata` 字段，也**没有**新起 `secrets.bilibili` 表；改名与 schema 迁移在 DEC-100 的「被拒 / 未做」里点名留待后批。
 2. **出网主机白名单写在哪**：入库常量表（可读、可机检，但改端点要发版）还是 `transport` 段可配（灵活，但等于给
    「把凭据发到哪」开了一条热改路径）。
 3. **`source.active` 切到 `enhancer` 时，凭据未配置该判红还是判降级**：现盘 `UnavailableSource` 走的是

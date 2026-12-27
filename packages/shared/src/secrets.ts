@@ -40,6 +40,22 @@ export interface RoomResolution {
   missing: string[];
   /** 已脱敏的可读摘要 */
   summary: string;
+  /**
+   * 就绪判定对密钥引用的必需集（DEC-100，与 Go 侧 `contract.RoomResolution` 同源）：
+   * `secrets.codes.<codeRef>` 现盘装的是观众态 SESSDATA（网关 `server.go:512` 交给 enhancer 的
+   * `sessData`），空着也能收流——2026-12-27 现网实测 uid=0、`chat.raw` 照常流入 ⇒ `enhancer`
+   * 不为它判「未配置」。官方通道的凭据是 `credentials.*.access_key/access_secret`（REQ-26）。
+   * `stub`（模板默认通道，T-0.4 / AC-A-01 锁的就是它）与 `open` 两枚都算必需。
+   */
+  needRoom: boolean;
+  needCode: boolean;
+}
+
+/** 通道 → 必需引用集（`open` 与未知值都按「两枚都要」处理，宁可多报一条缺项） */
+export function roomRefsFor(active?: string): { needRoom: boolean; needCode: boolean } {
+  return active === "enhancer"
+    ? { needRoom: true, needCode: false }
+    : { needRoom: true, needCode: true };
 }
 
 /** 明显不是真值的占位形态（示例文件与密钥示例都用这些） */
@@ -87,13 +103,16 @@ function refState(table: Record<string, string> | undefined, key: string): RefSt
 
 /**
  * 解析房间引用。缺文件、缺键、值是占位形态 —— 都是「未配置」状态，不抛异常。
+ *
+ * 「缺什么」按 `config.source.active` 取必需集（DEC-100）：enhancer 通道不因缺身份码而判未配置。
  */
 export function resolveRoomRefs(
-  config: Pick<OverlayConfig, "room"> | null,
+  config: Pick<OverlayConfig, "room" | "source"> | null,
   secrets: SecretsDocument | null,
 ): RoomResolution {
   const idRef = config?.room.idRef ?? "";
   const codeRef = config?.room.codeRef ?? "";
+  const { needRoom, needCode } = roomRefsFor(config?.source?.active);
   const missing: string[] = [];
 
   if (!config) missing.push("config（未找到运行配置文件）");
@@ -102,12 +121,12 @@ export function resolveRoomRefs(
   const idState = secrets ? refState(secrets.rooms, idRef) : "missing";
   const codeState = secrets ? refState(secrets.codes, codeRef) : "missing";
 
-  if (secrets && idState !== "present") {
+  if (secrets && needRoom && idState !== "present") {
     missing.push(
       idState === "missing" ? `rooms.${idRef || "(空引用)"}` : `rooms.${idRef}（占位值）`,
     );
   }
-  if (secrets && codeState !== "present") {
+  if (secrets && needCode && codeState !== "present") {
     missing.push(
       codeState === "missing" ? `codes.${codeRef || "(空引用)"}` : `codes.${codeRef}（占位值）`,
     );
@@ -118,9 +137,14 @@ export function resolveRoomRefs(
     idRef,
     codeRef,
     missing,
+    needRoom,
+    needCode,
     summary:
       missing.length === 0
-        ? `房间引用已解析（idRef=${idRef}, code=${maskSecret(secrets?.codes?.[codeRef])}）`
+        ? needCode
+          ? `房间引用已解析（idRef=${idRef}, code=${maskSecret(secrets?.codes?.[codeRef])}）`
+          : // 本通道不消费身份码：摘要不许为它留一个 `code=missing` 的假缺项（DEC-100）
+            `房间引用已解析（idRef=${idRef}，本通道不要求身份码）`
         : `未配置：${missing.join("、")}`,
   };
   if (secrets && idState === "present") resolution.roomId = secrets.rooms?.[idRef];

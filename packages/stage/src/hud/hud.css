@@ -15,10 +15,11 @@
  */
 
 /*
- * 整屏底景（DEC-66）：cyber 模板的背景层，与 classic 的 .lh-classic-bg 同口径。
+ * 整屏底景（DEC-66 / DEC-102）：cyber 模板的背景层，与 classic 的 .lh-classic-bg 同口径。
  *   plain    = 令牌派生的主题默认场景（主题底 + 两团主题光晕 + 斜向光带 + 底部栅格）；
  *   gradient = 主题渐变底；
- *   image    = 主题内嵌位图（--lh-theme-bg-image）铺满画布。
+ *   image    = 主题内嵌位图（--lh-theme-bg-image）铺满画布；
+ *   none     = 不画底景（只留边框描线与槽位面板，给叠在下层画面之上的浏览器源用）。
  * 玻璃面板的 alpha 是按暗场底设计的，缺这一层时透明页面会把面板冲成灰白。
  *
  * 主视窗镂空（DEC-67）：.lh-hud-scene 把底景与立绘整组按 #lh-main-cutout 裁掉
@@ -104,6 +105,16 @@
 .lh-hud-bg[data-bg-kind="image"] {
   background: var(--lh-theme-bg-image, none) center / cover no-repeat;
   background-color: var(--lh-color-surface);
+}
+
+/*
+ * 透明档（DEC-102）：整屏底景不画，画面上只剩 frameSvg 的描线与各槽位面板自己的底板。
+ * 特异性 (0,2,0) 压过基座 .lh-hud-bg 的 (0,1,0) 底色，故不依赖本规则在文件里的位置。
+ * plain 档的两组装饰伪元素本来就挂在 [data-bg-kind="plain"] 上，此档不生成；立绘 img 仍出节点
+ * （透明的是底景，不是整屏）。代价：玻璃面板的 rgba 按暗场底算，切此档要同时调 alpha.*。
+ */
+.lh-hud-bg[data-bg-kind="none"] {
+  background-color: transparent;
 }
 
 /* 左右立绘 / 贴纸：与 classic 同一尺度与落点；只在主题资源非空时由 compose 出节点 */

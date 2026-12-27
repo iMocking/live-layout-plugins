@@ -32,8 +32,11 @@ var ThemeLineKeys = []string{"hairline", "thin", "base", "frame"}
 // ThemeFontKeys 是两枚字体键。
 var ThemeFontKeys = []string{"display", "body"}
 
-// ThemeBackgroundKinds 是背景档位。
-var ThemeBackgroundKinds = []string{"plain", "gradient", "image"}
+// ThemeBackgroundKinds 是背景档位（与 shared/theme.ts 的 THEME_BACKGROUND_KINDS 同源）。
+//
+// `none`（DEC-102）= 整屏不画底景，只留边框描线与槽位面板：浏览器源叠在下层画面之上时用。
+// 绘制语义在样式表面（`hud.css` / `classic.css` 的 [data-bg-kind="none"]），本包只管校验。
+var ThemeBackgroundKinds = []string{"plain", "gradient", "image", "none"}
 
 // ThemeDecorKeys 是立绘分组键（校验与编辑器共用一份）。
 var ThemeDecorKeys = []string{"left", "right", "figure"}

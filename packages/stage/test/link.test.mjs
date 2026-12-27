@@ -1263,3 +1263,80 @@ test("事件流只外显正文与昵称，标识符不进画面（REQ-1 / REQ-21
   });
   assert.equal(h.root.feedNode.innerHTML.includes("观众戊 关注了直播间"), true);
 });
+
+/* ---------------------------------------------------------------------------
+ * DEC-104 · 事件流空态按**通道位**分流
+ *
+ * 判据来源：docs/design/danmaku-ledger-and-room-credentials.md §9 末条的档①（本批落的就是它）。
+ * 竞品侧的对照做法是 BLiveChat 把「连接生命周期」与「消息没显示」分开外显——它的排障页把
+ * Loading / Connecting / Connected and authenticating 与「不显示」的数据侧、显示侧两类原因并列，
+ * 从不把「通道没起来」写成「没人发言」。本仓此前的那句「暂无达标事件」正是把两件事挤成一句。
+ * 档②（让通道态参与 `state` 推导、连带换角落词）代价更大，本批不落，判据也不假装覆盖它。
+ * ------------------------------------------------------------------------- */
+
+test("DEC-104 通道位的来源与边界：只认契约四档，其余按「不知道」", () => {
+  const h = wired();
+  const sock = h.transport.sockets[0];
+  sock.open();
+  assert.equal(h.store.status().channel, null, "没收到 link.status 就猜了一档通道态");
+  sock.push({
+    type: "link.status",
+    payload: { degraded: false, status: { kind: "open", state: "unconfigured" } },
+  });
+  assert.equal(h.store.status().channel, "unconfigured");
+  // 内层缺席必须撤掉旧读数（沿用上一帧的通道位 = 把「已恢复」和「没消息」混成一种状态）
+  sock.push({ type: "link.status", payload: { degraded: true } });
+  assert.equal(h.store.status().channel, null, "内层缺席时沿用了上一帧的通道位");
+  // 契约外的值既不能被读成 unconfigured，也不能反向坐实成 connected
+  sock.push({ type: "link.status", payload: { status: { state: "reconnecting" } } });
+  assert.equal(h.store.status().channel, null, "契约外的通道值被照单收下");
+  sock.push({ type: "link.status", payload: { status: { state: "connected" } } });
+  assert.equal(h.store.status().channel, "connected");
+  h.dispose();
+});
+
+test("DEC-104 两条轴不合并：WS 连通 + 通道未就绪 ⇒ 角落词不动，空态改口", () => {
+  const h = wired();
+  const sock = h.transport.sockets[0];
+  sock.open();
+  sock.push({ type: "link.status", payload: { status: { kind: "open", state: "unconfigured" } } });
+  assert.equal(
+    h.store.status().state,
+    "connected",
+    "通道位被并进了 WS 相位——那是档②，本批明确不落",
+  );
+  assert.match(h.store.status().text, /^实时/, "角落词被动了（REQ-13 的两条轴口径本批未改）");
+  const empty = h.root.feedNode.innerHTML;
+  assert.equal(empty.includes("数据通道未接入"), true, "空态没按通道位分流");
+  assert.equal(empty.includes("暂无达标事件"), false, "两档文案同时出现在一处");
+  assert.match(
+    empty,
+    /class="lh-feed-empty" data-feed="empty"/,
+    "空态锚点形制变了（绑定与样式都认这两枚）",
+  );
+  h.dispose();
+});
+
+test("DEC-104 通道翻转不复播脉冲；回到空态时取最后一帧的通道档", () => {
+  const h = wired();
+  const sock = h.transport.sockets[0];
+  sock.open();
+  sock.push({
+    type: "chat.raw",
+    payload: { actor: actor(), text: "真实弹幕正文", origin: "enhancer" },
+  });
+  const rewrites = h.binder.counts().feedRewrites;
+  const markup = h.root.feedNode.innerHTML;
+  // 有事件在屏时，通道位翻来翻去都不该重写事件流容器（否则一次翻转就复播一遍脉冲）
+  for (const state of ["degraded", "unconfigured", "connected"]) {
+    sock.push({ type: "link.status", payload: { status: { state } } });
+  }
+  assert.equal(h.binder.counts().feedRewrites, rewrites, "通道翻转重写了有序列的事件流");
+  assert.equal(h.root.feedNode.innerHTML, markup, "通道翻转改了已上屏的事件流内容");
+  // 事件被清掉后回到空态：此时取的是**最后收到**的那一帧的通道档（connected ⇒ 原句）
+  sock.push({ type: "session.end", payload: { reason: "normal" } });
+  assert.match(h.root.feedNode.innerHTML, /暂无达标事件/);
+  sock.push({ type: "link.status", payload: { status: { state: "unconfigured" } } });
+  assert.match(h.root.feedNode.innerHTML, /数据通道未接入/, "空态已在屏，通道位后到却没改口");
+  h.dispose();
+});
