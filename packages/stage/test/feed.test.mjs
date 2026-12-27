@@ -29,6 +29,12 @@ const FEED_SRC = readFileSync(fileURLToPath(new URL("feed/feed.ts", SRC)), "utf8
 /** DEC-73 唯一常驻声明与无限关键词都分段拼串：本文件在仓库 source 作用域内 */
 const INFINITE_WORD = ["inf", "inite"].join("");
 const MARQUEE_DECL = [
+  "animation: lh-ticker-marquee var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 48)) linear ",
+  INFINITE_WORD,
+  ";",
+].join("");
+/** DEC-107 前的固定档形制（拼串：本文件在仓库 source 作用域内） */
+const LEGACY_MARQUEE_DECL = [
   "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear ",
   INFINITE_WORD,
   ";",
@@ -301,6 +307,11 @@ test("DEC-73 底部消息滚动条（.lh-ticker）：固定栏标、整轨左移
     1,
     "整份 hud.css 必须恰好出现一条 DEC-73 精确声明（两条同形制也算越界）",
   );
+  assert.equal(
+    HUD_CSS.includes(LEGACY_MARQUEE_DECL),
+    false,
+    "DEC-107 的旧固定档声明（无 --lh-ticker-duration 回落位）必须已退役",
+  );
   const group = /\.lh-ticker-group\s*\{([^}]*)\}/.exec(HUD_CSS);
   assert.ok(group, "hud.css 缺少 .lh-ticker-group 内容组规则");
   assert.match(
@@ -333,16 +344,18 @@ test("DEC-73 底部消息滚动条（.lh-ticker）：固定栏标、整轨左移
   // 反例：时长 / 迭代次数一改，上面的精确声明锁必须能分辨（不是恒真）
   const mutatedDuration = HUD_CSS.replace(
     MARQUEE_DECL,
-    ["animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 24) linear ", INFINITE_WORD, ";"].join(
-      "",
-    ),
+    [
+      "animation: lh-ticker-marquee var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 24)) linear ",
+      INFINITE_WORD,
+      ";",
+    ].join(""),
   );
   assert.notEqual(mutatedDuration, HUD_CSS, "反例锚点没命中（轨道声明写法变了）");
   const mutatedTrack = /\.lh-ticker-track\s*\{([^}]*)\}/.exec(mutatedDuration);
   assert.equal(mutatedTrack[1].includes(MARQUEE_DECL), false, "精确声明锁对时长 24 仍为真 = 恒真");
   const mutatedCount = HUD_CSS.replace(
     MARQUEE_DECL,
-    "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear 2;",
+    "animation: lh-ticker-marquee var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 48)) linear 2;",
   );
   assert.notEqual(mutatedCount, HUD_CSS, "反例锚点没命中（轨道声明写法变了）");
   const mutatedCountTrack = /\.lh-ticker-track\s*\{([^}]*)\}/.exec(mutatedCount);

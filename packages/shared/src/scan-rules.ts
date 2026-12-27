@@ -152,10 +152,12 @@ const RAF_WORD = ["request", "AnimationFrame"].join("");
 
 /**
  * DEC-73 唯一常驻动画例外：cyber 底部滚动条跑马灯轨道的**整条声明**逐字放行
+ *（DEC-107 起该声明的时长位是 var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 48))：固定档
+ *  降为回落值，真实时长由渲染层一次性写在轨道内联样式上——形制仍是逐字锁，改曲线即判红）
  * （换属性、换时长曲线、多一条同行动画都不放行；`lineMatches` 先抹掉该精确片段再匹配）。
  */
 const TICKER_MARQUEE_DECLARATION =
-  "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear infinite;";
+  "animation: lh-ticker-marquee var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 48)) linear infinite;";
 const TICKER_MARQUEE_STRIP = new RegExp(
   TICKER_MARQUEE_DECLARATION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
   "g",

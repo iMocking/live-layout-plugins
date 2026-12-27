@@ -499,8 +499,18 @@ test("豁免只给规则表自己的源码，普通源码同样本照样红", ()
  */
 const ANIM_RULE = ["resident", "infinite", "animation"].join("-");
 const INFINITE_WORD = ["inf", "inite"].join("");
-/** DEC-73 唯一常驻动画声明（与 packages/stage/src/hud/hud.css 逐字一致） */
+/**
+ * DEC-73 唯一常驻动画声明（与 packages/stage/src/hud/hud.css 逐字一致）。
+ * DEC-107 起时长位是 `var(--lh-ticker-duration, calc(...))`：固定档降为回落值，
+ * 真实时长由渲染层一次性写在轨道内联样式上——条带仍是整条声明逐字锁。
+ */
 const MARQUEE_DECL = [
+  "animation: lh-ticker-marquee var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 48)) linear ",
+  INFINITE_WORD,
+  ";",
+].join("");
+/** DEC-107 之前的固定档形制：条带换形制后它必须重新判红，否则放行面扩成「按动画名放行」 */
+const LEGACY_MARQUEE_DECL = [
   "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear ",
   INFINITE_WORD,
   ";",
@@ -566,8 +576,14 @@ test("DEC-73 精确条带放行：唯一轨道声明不红，改时长 / 改曲�
   assert.equal(css.split(MARQUEE_DECL).length - 1, 1, "hud.css 里必须恰好有一条 DEC-73 精确声明");
   assert.deepEqual(animHits(css), [], "hud.css 在仓库口径下残留了常驻动画命中");
 
+  // 反例 0（DEC-107）：被换掉的旧固定档声明必须重新判红——否则条带等于按动画名放行
+  assert.ok(
+    animHits(`.lh-ticker-track { ${LEGACY_MARQUEE_DECL} }\n`).length >= 1,
+    "DEC-107 前的旧固定档声明仍被条带放行 = 条带没跟着换形制",
+  );
+  // 反例 1：只改回落档里的乘数（单轴变异），条带不再命中 ⇒ 必须红
   const mutatedDuration = [
-    "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 24) linear ",
+    "animation: lh-ticker-marquee var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 24)) linear ",
     INFINITE_WORD,
     ";",
   ].join("");
@@ -575,8 +591,9 @@ test("DEC-73 精确条带放行：唯一轨道声明不红，改时长 / 改曲�
     animHits(`.lh-ticker-track { ${mutatedDuration} }\n`).length >= 1,
     "条带放行对改过时长的声明仍为真 = 放行过宽",
   );
+  // 反例 2：只改缓动曲线（单轴变异）⇒ 必须红
   const mutatedCurve = [
-    "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) ease ",
+    "animation: lh-ticker-marquee var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 48)) ease ",
     INFINITE_WORD,
     ";",
   ].join("");

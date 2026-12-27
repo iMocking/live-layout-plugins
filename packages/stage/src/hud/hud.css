@@ -342,7 +342,8 @@
   box-shadow: inset var(--lh-line-frame) 0 0 var(--lh-color-primary);
 }
 
-/* 右侧消息窗口（DEC-73）：两组同内容组首尾相接，整轨匀速左移半程后回卷 */
+/* 右侧消息窗口（DEC-73）：两组同内容组首尾相接，整轨匀速左移半程后回卷
+   （DEC-107：一圈时长取轨道内联 --lh-ticker-duration，未内联时回落到固定档 24,960ms） */
 .lh-ticker {
   position: absolute;
   top: 0;
@@ -371,7 +372,7 @@
   align-items: center;
   width: max-content;
   height: 100%;
-  animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear infinite;
+  animation: lh-ticker-marquee var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 48)) linear infinite;
 }
 
 .lh-ticker-group {

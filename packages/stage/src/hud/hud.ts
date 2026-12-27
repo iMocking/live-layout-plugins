@@ -8,6 +8,9 @@
  *   槽键与几何保留（主视窗 `MAIN_RECT` 仍由 title/metrics 槽推导，DEC-67）。
  * - DEC-73：滚动条改为无限左移跑马灯，文案取自主题配置 `texts.tickerMessages`，
  *   与右侧事件流（`[data-lh-feed="window"]`）解耦，不再消费直播事件。
+ * - DEC-107：跑马灯一圈时长改为内容驱动（`tickerMarqueeMs` 一次性写在轨道内联的
+ *   `--lh-ticker-duration` 上），固定档 `--lh-pulse-ms × 48` 降为下限；动画仍是 CSS
+ *   声明式循环，本侧没有新增任何 JS 定时器（`browser-resident-loop` 的靶子）。
  * - 六格指标只在 classic 模板的 3×2 网格里出现（`defaultMetricCells()` / `renderCells()`）：
  *   固定 1fr 网格、图标标签带钉成 `var(--lh-font-xl)`、值走 `.lh-cell-value` textContent，
  *   换内容不移位；「求讲解」（pinText）默认不进指标条。
@@ -18,6 +21,7 @@
 import {
   EMPTY_VALUE_PLACEHOLDER,
   metricByKey,
+  motionTokens,
   overlayDefaultMetricKeys,
   overlayForbiddenMetricKeys,
 } from "@soforge/live-layout-shared";
@@ -171,6 +175,45 @@ function slotSection(name: InfoSlot, inner: string): string {
   ].join("\n");
 }
 
+/**
+ * DEC-107：跑马灯时长由固定档改为**内容驱动**（T = max(下限档, 内容派生项)），
+ * 固定档 --lh-pulse-ms × 48 保留为下限，短列表手感不变。
+ *
+ * 导人项优先纯算术（不读 offsetWidth，故可在无字体的 node 环境里断言）：
+ *  - TICKER_CHAR_MS = 154：目标读速 6.5 字/s ⇒ 1000 ÷ 6.5 = 153.85 ms/字，向上取整。
+ *  - TICKER_ITEM_MS = 256：每条左右 margin 合计 48px（hud.css .lh-ticker-item），按同速折算
+ *    48 ÷ 29.12 = 1.648 字 × 154 = 253.8 ms，向上取整到 16 的倍数。
+ *  - 29.12 px/字 = --lh-font-md 28px × (1 + letter-spacing 0.04em)，**推算口径**（全角等宽假设），
+ *    未经真浏览器排版实测；实测若有偏差只改这两个常数，不改公式。
+ *  - 字数按 UTF-16 code unit（string.length）计，与 THEME_TICKER_ITEM_MAX 的校验口径同源。
+ *
+ * 为什么可以不量宽就取线性关系：.lh-ticker-group 有 min-width = 1412 − 244 = 1168px，
+ * 一组宽度 W = max(1168, Σ 条目推进宽)。一圈平移恰好一个 W，故单条通过固定点的耗时
+ * = 条目宽 × T ÷ W。内容项越过下限档 24,960ms 等价于 Σ 条目宽 > 24,960 × 29.12 ÷ 154
+ * = 4,720px > 1168px，也就是**只有 W 已真等于内容宽的那些配置**才会离开下限，此时线性关系成立。
+ */
+export const TICKER_CHAR_MS = 154;
+export const TICKER_ITEM_MS = 256;
+/** 下限档沿用 DEC-73 的 --lh-pulse-ms × 48（520 × 48 = 24,960ms） */
+export const TICKER_FLOOR_FACTOR = 48;
+
+/** 内容派生项：Σ(每条字数 × TICKER_CHAR_MS + TICKER_ITEM_MS)，单位 ms */
+export function tickerContentMs(messages: readonly string[]): number {
+  let total = 0;
+  for (const message of messages) {
+    total += message.length * TICKER_CHAR_MS + TICKER_ITEM_MS;
+  }
+  return total;
+}
+
+/** 轨道实际时长 = max(下限档, 内容派生项)，单位 ms（整数，直接进 CSS 自定义属性） */
+export function tickerMarqueeMs(
+  messages: readonly string[],
+  pulseMs: number = motionTokens.pulseMs,
+): number {
+  return Math.max(pulseMs * TICKER_FLOOR_FACTOR, tickerContentMs(messages));
+}
+
 /** DEC-73：滚动条跑马灯（两组同内容，第二组 aria-hidden；空列表不渲染轨道，交给 CSS 空态） */
 function renderTicker(messages: readonly string[]): string {
   if (messages.length === 0) {
@@ -179,7 +222,8 @@ function renderTicker(messages: readonly string[]): string {
   const items = messages
     .map((message) => `<span class="lh-ticker-item">${escapeText(message)}</span>`)
     .join("");
-  return `<div class="lh-ticker"><div class="lh-ticker-track"><div class="lh-ticker-group">${items}</div><div class="lh-ticker-group" aria-hidden="true">${items}</div></div></div>`;
+  const style = ` style="--lh-ticker-duration:${tickerMarqueeMs(messages)}ms"`;
+  return `<div class="lh-ticker"><div class="lh-ticker-track"${style}><div class="lh-ticker-group">${items}</div><div class="lh-ticker-group" aria-hidden="true">${items}</div></div></div>`;
 }
 
 /**

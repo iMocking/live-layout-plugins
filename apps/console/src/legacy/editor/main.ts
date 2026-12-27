@@ -89,6 +89,7 @@ import {
   type TextFieldKey,
   type ThemeDraft,
 } from "./draft.ts";
+import { charMeterState, measurePaste, pasteMeterText } from "./charmeter.ts";
 import { fileToThemeAsset } from "./image.ts";
 import { SECTIONS, isSectionId, type SectionId } from "./sections.ts";
 import { clearRailBadges, setRailBadges, type SectionBadge } from "../../rail.ts";
@@ -192,6 +193,9 @@ const SECTION_META: Readonly<Record<SectionId, { title: string; desc: string }>>
     desc: "经典分区 5 块区域的「填充」开关；悬停行可在预览里高亮对应分区。",
   },
 };
+
+/** 行内截断回执的停留时长（一次性定时器，同 flashRow 的 1200ms 同一族写法） */
+const CNT_NOTE_MS = 4000;
 
 interface ListCfg {
   title: string;
@@ -356,6 +360,8 @@ export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
   let client: LinkClient | null = null;
   let resizeObserver: ResizeObserver | null = null;
   const flashTimers = new Set<ReturnType<typeof setTimeout>>();
+  /** DEC-107：行内截断回执的一次性定时器，按计数器键去重，卸载时在 stop() 里清账 */
+  const noteTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   const getResolved = (): ResolvedTheme => draftResolved(state.draft);
   const getBase = (): ResolvedTheme => baseResolved(state.draft.template, state.draft.style);
@@ -806,7 +812,8 @@ export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
     return (
       `<div class="row row--block" data-path="${path}">` +
       `<div class="row-head"><span class="row-name"><i class="mdot" aria-hidden="true"></i>${esc(label)}</span><code class="row-path">${path}</code>` +
-      `<span class="row-meta"><span class="cnt" data-cnt-for="${path}">${String(val.length)}/${String(THEME_SHORT_TEXT_MAX)}</span></span></div>` +
+      `<span class="row-meta"><span class="${cntClass(val.length, THEME_SHORT_TEXT_MAX)}" data-cnt-for="${path}">${String(val.length)}/${String(THEME_SHORT_TEXT_MAX)}</span>` +
+      `<span class="cnt-note" data-cnt-note="${path}" hidden></span></span></div>` +
       `<div class="row-ctl"><input class="inp" type="text" data-set="${path}" data-cnt="${path}" data-max="${String(THEME_SHORT_TEXT_MAX)}" maxlength="${String(THEME_SHORT_TEXT_MAX)}" value="${escAttr(val)}" placeholder="必填 · 不能为空" spellcheck="false" autocomplete="off"></div>` +
       resetBtn(path) +
       "</div>"
@@ -821,7 +828,9 @@ export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
       .map(
         (v, i) =>
           `<div class="li"><span class="li-idx">${String(i + 1).padStart(2, "0")}</span>` +
-          `<div class="li-main"><input class="inp li-inp" type="text" data-set="${path}" data-item="${String(i)}" maxlength="${String(cfg.itemMax)}" value="${escAttr(v)}" placeholder="必填 · 不能为空" spellcheck="false" autocomplete="off" aria-label="${escAttr(cfg.title)} 第 ${String(i + 1)} 项"></div>` +
+          `<div class="li-main"><input class="inp li-inp" type="text" data-set="${path}" data-item="${String(i)}" data-cnt="${path}[${String(i)}]" data-max="${String(cfg.itemMax)}" maxlength="${String(cfg.itemMax)}" value="${escAttr(v)}" placeholder="必填 · 不能为空" spellcheck="false" autocomplete="off" aria-label="${escAttr(cfg.title)} 第 ${String(i + 1)} 项">` +
+          `<span class="${cntClass(v.length, cfg.itemMax)}" data-cnt-for="${path}[${String(i)}]">${String(v.length)}/${String(cfg.itemMax)}</span>` +
+          `<span class="cnt-note" data-cnt-note="${path}[${String(i)}]" hidden></span></div>` +
           '<div class="li-acts">' +
           `<button type="button" class="mini" data-act="li-move" data-list="${list}" data-item="${String(i)}" data-dir="-1" title="上移" aria-label="上移"${i === 0 ? " disabled" : ""}>↑</button>` +
           `<button type="button" class="mini" data-act="li-move" data-list="${list}" data-item="${String(i)}" data-dir="1" title="下移" aria-label="下移"${i === arr.length - 1 ? " disabled" : ""}>↓</button>` +
@@ -1179,6 +1188,9 @@ export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
     );
     const el = f.index >= 0 ? inputs[Math.min(f.index, inputs.length - 1)] : undefined;
     if (el) {
+      // DEC-107：列表放宽到 16 条后新行常落在滚动区外，而 focus 的隐式滚动在
+      // 「元素已部分可见」时根本不动 —— 显式滚到最近可见处（与 flashRow 同一档）
+      el.scrollIntoView({ block: "nearest" });
       el.focus();
       el.select();
     } else {
@@ -1389,14 +1401,88 @@ export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
     return { min: Number.NEGATIVE_INFINITY, max: Number.POSITIVE_INFINITY, integer: false };
   }
 
+  /** 计数器初绘就带状态类：打开页面时已超限的旧配置，不该等用户敲一下才看得见 */
+  function cntClass(len: number, max: number): string {
+    const state = charMeterState(len, max);
+    return state === "near" ? "cnt is-near" : state === "max" ? "cnt is-max" : "cnt";
+  }
+
   function updateCounter(el: HTMLInputElement): void {
     const key = el.dataset.cnt;
     if (!key) return;
     const c = propBody.querySelector<HTMLElement>(`[data-cnt-for="${key}"]`);
     if (!c) return;
     const max = Number(el.dataset.max ?? THEME_SHORT_TEXT_MAX);
+    const state = charMeterState(el.value.length, max);
     c.textContent = `${String(el.value.length)}/${String(max)}`;
-    c.classList.toggle("is-max", el.value.length >= max);
+    c.classList.toggle("is-near", state === "near");
+    c.classList.toggle("is-max", state === "max");
+    // 用户接着改就撤掉上一条截断回执：数已经变了，留着会说谎
+    clearCntNote(el, key);
+  }
+
+  /** DEC-107：粘贴被 maxlength 截断时的行内回执（静默丢字是这一格最难发现的失败） */
+  function setCntNote(el: HTMLInputElement, key: string, text: string): void {
+    const note = propBody.querySelector<HTMLElement>(`[data-cnt-note="${key}"]`);
+    if (!note) return;
+    note.textContent = text;
+    note.hidden = text === "";
+    el.classList.toggle("is-over", text !== "");
+    const prev = noteTimers.get(key);
+    if (prev) clearTimeout(prev);
+    if (text === "") {
+      noteTimers.delete(key);
+      return;
+    }
+    // 一次性定时器（非常驻循环，形同 flashRow）：到点自己收回，卸载时也在 stop() 里清账
+    const timer = setTimeout(() => {
+      noteTimers.delete(key);
+      note.textContent = "";
+      note.hidden = true;
+      el.classList.remove("is-over");
+    }, CNT_NOTE_MS);
+    noteTimers.set(key, timer);
+  }
+
+  function clearCntNote(el: HTMLInputElement, key: string): void {
+    const timer = noteTimers.get(key);
+    if (timer) {
+      clearTimeout(timer);
+      noteTimers.delete(key);
+    }
+    el.classList.remove("is-over");
+    const note = propBody.querySelector<HTMLElement>(`[data-cnt-note="${key}"]`);
+    if (note && !note.hidden) {
+      note.textContent = "";
+      note.hidden = true;
+    }
+  }
+
+  /**
+   * DEC-107：粘贴 / 拖入文本的截断回执。
+   *
+   * 不拦默认行为（浏览器照旧截到上限），只负责把「丢了几个字、丢了几处换行」说出来——
+   * 必须在 paste 事件里读剪贴板：之后的 input 事件只看得到「长度没变」这一件事。
+   */
+  function onPanelPaste(e: Event): void {
+    const target = e.target;
+    if (!(target instanceof HTMLInputElement) || !(e instanceof ClipboardEvent)) return;
+    const max = Number(target.dataset.max ?? "0");
+    if (!Number.isInteger(max) || max <= 0) return;
+    const text = e.clipboardData?.getData("text") ?? "";
+    if (text === "") return;
+    const meter = measurePaste({
+      value: target.value,
+      max,
+      text,
+      start: target.selectionStart ?? target.value.length,
+      end: target.selectionEnd ?? target.value.length,
+    });
+    const note = pasteMeterText(meter, max);
+    if (note === "") return;
+    const key = target.dataset.cnt ?? target.dataset.set;
+    if (!key) return;
+    setCntNote(target, key, note);
   }
 
   function onPanelInput(e: Event): void {
@@ -1475,6 +1561,7 @@ export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
       if (!Number.isInteger(index) || index < 0 || index >= arr.length) return;
       arr[index] = el.value;
       commitLive(path, arr);
+      updateCounter(el);
       return;
     }
     commitLive(path, el.value);
@@ -1679,6 +1766,8 @@ export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
       listenerOptions,
     );
     propBody.addEventListener("input", onPanelInput, listenerOptions);
+    // DEC-107：粘贴超限要当场说得出来，所以抢在 input 之前读剪贴板
+    propBody.addEventListener("paste", onPanelPaste, listenerOptions);
     propBody.addEventListener("change", onPanelChange, listenerOptions);
     propBody.addEventListener("click", onPanelClick, listenerOptions);
     propBody.addEventListener(
@@ -1873,6 +1962,8 @@ export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
     }
     for (const timer of flashTimers) clearTimeout(timer);
     flashTimers.clear();
+    for (const timer of noteTimers.values()) clearTimeout(timer);
+    noteTimers.clear();
     if (options.externalNav) clearRailBadges();
   }
   return { stop, setSection: (sec: SectionId) => setSection(sec) };

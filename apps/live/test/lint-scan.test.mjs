@@ -106,6 +106,12 @@ assert.ok(ANIM_RULE, `共享规则表里找不到 ${ANIM_RULE_ID} —— overlay
 /** DEC-73 唯一放行声明与无限关键词一律拼串（本文件在仓库 source 作用域里） */
 const INFINITE_WORD = ["inf", "inite"].join("");
 const MARQUEE_DECL = [
+  "animation: lh-ticker-marquee var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 48)) linear ",
+  INFINITE_WORD,
+  ";",
+].join("");
+/** DEC-107 前的固定档形制：条带按新形制逐字锁之后，旧形制必须重新判红 */
+const LEGACY_MARQUEE_DECL = [
   "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 48) linear ",
   INFINITE_WORD,
   ";",
@@ -267,12 +273,17 @@ test("DEC-73 精确条带放行：唯一轨道声明不红，改时长 / 同行�
     animRe().test(MARQUEE_DECL),
     "精确声明本身确实命中常驻循环谓词——放行靠条带而不是谓词失灵",
   );
-  // 反例 1：时长一改，条带不再命中 ⇒ 必须红
+  // 反例 1：时长一改（只动回落档的乘数），条带不再命中 ⇒ 必须红
   const mutatedDuration = `.lh-ticker-track { ${[
-    "animation: lh-ticker-marquee calc(var(--lh-pulse-ms) * 24) linear ",
+    "animation: lh-ticker-marquee var(--lh-ticker-duration, calc(var(--lh-pulse-ms) * 24)) linear ",
     INFINITE_WORD,
     ";",
   ].join("")} }`;
+  // 反例 1b（DEC-107）：旧固定档声明不再在放行面里
+  assert.ok(
+    animHitsInText(`.lh-ticker-track { ${LEGACY_MARQUEE_DECL} }\n`).length >= 1,
+    "DEC-107 前的旧形制仍被条带放行 = 放行面按动画名而不是整条声明",
+  );
   assert.ok(
     animHitsInText(`${mutatedDuration}\n`).length >= 1,
     "条带放行对改过时长的声明仍为真 = 放行过宽",

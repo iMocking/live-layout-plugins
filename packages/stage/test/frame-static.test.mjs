@@ -25,7 +25,12 @@ import {
   overlayDefaultMetricKeys,
   overlayForbiddenMetricKeys,
 } from "@soforge/live-layout-shared";
-import { DEFAULT_THEME_TEXTS, resolveTheme } from "@soforge/live-layout-shared/theme";
+import {
+  DEFAULT_THEME_TEXTS,
+  THEME_TICKER_ITEM_MAX,
+  THEME_TICKER_MAX,
+  resolveTheme,
+} from "@soforge/live-layout-shared/theme";
 
 const SRC = new URL("../src/", import.meta.url);
 const LIVE_SRC = new URL("../../../apps/live/src/", import.meta.url);
@@ -194,9 +199,16 @@ test("cyber 底部 metrics 槽是跑马灯滚动条（DEC-73）：无指标格�
     page,
   );
   assert.ok(slot, "metrics 槽缺失");
-  assert.ok(
-    slot[1].startsWith('<div class="lh-ticker"><div class="lh-ticker-track">'),
-    "底部槽不是滚动条轨道 markup",
+  // DEC-107：轨道开标签多带一枚一次性内联时长，形制锁到 style 属性而不是标签相邻关系
+  const trackOpen =
+    /^<div class="lh-ticker"><div class="lh-ticker-track" style="--lh-ticker-duration:(\d+)ms">/.exec(
+      slot[1],
+    );
+  assert.ok(trackOpen, "底部槽不是滚动条轨道 markup（或缺少内联 --lh-ticker-duration）");
+  assert.equal(
+    Number(trackOpen[1]),
+    hud.tickerMarqueeMs(DEFAULT_THEME_TEXTS.tickerMessages),
+    "轨道内联时长不等于渲染层按内容算出的值",
   );
   assert.equal(
     (slot[1].match(/class="lh-ticker-track"/g) ?? []).length,
@@ -232,6 +244,90 @@ test("cyber 底部 metrics 槽是跑马灯滚动条（DEC-73）：无指标格�
     slotBboxes(page).metrics,
     `${HUD_SLOTS.metrics.x},${HUD_SLOTS.metrics.y},${HUD_SLOTS.metrics.w},${HUD_SLOTS.metrics.h}`,
     "metrics 槽键与几何必须保留（MAIN_RECT 仍由 title/metrics 槽推导）",
+  );
+});
+
+/**
+ * DEC-107：跑马灯一圈时长由固定档改为内容驱动 T = max(下限档, Σ 条目派生项)。
+ *
+ * 断言全部走纯算术（不读 offsetWidth），所以在无字体的 node 环境下同样成立；
+ * 字宽 29.12 px/字是「--lh-font-md 28px × (1 + letter-spacing 0.04em)」的推算口径，
+ * 已经折算进 TICKER_CHAR_MS / TICKER_ITEM_MS 两枚常数，真浏览器排版实测仍未做（AC-A-84 点名）。
+ */
+test("DEC-107 跑马灯时长内容驱动：出厂两条留在下限、满配按字数线性变慢，且只一次性内联", () => {
+  const floor = hud.TICKER_FLOOR_FACTOR * TOKENS.motion.pulseMs;
+  assert.equal(floor, 24960, "下限档必须等于 DEC-73 的固定档 --lh-pulse-ms × 48");
+  assert.equal(hud.tickerContentMs([]), 0, "空列表的内容项应为 0，时长交给下限档");
+  assert.equal(hud.tickerMarqueeMs([]), floor, "空列表不得把时长压到下限以下");
+  assert.equal(
+    hud.tickerMarqueeMs(DEFAULT_THEME_TEXTS.tickerMessages),
+    floor,
+    "出厂两条短消息必须仍取下限档（用户可见手感不变）",
+  );
+  const full = Array.from({ length: THEME_TICKER_MAX }, () => "字".repeat(THEME_TICKER_ITEM_MAX));
+  const perItemMs = THEME_TICKER_ITEM_MAX * hud.TICKER_CHAR_MS + hud.TICKER_ITEM_MS;
+  assert.equal(hud.tickerContentMs(full), THEME_TICKER_MAX * perItemMs, "内容项必须逐条线性累加");
+  assert.ok(hud.tickerContentMs(full) > floor, "满配内容项没越过下限档：这条锁是恒真");
+  assert.equal(hud.tickerMarqueeMs(full), hud.tickerContentMs(full), "满配时长应取内容项");
+  // 读速标定：一组两条同内容，一圈平移恰好一组宽度 ⇒ 单条通过固定点 = 一圈时长 ÷ 条数
+  const secondsPerItem = hud.tickerMarqueeMs(full) / THEME_TICKER_MAX / 1000;
+  const charsPerSecond = THEME_TICKER_ITEM_MAX / secondsPerItem;
+  assert.ok(
+    secondsPerItem >= 20 && secondsPerItem <= 26,
+    "满配单条通过 " + secondsPerItem.toFixed(2) + "s，出标定目标（约 23s）之外",
+  );
+  assert.ok(
+    charsPerSecond >= 6 && charsPerSecond <= 7,
+    "满配读速 " + charsPerSecond.toFixed(2) + " 字/s，出标定目标（6.5 字/s）之外",
+  );
+  // 旧满配（放宽前的 8 条 × 40 字）今天也离开下限：证明内容驱动对既有配置同样生效
+  const legacy = Array.from({ length: 8 }, () => "字".repeat(40));
+  assert.ok(
+    hud.tickerContentMs(legacy) > floor,
+    "旧满配未越过下限：内容驱动对既有配置根本不会生效",
+  );
+  let prev = floor;
+  for (const n of [1, 2, 4, 8, 12, THEME_TICKER_MAX]) {
+    const msgs = Array.from({ length: n }, () => "字".repeat(THEME_TICKER_ITEM_MAX));
+    const t = hud.tickerMarqueeMs(msgs);
+    assert.ok(t >= floor, "条数 " + n + " 的时长破了下限档");
+    assert.ok(t >= prev, "条数 " + n + " 的时长不再随内容单调不减");
+    prev = t;
+  }
+  // 反例（闸门不能恒真）：公式退化成恒取下限 / 恒取内容项时，各有一条断言变红
+  assert.notEqual(hud.tickerMarqueeMs(full), floor, "满配时长恒等于下限档 = 退化成固定档");
+  assert.notEqual(
+    hud.tickerMarqueeMs(DEFAULT_THEME_TEXTS.tickerMessages),
+    hud.tickerContentMs(DEFAULT_THEME_TEXTS.tickerMessages),
+    "出厂时长恒等于内容项 = 下限档失效",
+  );
+  // 渲染面：一次性的自定义属性，只出现在轨道一处，且渲染侧不内联任何 animation 声明
+  const longLayer = hud.renderSlotLayer({
+    welcome: "甲",
+    welcomeSub: "乙",
+    tickerMessages: full,
+  });
+  assert.equal(
+    (longLayer.match(/--lh-ticker-duration:/g) ?? []).length,
+    1,
+    "时长只许写在轨道一处（两组内容共用一条动画轨）",
+  );
+  assert.equal(
+    Number(/--lh-ticker-duration:(\d+)ms/.exec(longLayer)?.[1]),
+    hud.tickerMarqueeMs(full),
+    "内联时长与算式不一致",
+  );
+  assert.equal(
+    longLayer.includes("animation"),
+    false,
+    "渲染侧不得内联动画声明（常驻动画只许 hud.css 那一条）",
+  );
+  assert.equal(
+    hud
+      .renderSlotLayer({ welcome: "甲", welcomeSub: "乙", tickerMessages: [] })
+      .includes("lh-ticker-track"),
+    false,
+    "空列表仍画轨道 = 空态形制变了",
   );
 });
 

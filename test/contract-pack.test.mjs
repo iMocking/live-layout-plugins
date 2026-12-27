@@ -843,6 +843,86 @@ test("ports / entries / roles 三值对账：shared ↔ 契约件 ↔ Go 常量�
 });
 
 /* ------------------------------------------------------------------ *
+ * 8.5 theme 校验边界的双端一致性（DEC-107 之前仓内没有这把锁）
+ *
+ * 取数刻意不对称：TS 侧取**运行期真值**（shared/server 再导出 theme.js），Go 侧取
+ * **internal/contract/theme.go 的源文本**。单边改代码而不改另一端就红——
+ * 两边都读源文本的话，注释里抄一遍数字也能糊过去。
+ * ------------------------------------------------------------------ */
+
+/** Go const 块里的 `Name = 数字 | 反引号串 | 双引号串`，按名取值（先剥注释） */
+function goConstMap(text, names) {
+  const out = new Map();
+  for (const line of stripGoComments(text)) {
+    const m = /^\s*([A-Za-z][\w]*)\s*=\s*(.+?)\s*$/.exec(line);
+    if (!m || !names.has(m[1])) continue;
+    const raw = m[2].replace(/^`(.*)`$/s, "$1").replace(/^"(.*)"$/s, "$1");
+    out.set(m[1], raw);
+  }
+  return out;
+}
+
+/** Go 侧写成算式而非凡字的那枚：名 → 从同一张表算出期望值（连推导式一起锁） */
+const GO_DERIVED = new Map([
+  ["ThemeAssetTotalMaxChars", (m) => String(Number(m.get("ThemeAssetMaxChars")) * 3)],
+]);
+
+test("theme 校验边界 TS↔Go 逐值对账：shared 运行值 ↔ internal/contract/theme.go 源文本", () => {
+  const goText = readFileSync(join(REPO_ROOT, "internal/contract/theme.go"), "utf8");
+  const goName = (ts) =>
+    "Theme" +
+    ts
+      .slice(6)
+      .split("_")
+      .map((w) => w[0] + w.slice(1).toLowerCase())
+      .join("");
+  // 只对**标量**边界（数字与正则字面）：数组 / 对象族各有自己的对账面，混进来只会让这把锁因形制而误报
+  const pairs = Object.keys(shared)
+    .filter((k) => /^THEME_[A-Z0-9_]+$/.test(k))
+    .filter((k) => typeof shared[k] === "number" || shared[k] instanceof RegExp)
+    .map((k) => [k, goName(k), shared[k] instanceof RegExp ? shared[k].source : String(shared[k])]);
+  const names = new Set(pairs.map(([, go]) => go).concat([...GO_DERIVED.keys()]));
+  const got = goConstMap(goText, names);
+  // 反空臂：这把锁要比的是**一整族**，只提取到个位数说明命名映射塌了，而不是常量真没了
+  assert.ok(
+    pairs.length >= 12 && got.size >= 12,
+    `只提取到 ${got.size} 枚 Go 常量（TS 侧 ${pairs.length} 枚），对账面已塌`,
+  );
+  const drift = [];
+  for (const [ts, go, want] of pairs) {
+    if (!got.has(go) && !GO_DERIVED.has(go)) {
+      drift.push(`${ts} ↔ ${go}：Go 源文本里没有这一枚（映射或命名形制变了）`);
+      continue;
+    }
+    const real = GO_DERIVED.has(go) ? GO_DERIVED.get(go)(got) : got.get(go);
+    if (real === "undefined" || real === undefined) {
+      drift.push(`${ts} ↔ ${go}：Go 侧只有推导式，依赖的那枚缺失`);
+    } else if (real !== want) {
+      drift.push(`${ts} = ${want} ↔ ${go} = ${real}`);
+    }
+  }
+  assert.deepEqual(drift, [], "theme 校验边界双端漂移：" + drift.join(" | "));
+  // DEC-107 的两枚取值本身也钉住（放宽是裁决，不是随手改）
+  eq([shared.THEME_TICKER_ITEM_MAX, shared.THEME_TICKER_MAX], [150, 16], "ticker 上限 ↔ DEC-107");
+  eq(
+    [got.get("ThemeTickerItemMax"), got.get("ThemeTickerMax")],
+    ["150", "16"],
+    "ticker 上限 ↔ Go 源",
+  );
+  // 反证：把 Go 源文本读成放宽前的旧值，同一个提取 + 比较必须报漂移（谓词不是恒真）
+  const stale = goConstMap(
+    goText.replace(/ThemeTickerItemMax = \d+/, "ThemeTickerItemMax = 40"),
+    names,
+  );
+  assert.equal(stale.get("ThemeTickerItemMax"), "40", "反证臂失效：改 Go 源也读不出来");
+  assert.notEqual(
+    stale.get("ThemeTickerItemMax"),
+    String(shared.THEME_TICKER_ITEM_MAX),
+    "反证臂失效：单边改值不会被这条锁抓住",
+  );
+});
+
+/* ------------------------------------------------------------------ *
  * 9. `.go` 在扫描面里（TEXT_EXT 那一笔的常驻锁）
  * ------------------------------------------------------------------ */
 

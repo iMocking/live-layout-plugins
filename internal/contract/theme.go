@@ -53,14 +53,18 @@ var ThemeOverrideKeys = []string{
 var ThemeTextFieldKeys = []string{"welcome", "welcomeSub", "rankTitle", "rankSub"}
 
 // 校验边界（逐值对齐 theme.ts）。
+//
+// DEC-107（2026-12-27 用户明文裁决）把 ticker 两枚上限放宽为 150 字 / 16 条；
+// 跑马灯一圈时长同步改为内容驱动，导人项在渲染侧 hud.ts 的 tickerMarqueeMs，
+// 本包只持校验边界，不重复一份时长常数。
 const (
 	ThemeHexPattern    = `^#[0-9a-fA-F]{6}$`
 	ThemeFontPattern   = `^[^;{}<>\r\n]{1,160}$`
 	ThemeShortTextMax  = 60
 	ThemeLabelMax      = 24
 	ThemeLabelsMax     = 8
-	ThemeTickerItemMax = 40
-	ThemeTickerMax     = 8
+	ThemeTickerItemMax = 150
+	ThemeTickerMax     = 16
 	ThemeRadiusMin     = 0
 	ThemeRadiusMax     = 96
 	ThemeLineMin       = 0

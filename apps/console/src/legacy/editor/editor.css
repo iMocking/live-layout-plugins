@@ -758,8 +758,24 @@ button {
   color: var(--ed-faint);
   white-space: nowrap;
 }
-.cnt.is-max {
+/* DEC-107：两档状态分开——临近用橙、真到上限用红（旧配置只有 is-max 一档） */
+.cnt.is-near {
   color: var(--lh-color-degraded);
+}
+.cnt.is-max {
+  color: var(--lh-color-alert);
+}
+.cnt-note {
+  font-size: 10.5px;
+  line-height: 1;
+  color: var(--lh-color-alert);
+  white-space: nowrap;
+}
+.cnt-note[hidden] {
+  display: none;
+}
+.li-inp.is-over {
+  border-color: var(--lh-color-alert);
 }
 .row-err {
   grid-column: 1 / -1;
@@ -871,6 +887,8 @@ button {
 }
 .li-inp {
   height: 28px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .li-acts {
   display: flex;
