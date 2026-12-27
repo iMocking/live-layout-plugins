@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+  品牌标记 · 位图导出页（设计件，未接任何运行路径）。
+  用途：开放平台后台的「项目图标」等只收位图的位置，需要把同目录 mark.svg 的矢量形制
+        按真实令牌落成方形 PNG。标记几何**逐字节取自 mark.svg 的两条 path**，本页不做第二次设计；
+        要改形制请先改 mark.svg，再同步这里，避免两处来源。
+  色值一律走令牌（REQ-4）：本页不出现色值字面量，颜色从 tokens.css 现读，因此改令牌即改导出。
+  导出命令（本机有 Chrome / Edge，无 sharp、resvg、inkscape）：
+    chrome --headless=new --screenshot=<绝对路径>.png --window-size=1024,1024 \
+           --force-device-scale-factor=1 <本页绝对路径>#tile
+    末尾换 #alpha 并加 --default-background-color=00000000 即得透明底版。
+  底档：#tile = 面板底（surface 实底，上传档）；#alpha = 透明底（嵌别的底色时用，框体取反相色道）。
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>品牌标记导出</title>
+    <link rel="stylesheet" href="../../../../packages/stage/src/tokens/tokens.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 1024px;
+        height: 1024px;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        background: var(--lh-color-surface);
+      }
+      body[data-bg="alpha"] {
+        background: transparent;
+      }
+      svg {
+        display: block;
+        shape-rendering: geometricPrecision;
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="704" height="704" viewBox="0 0 24 24" role="img" aria-label="易创直播工具箱">
+      <path
+        fill="var(--lh-color-ink)"
+        fill-rule="evenodd"
+        d="M6 1.5H18L22.5 6V18L18 22.5H6L1.5 18V6ZM7.9 4.2H16.1L19.8 7.9V16.1L16.1 19.8H7.9L4.2 16.1V7.9Z"
+      />
+      <path fill="var(--lh-color-primary)" d="M7.2 11 11 7.2V12.9H13L16.8 16.7H7.2Z" />
+    </svg>
+    <script>
+      var mode = location.hash.replace("#", "");
+      if (mode === "alpha") document.body.dataset.bg = "alpha";
+    </script>
+  </body>
+</html>

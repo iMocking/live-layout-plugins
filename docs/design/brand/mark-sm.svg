@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="SOForge Live">
+  <!--
+    品牌标记 · 小尺寸简化形（16px 及以下：favicon、标签页、系统通知）
+    与主形的差别只有两处，且都是为了让 16px 不并笔：框厚 2.7→3.5、L 的两道 45° 斜口取直。
+    斜口在 16px 上只剩 2px 对角线，抗锯齿会把它吃成毛边；取直后 L 仍是 L，字标识别不掉。
+  -->
+  <path
+    fill="currentColor"
+    fill-rule="evenodd"
+    d="M7 1.5H17L22.5 7V17L17 22.5H7L1.5 17V7ZM7.5 5H16.5L19 7.5V16.5L16.5 19H7.5L5 16.5V7.5Z"
+  />
+  <path fill="var(--lh-color-primary)" d="M8 7.5H11.5V12.5H16V16H8Z" />
+</svg>

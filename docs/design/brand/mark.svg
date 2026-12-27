@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="SOForge Live">
+  <!--
+    品牌标记 · 主形（24 网格 / 45 度切角 / 框厚 2.7 / 字标笔画 3.8）
+    形制来源同目录 logo.html；切角语言继承编辑器顶栏的 .ed-brand-mark。
+    色道两条：框体走 currentColor（跟随所在面的文字色），L 走 primary 令牌通道。
+    根节点的 fill="currentColor" 是 L 的回落位——令牌不在场时 fill 继承回落，标记仍单色成立。
+    本件不含任何色值字面量（REQ-4）：在应用内吃主题色，在应用外吃文字色，不需要第二处配色来源。
+    注：XML 注释体内不得出现连续两个减号，所以这里不写令牌变量的原名，只写「primary 令牌通道」。
+  -->
+  <path
+    fill="currentColor"
+    fill-rule="evenodd"
+    d="M6 1.5H18L22.5 6V18L18 22.5H6L1.5 18V6ZM7.9 4.2H16.1L19.8 7.9V16.1L16.1 19.8H7.9L4.2 16.1V7.9Z"
+  />
+  <path fill="var(--lh-color-primary)" d="M7.2 11 11 7.2V12.9H13L16.8 16.7H7.2Z" />
+</svg>

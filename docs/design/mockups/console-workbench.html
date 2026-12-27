@@ -1,0 +1,2797 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>直播工作台 · 界面设计样机 v2（拟）</title>
+    <link rel="stylesheet" href="../../../packages/stage/src/tokens/tokens.css" />
+    <style>
+      /* ===================================================================
+       * 直播工作台 · 全新后台界面设计样机（v2 提案，未落码）
+       * - 颜色只来自 tokens.css 的 --lh-* 令牌与 -rgb 通道，零色值字面量
+       * - 零位图、零外部字体、零动画、零 color-mix
+       * - 视口 1440×900 设计；860 以下左栏收为图标轨
+       * =================================================================== */
+      :root {
+        --bg: var(--lh-color-surface);
+        --ink: var(--lh-color-ink);
+        --dim: rgba(var(--lh-color-ink-rgb), 0.72);
+        --faint: rgba(var(--lh-color-ink-rgb), 0.52);
+        --panel: rgba(var(--lh-color-ink-rgb), 0.032);
+        --panel-2: rgba(var(--lh-color-ink-rgb), 0.062);
+        --panel-3: rgba(var(--lh-color-ink-rgb), 0.1);
+        --line: rgba(var(--lh-color-ink-rgb), 0.075);
+        --line-2: rgba(var(--lh-color-ink-rgb), 0.14);
+        --accent: var(--lh-color-primary);
+        --accent-soft: rgba(var(--lh-color-primary-rgb), 0.1);
+        --accent-soft-2: rgba(var(--lh-color-primary-rgb), 0.17);
+        --accent-line: rgba(var(--lh-color-primary-rgb), 0.42);
+        --violet: var(--lh-color-secondary);
+        --violet-soft: rgba(var(--lh-color-secondary-rgb), 0.14);
+        --warn: var(--lh-color-degraded);
+        --warn-soft: rgba(var(--lh-color-degraded-rgb), 0.11);
+        --bad: var(--lh-color-alert);
+        --bad-soft: rgba(var(--lh-color-alert-rgb), 0.11);
+        --mono: ui-monospace, "Cascadia Mono", "Consolas", "Courier New", monospace;
+        --r-sm: 8px;
+        --r-md: 12px;
+        --r-lg: 16px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--lh-font-body);
+        font-size: 13px;
+        line-height: 1.5;
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input,
+      select {
+        font-family: inherit;
+        font-size: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      svg {
+        display: block;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      ::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(var(--lh-color-ink-rgb), 0.12);
+        border-radius: 999px;
+        border: 3px solid var(--bg);
+      }
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: rgba(var(--lh-color-ink-rgb), 0.16) transparent;
+      }
+
+      /* ---------- 外壳 ---------- */
+      .app {
+        display: flex;
+        height: 100vh;
+        overflow: hidden;
+        background:
+          radial-gradient(
+            1100px 520px at 78% -12%,
+            rgba(var(--lh-color-primary-rgb), 0.07),
+            transparent 70%
+          ),
+          var(--bg);
+      }
+      .side {
+        flex: 0 0 232px;
+        width: 232px;
+        display: flex;
+        flex-direction: column;
+        border-right: 1px solid var(--line);
+        background: rgba(var(--lh-color-surface-rgb), 0.55);
+        min-height: 0;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 18px 18px 14px;
+      }
+      .brand-mark {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        background: var(--accent-soft-2);
+        border: 1px solid var(--accent-line);
+        display: grid;
+        place-items: center;
+        color: var(--accent);
+        flex: none;
+      }
+      .brand-name {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        line-height: 1.2;
+      }
+      .brand-sub {
+        font-size: 11px;
+        color: var(--faint);
+        margin-top: 2px;
+      }
+      .nav {
+        flex: 1;
+        overflow-y: auto;
+        padding: 4px 10px 12px;
+        min-height: 0;
+      }
+      .nav-cap {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        color: var(--faint);
+        padding: 14px 8px 6px;
+      }
+      .nav-item {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        height: 34px;
+        padding: 0 9px;
+        border-radius: var(--r-sm);
+        color: var(--dim);
+        font-size: 13px;
+        position: relative;
+        border: 0;
+        background: transparent;
+        width: 100%;
+        text-align: left;
+      }
+      .nav-item:hover {
+        background: var(--panel-2);
+        color: var(--ink);
+      }
+      .nav-item .ic {
+        width: 17px;
+        height: 17px;
+        flex: none;
+        opacity: 0.82;
+      }
+      .nav-item .ic svg {
+        width: 17px;
+        height: 17px;
+      }
+      .nav-item.is-on {
+        background: var(--accent-soft);
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .nav-item.is-on::before {
+        content: "";
+        position: absolute;
+        left: -10px;
+        top: 7px;
+        bottom: 7px;
+        width: 3px;
+        border-radius: 0 3px 3px 0;
+        background: var(--accent);
+      }
+      .nav-item.is-on .ic {
+        color: var(--accent);
+        opacity: 1;
+      }
+      .nav-item.is-soon {
+        color: var(--faint);
+      }
+      .nav-tail {
+        margin-left: auto;
+        font-size: 10px;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: var(--panel-2);
+        color: var(--faint);
+        flex: none;
+      }
+      .nav-item.is-on .nav-tail {
+        background: var(--accent-soft-2);
+        color: var(--accent);
+      }
+      .side-foot {
+        margin: 0 10px 12px;
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: var(--r-md);
+        background: var(--panel);
+      }
+      .foot-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 11.5px;
+        color: var(--dim);
+      }
+      .foot-row + .foot-row {
+        margin-top: 7px;
+      }
+      .foot-row b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .foot-k {
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 10.5px;
+      }
+      .pulse {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+        flex: none;
+      }
+      .pulse.warn {
+        background: var(--warn);
+      }
+      .pulse.bad {
+        background: var(--bad);
+      }
+      .pulse.off {
+        background: rgba(var(--lh-color-ink-rgb), 0.28);
+      }
+
+      /* ---------- 主区 ---------- */
+      .main {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .topbar {
+        height: 52px;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 26px;
+        border-bottom: 1px solid var(--line);
+      }
+      .crumb {
+        font-size: 12px;
+        color: var(--faint);
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .crumb b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .crumb i {
+        opacity: 0.4;
+        font-style: normal;
+      }
+      .top-right {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .view {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 24px 26px 40px;
+      }
+      .view.is-editor {
+        padding: 0;
+        overflow: hidden;
+      }
+
+      /* ---------- 通用件 ---------- */
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 24px;
+        padding: 0 10px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        font-size: 11.5px;
+        color: var(--dim);
+        white-space: nowrap;
+      }
+      .chip b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .chip .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--accent);
+        flex: none;
+      }
+      .chip.ok {
+        border-color: var(--accent-line);
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+      .chip.ok b {
+        color: var(--accent);
+      }
+      .chip.ok .dot {
+        background: var(--accent);
+      }
+      .chip.warn {
+        border-color: rgba(var(--lh-color-degraded-rgb), 0.4);
+        background: var(--warn-soft);
+        color: var(--warn);
+      }
+      .chip.warn b,
+      .chip.warn .dot {
+        color: var(--warn);
+        background: var(--warn);
+      }
+      .chip.warn b {
+        background: transparent;
+      }
+      .chip.bad {
+        border-color: rgba(var(--lh-color-alert-rgb), 0.4);
+        background: var(--bad-soft);
+        color: var(--bad);
+      }
+      .chip.bad b {
+        background: transparent;
+        color: var(--bad);
+      }
+      .chip.enh {
+        border-color: rgba(var(--lh-color-secondary-rgb), 0.45);
+        background: var(--violet-soft);
+        color: var(--ink);
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 32px;
+        padding: 0 13px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line-2);
+        background: var(--panel);
+        color: var(--ink);
+        font-size: 12.5px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .btn:hover {
+        background: var(--panel-2);
+        border-color: rgba(var(--lh-color-ink-rgb), 0.24);
+      }
+      .btn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--lh-color-surface);
+      }
+      .btn.primary:hover {
+        background: var(--lh-color-glow);
+        border-color: var(--lh-color-glow);
+      }
+      .btn.ghost {
+        background: transparent;
+        border-color: transparent;
+        color: var(--dim);
+      }
+      .btn.ghost:hover {
+        background: var(--panel-2);
+        color: var(--ink);
+      }
+      .btn.danger {
+        background: transparent;
+        border-color: transparent;
+        color: var(--bad);
+      }
+      .btn.danger:hover {
+        background: var(--bad-soft);
+        border-color: rgba(var(--lh-color-alert-rgb), 0.35);
+      }
+      .btn.sm {
+        height: 26px;
+        padding: 0 9px;
+        font-size: 11.5px;
+        border-radius: 7px;
+      }
+      .btn:disabled {
+        color: var(--faint);
+        background: transparent;
+        cursor: not-allowed;
+      }
+      .link {
+        background: none;
+        border: 0;
+        color: var(--accent);
+        font-size: 12px;
+        padding: 0;
+      }
+      .link:hover {
+        color: var(--lh-color-glow);
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--r-lg);
+        padding: 18px 20px;
+      }
+      .card-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .card-head h2 {
+        font-size: 14px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .card-head .spacer {
+        flex: 1;
+      }
+      .page-head {
+        display: flex;
+        align-items: flex-end;
+        gap: 16px;
+        margin-bottom: 20px;
+      }
+      .page-head h1 {
+        font-size: 22px;
+        font-weight: 700;
+        margin: 0;
+        letter-spacing: 0.01em;
+        line-height: 1.25;
+      }
+      .page-head .sub {
+        margin: 6px 0 0;
+        font-size: 12.5px;
+        color: var(--dim);
+        max-width: 640px;
+      }
+      .head-actions {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+      }
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+      }
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+      .grid-main {
+        display: grid;
+        grid-template-columns: 1.08fr 1fr;
+        gap: 14px;
+        margin-top: 14px;
+      }
+      .stack {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .spacer {
+        flex: 1;
+      }
+
+      /* ---------- 总览 ---------- */
+      .stat-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .stat-k {
+        font-size: 12px;
+        color: var(--dim);
+        font-weight: 600;
+      }
+      .stat-v {
+        font-size: 26px;
+        font-weight: 700;
+        line-height: 1.1;
+        margin-top: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .stat-v span {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--faint);
+        margin-left: 6px;
+      }
+      .stat-m {
+        font-size: 12px;
+        color: var(--faint);
+        margin-top: 8px;
+      }
+      .bar {
+        height: 4px;
+        border-radius: 999px;
+        background: var(--panel-3);
+        margin-top: 12px;
+        overflow: hidden;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        border-radius: 999px;
+        background: var(--accent);
+      }
+      .timeline {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .tl-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 11px 0;
+        border-top: 1px solid var(--line);
+      }
+      .tl-row:first-child {
+        border-top: 0;
+        padding-top: 2px;
+      }
+      .tl-time {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--dim);
+        width: 44px;
+        flex: none;
+        padding-top: 1px;
+      }
+      .tl-mark {
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        border: 1.5px solid var(--line-2);
+        flex: none;
+        margin-top: 1px;
+        display: grid;
+        place-items: center;
+        font-size: 10px;
+        color: var(--lh-color-surface);
+      }
+      .tl-row.done .tl-mark {
+        background: var(--accent);
+        border-color: var(--accent);
+      }
+      .tl-row.live .tl-mark {
+        border-color: var(--warn);
+        background: var(--warn-soft);
+      }
+      .tl-body {
+        min-width: 0;
+      }
+      .tl-name {
+        font-size: 13px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .tl-note {
+        font-size: 12px;
+        color: var(--faint);
+        margin-top: 2px;
+      }
+      .feed {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .feed-row {
+        display: flex;
+        gap: 10px;
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+        font-size: 12.5px;
+        align-items: baseline;
+      }
+      .feed-row:first-child {
+        border-top: 0;
+        padding-top: 2px;
+      }
+      .feed-time {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--faint);
+        flex: none;
+        width: 40px;
+      }
+      .feed-who {
+        color: var(--dim);
+        flex: none;
+        max-width: 86px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .feed-txt {
+        color: var(--ink);
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .feed-row.muted .feed-txt {
+        color: var(--faint);
+      }
+      .quick {
+        margin-top: 14px;
+      }
+      .quick-card {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        text-align: left;
+        border: 1px solid var(--line);
+        border-radius: var(--r-md);
+        background: var(--panel);
+        padding: 14px 16px;
+        color: var(--ink);
+      }
+      .quick-card:hover {
+        border-color: var(--accent-line);
+        background: var(--panel-2);
+      }
+      .quick-top {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .quick-top .ic {
+        color: var(--accent);
+      }
+      .quick-top .ic svg {
+        width: 16px;
+        height: 16px;
+      }
+      .quick-top .arrow {
+        margin-left: auto;
+        color: var(--faint);
+      }
+      .quick-d {
+        font-size: 12px;
+        color: var(--dim);
+      }
+
+      /* ---------- 表格与表单 ---------- */
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 14px;
+      }
+      .tbl-wrap {
+        border: 1px solid var(--line);
+        border-radius: var(--r-md);
+        overflow: hidden;
+        background: rgba(var(--lh-color-surface-rgb), 0.35);
+      }
+      .tbl {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+      }
+      .tbl th {
+        text-align: left;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: var(--faint);
+        padding: 10px 12px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+        white-space: nowrap;
+      }
+      .tbl td {
+        padding: 9px 12px;
+        border-top: 1px solid var(--line);
+        vertical-align: middle;
+      }
+      .tbl tbody tr:first-child td {
+        border-top: 0;
+      }
+      .tbl tbody tr:hover td {
+        background: rgba(var(--lh-color-ink-rgb), 0.025);
+      }
+      .tbl tr.is-live td {
+        background: var(--accent-soft);
+      }
+      .tbl tr.is-live td:first-child {
+        box-shadow: inset 2px 0 0 var(--accent);
+      }
+      .tbl .c {
+        text-align: center;
+      }
+      .tbl .num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .tbl .mono {
+        font-family: var(--mono);
+        font-size: 11.5px;
+      }
+      .tbl .ell {
+        max-width: 260px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .inp {
+        width: 100%;
+        height: 32px;
+        padding: 0 10px;
+        border-radius: var(--r-sm);
+        border: 1px solid var(--line-2);
+        background: rgba(var(--lh-color-surface-rgb), 0.6);
+        color: var(--ink);
+        outline: none;
+        font-size: 12.5px;
+      }
+      .inp:hover {
+        border-color: rgba(var(--lh-color-ink-rgb), 0.26);
+      }
+      .inp:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(var(--lh-color-primary-rgb), 0.14);
+      }
+      .inp::placeholder {
+        color: var(--faint);
+      }
+      .inp.mono {
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+      .inp-time {
+        width: 72px;
+        text-align: center;
+        font-family: var(--mono);
+      }
+      .inp-sm {
+        height: 28px;
+        font-size: 12px;
+      }
+      .inp[type="checkbox"] {
+        width: 15px;
+        height: 15px;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+      .inp[type="range"] {
+        padding: 0;
+        height: 20px;
+        border: 0;
+        background: transparent;
+        accent-color: var(--accent);
+      }
+      select.inp {
+        appearance: auto;
+        padding-right: 6px;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        font-size: 11.5px;
+        color: var(--dim);
+        min-width: 0;
+      }
+      .field .inp {
+        color: var(--ink);
+      }
+      .form-row {
+        display: flex;
+        align-items: flex-end;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .icon-btn {
+        width: 26px;
+        height: 26px;
+        border-radius: 7px;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--faint);
+        display: inline-grid;
+        place-items: center;
+        font-size: 12px;
+      }
+      .icon-btn:hover {
+        background: var(--panel-2);
+        color: var(--ink);
+      }
+      .icon-btn.danger:hover {
+        background: var(--bad-soft);
+        color: var(--bad);
+      }
+      .more {
+        margin-top: 14px;
+        border-top: 1px solid var(--line);
+        padding-top: 10px;
+      }
+      .more summary {
+        cursor: pointer;
+        font-size: 12px;
+        color: var(--dim);
+        list-style: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .more summary::before {
+        content: "▸";
+        color: var(--faint);
+      }
+      .more[open] summary::before {
+        content: "▾";
+      }
+      .more summary:hover {
+        color: var(--ink);
+      }
+      .kv {
+        display: grid;
+        grid-template-columns: 132px minmax(0, 1fr);
+        gap: 8px 14px;
+        margin: 12px 0 0;
+        font-size: 12px;
+      }
+      .kv dt {
+        color: var(--faint);
+      }
+      .kv dd {
+        margin: 0;
+        color: var(--dim);
+      }
+      .kv code,
+      code {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        padding: 1px 5px;
+        border-radius: 5px;
+        background: var(--panel-2);
+        color: var(--dim);
+      }
+      .kv b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .banner {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        padding: 10px 12px;
+        border-radius: var(--r-sm);
+        background: var(--panel);
+        border: 1px solid var(--line);
+        font-size: 12px;
+        color: var(--dim);
+        margin-top: 12px;
+      }
+      .banner.warn {
+        background: var(--warn-soft);
+        border-color: rgba(var(--lh-color-degraded-rgb), 0.28);
+      }
+      .banner .tag {
+        flex: none;
+        font-size: 10.5px;
+        font-weight: 600;
+        color: var(--warn);
+        padding-top: 1px;
+      }
+      .banner b {
+        color: var(--ink);
+      }
+
+      /* ---------- 弹幕台账 ---------- */
+      .filters {
+        display: flex;
+        align-items: flex-end;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 14px;
+      }
+      .filters .field {
+        width: 126px;
+      }
+      .filters .field.wide {
+        width: 156px;
+      }
+      .pager {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 14px;
+        font-size: 12px;
+        color: var(--dim);
+        flex-wrap: wrap;
+      }
+      .pager .spacer {
+        flex: 1;
+      }
+      .seg {
+        display: inline-flex;
+        border: 1px solid var(--line-2);
+        border-radius: var(--r-sm);
+        overflow: hidden;
+      }
+      .seg button {
+        height: 28px;
+        padding: 0 10px;
+        border: 0;
+        background: transparent;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .seg button + button {
+        border-left: 1px solid var(--line);
+      }
+      .seg button.is-on {
+        background: var(--accent-soft-2);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .pager .inp {
+        width: 56px;
+        height: 28px;
+        text-align: center;
+      }
+
+      /* ---------- 直播数据源 ---------- */
+      .src-route {
+        text-align: right;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--faint);
+        margin-bottom: 8px;
+      }
+      .src-line {
+        margin: 0;
+        font-size: 12.5px;
+        line-height: 1.6;
+        color: var(--dim);
+      }
+      .src-line b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .src-note {
+        margin: 8px 0 0;
+        font-size: 11.5px;
+        line-height: 1.6;
+        color: var(--dim);
+      }
+      .radio-cards {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .radio-cards.is-row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .radio-cards.is-row .radio-card {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+        padding: 10px 12px;
+      }
+      .radio-cards.is-row .radio-card > div {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .radio-cards.is-row .radio-card b {
+        font-size: 12.5px;
+      }
+      .check-list small {
+        display: block;
+        margin-top: 3px;
+        font-size: 11px;
+        color: var(--faint);
+      }
+      .radio-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 12px 14px;
+        border: 1px solid var(--line-2);
+        border-radius: var(--r-md);
+        background: transparent;
+        text-align: left;
+        color: var(--ink);
+        width: 100%;
+      }
+      .radio-card:hover {
+        border-color: rgba(var(--lh-color-ink-rgb), 0.26);
+      }
+      .radio-card.is-on {
+        border-color: var(--accent-line);
+        background: var(--accent-soft);
+      }
+      .radio-dot {
+        width: 15px;
+        height: 15px;
+        border-radius: 50%;
+        border: 1.5px solid var(--line-2);
+        margin-top: 2px;
+        flex: none;
+        display: grid;
+        place-items: center;
+      }
+      .radio-card.is-on .radio-dot {
+        border-color: var(--accent);
+      }
+      .radio-card.is-on .radio-dot::after {
+        content: "";
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+      .radio-card b {
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .radio-card span {
+        display: block;
+        font-size: 12px;
+        color: var(--faint);
+        margin-top: 2px;
+      }
+      .switch-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 0;
+        border-top: 1px solid var(--line);
+      }
+      .switch-row:first-of-type {
+        border-top: 0;
+      }
+      .switch-row b {
+        font-size: 12.5px;
+        font-weight: 600;
+        display: block;
+      }
+      .switch-row span {
+        font-size: 11.5px;
+        color: var(--faint);
+        display: block;
+        margin-top: 2px;
+      }
+      .sw {
+        position: relative;
+        width: 36px;
+        height: 20px;
+        border-radius: 999px;
+        border: 1px solid var(--line-2);
+        background: var(--panel-2);
+        flex: none;
+        padding: 0;
+      }
+      .sw::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: var(--dim);
+      }
+      .sw.is-on {
+        background: var(--accent-soft-2);
+        border-color: var(--accent-line);
+      }
+      .sw.is-on::after {
+        left: 18px;
+        background: var(--accent);
+      }
+      .check-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .check-list li {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 9px 0;
+        border-top: 1px solid var(--line);
+        font-size: 12.5px;
+        color: var(--dim);
+      }
+      .check-list li:first-child {
+        border-top: 0;
+        padding-top: 0;
+      }
+      .check-list b {
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .ck {
+        width: 17px;
+        height: 17px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        font-size: 10px;
+        flex: none;
+        border: 1.5px solid var(--line-2);
+        color: var(--faint);
+      }
+      .ck.ok {
+        border-color: var(--accent-line);
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+      .ck.bad {
+        border-color: rgba(var(--lh-color-alert-rgb), 0.45);
+        background: var(--bad-soft);
+        color: var(--bad);
+      }
+      .ck.none {
+        border-color: var(--line-2);
+        color: var(--faint);
+      }
+      .ck-txt {
+        margin-left: auto;
+        font-size: 11px;
+        color: var(--faint);
+        flex: none;
+      }
+      .ck-txt.ok {
+        color: var(--accent);
+      }
+      .ck-txt.bad {
+        color: var(--bad);
+      }
+
+      /* ---------- 数据落库 ---------- */
+      .big-switch {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+      .big-switch .sw {
+        width: 46px;
+        height: 26px;
+      }
+      .big-switch .sw::after {
+        width: 18px;
+        height: 18px;
+        top: 3px;
+        left: 3px;
+      }
+      .big-switch .sw.is-on::after {
+        left: 23px;
+      }
+      .big-switch h2 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .big-switch p {
+        margin: 3px 0 0;
+        font-size: 12px;
+        color: var(--faint);
+      }
+      .keys {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 4px;
+      }
+      .key-cell {
+        border: 1px solid var(--line);
+        border-radius: var(--r-md);
+        background: var(--panel);
+        padding: 11px 12px;
+        min-width: 0;
+      }
+      .key-cell em {
+        font-style: normal;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--faint);
+        display: block;
+      }
+      .key-cell b {
+        display: block;
+        font-size: 15px;
+        font-weight: 600;
+        margin-top: 5px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .key-cell.ok b {
+        color: var(--accent);
+      }
+      .key-cell.warn b {
+        color: var(--warn);
+      }
+      .key-cell small {
+        display: block;
+        font-size: 11px;
+        color: var(--faint);
+        margin-top: 3px;
+      }
+      .api-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 0;
+        border-top: 1px solid var(--line);
+        font-size: 12px;
+        color: var(--dim);
+      }
+      .api-row:first-child {
+        border-top: 0;
+      }
+      .api-row .m {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--ink);
+      }
+
+      /* ---------- 编辑器 ---------- */
+      .editor {
+        display: grid;
+        grid-template-columns: 182px minmax(0, 1fr) 348px;
+        height: 100%;
+        min-height: 0;
+      }
+      .ed-nav {
+        border-right: 1px solid var(--line);
+        overflow-y: auto;
+        padding: 14px 10px 20px;
+      }
+      .ed-cap {
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        color: var(--faint);
+        padding: 12px 8px 4px;
+      }
+      .ed-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 32px;
+        padding: 0 9px;
+        border: 0;
+        border-radius: var(--r-sm);
+        background: transparent;
+        color: var(--dim);
+        font-size: 12.5px;
+        text-align: left;
+      }
+      .ed-item:hover {
+        background: var(--panel-2);
+        color: var(--ink);
+      }
+      .ed-item.is-on {
+        background: var(--accent-soft);
+        color: var(--ink);
+        font-weight: 600;
+      }
+      .ed-item.is-on::before {
+        content: "";
+        width: 3px;
+        height: 14px;
+        border-radius: 2px;
+        background: var(--accent);
+        margin-left: -9px;
+        margin-right: 5px;
+      }
+      .ed-item .t {
+        margin-left: auto;
+        font-size: 10px;
+        color: var(--faint);
+        padding: 1px 5px;
+        border-radius: 999px;
+        background: var(--panel-2);
+      }
+      .ed-stage {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+        padding: 14px 18px 16px;
+        gap: 12px;
+      }
+      .ed-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+        flex-wrap: wrap;
+      }
+      .ed-toolbar .meta {
+        font-size: 11.5px;
+        color: var(--faint);
+        margin-left: 4px;
+      }
+      .stage-wrap {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .stage {
+        position: relative;
+        width: 100%;
+        max-width: 780px;
+        aspect-ratio: 16 / 9;
+        border-radius: var(--r-md);
+        border: 1px solid var(--line-2);
+        background:
+          repeating-linear-gradient(
+            to right,
+            rgba(var(--lh-color-ink-rgb), 0.035) 0 1px,
+            transparent 1px 40px
+          ),
+          repeating-linear-gradient(
+            to bottom,
+            rgba(var(--lh-color-ink-rgb), 0.035) 0 1px,
+            transparent 1px 40px
+          ),
+          rgba(var(--lh-color-surface-alt-rgb), 0.35);
+        overflow: hidden;
+      }
+      .slot {
+        position: absolute;
+        border: 1px dashed var(--accent-line);
+        background: rgba(var(--lh-color-primary-rgb), 0.05);
+        border-radius: 5px;
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--accent);
+        padding: 3px 5px;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .slot.safe {
+        border-color: rgba(var(--lh-color-ink-rgb), 0.22);
+        background: transparent;
+        color: var(--faint);
+        border-radius: 3px;
+      }
+      .slot.hot {
+        border-style: solid;
+        background: rgba(var(--lh-color-primary-rgb), 0.1);
+      }
+      .stage-foot {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex: none;
+        font-size: 12px;
+        color: var(--faint);
+      }
+      .stage-foot .spacer {
+        flex: 1;
+      }
+      .ed-props {
+        border-left: 1px solid var(--line);
+        overflow-y: auto;
+        padding: 16px 16px 28px;
+      }
+      .prop-title {
+        font-size: 15px;
+        font-weight: 700;
+        margin: 0;
+      }
+      .prop-desc {
+        font-size: 12px;
+        color: var(--dim);
+        margin: 6px 0 16px;
+        line-height: 1.55;
+      }
+      .prop-group {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        color: var(--faint);
+        margin: 18px 0 8px;
+      }
+      .prop-row {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 8px 0;
+        border-top: 1px solid var(--line);
+        font-size: 12.5px;
+      }
+      .prop-row:first-of-type {
+        border-top: 0;
+      }
+      .swatch {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        border: 1px solid var(--line-2);
+        flex: none;
+      }
+      .pr-name {
+        min-width: 0;
+        font-weight: 500;
+      }
+      .pr-name em {
+        font-style: normal;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--faint);
+        margin-left: 4px;
+      }
+      .pr-val {
+        margin-left: auto;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--faint);
+        white-space: nowrap;
+      }
+      .pr-off {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--warn);
+        flex: none;
+      }
+      .tpl-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .tpl-card {
+        border: 1px solid var(--line-2);
+        border-radius: var(--r-md);
+        background: transparent;
+        padding: 10px;
+        text-align: left;
+        color: var(--ink);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .tpl-card:hover {
+        border-color: rgba(var(--lh-color-ink-rgb), 0.28);
+      }
+      .tpl-card.is-on {
+        border-color: var(--accent-line);
+        background: var(--accent-soft);
+      }
+      .tpl-card b {
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+      .tpl-card span {
+        font-size: 11px;
+        color: var(--faint);
+        line-height: 1.4;
+      }
+      .thumb {
+        position: relative;
+        height: 74px;
+        border-radius: 6px;
+        background: rgba(var(--lh-color-surface-rgb), 0.6);
+        border: 1px solid var(--line);
+        overflow: hidden;
+      }
+      .thumb i {
+        position: absolute;
+        border: 1px solid var(--accent-line);
+        border-radius: 2px;
+      }
+      .thumb-cyber i:nth-child(1) {
+        left: 6%;
+        top: 8%;
+        width: 62%;
+        height: 12%;
+      }
+      .thumb-cyber i:nth-child(2) {
+        left: 6%;
+        bottom: 8%;
+        width: 62%;
+        height: 14%;
+      }
+      .thumb-cyber i:nth-child(3) {
+        right: 6%;
+        top: 8%;
+        width: 22%;
+        height: 34%;
+      }
+      .thumb-cyber i:nth-child(4) {
+        right: 6%;
+        bottom: 8%;
+        width: 22%;
+        height: 30%;
+      }
+      .thumb-classic i:nth-child(1) {
+        left: 8%;
+        top: 10%;
+        width: 40%;
+        height: 14%;
+      }
+      .thumb-classic i:nth-child(2) {
+        right: 8%;
+        top: 10%;
+        width: 34%;
+        height: 46%;
+      }
+      .thumb-classic i:nth-child(3) {
+        left: 8%;
+        bottom: 10%;
+        width: 50%;
+        height: 18%;
+      }
+      .thumb-classic i:nth-child(4) {
+        left: 8%;
+        top: 34%;
+        width: 24%;
+        height: 28%;
+      }
+      .preset-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .preset-card {
+        border: 1px solid var(--line-2);
+        border-radius: var(--r-md);
+        background: transparent;
+        padding: 11px 12px;
+        text-align: left;
+        color: var(--ink);
+      }
+      .preset-card:hover {
+        border-color: rgba(var(--lh-color-ink-rgb), 0.28);
+      }
+      .preset-card.is-on {
+        border-color: var(--accent-line);
+        background: var(--accent-soft);
+      }
+      .dots {
+        display: flex;
+        gap: 4px;
+        margin-bottom: 8px;
+      }
+      .dots i {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        border: 1px solid rgba(var(--lh-color-ink-rgb), 0.16);
+      }
+      .preset-card b {
+        display: block;
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+      .preset-card span {
+        display: block;
+        font-size: 11px;
+        color: var(--faint);
+        margin-top: 2px;
+      }
+      .range-row {
+        display: grid;
+        grid-template-columns: 76px minmax(0, 1fr) 58px;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 0;
+        border-top: 1px solid var(--line);
+        font-size: 12.5px;
+      }
+      .range-row:first-of-type {
+        border-top: 0;
+      }
+      .range-row .n {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        text-align: right;
+        color: var(--dim);
+      }
+      .alpha-row {
+        display: grid;
+        grid-template-columns: 96px minmax(0, 1fr) 46px 26px;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 0;
+        border-top: 1px solid var(--line);
+        font-size: 12.5px;
+      }
+      .alpha-row:first-of-type {
+        border-top: 0;
+      }
+      .alpha-row .n {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        text-align: right;
+        color: var(--dim);
+      }
+      .alpha-sw {
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        border: 1px solid var(--line-2);
+      }
+      .quota {
+        border: 1px solid var(--line);
+        border-radius: var(--r-md);
+        padding: 12px;
+        margin-bottom: 12px;
+        font-size: 12px;
+        color: var(--dim);
+      }
+      .quota .bar {
+        margin-top: 9px;
+      }
+      .quota .bar i {
+        width: 18%;
+      }
+      .media-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+      }
+      .media-row:first-of-type {
+        border-top: 0;
+      }
+      .media-thumb {
+        width: 40px;
+        height: 40px;
+        border-radius: var(--r-sm);
+        border: 1px dashed var(--line-2);
+        background: var(--panel);
+        display: grid;
+        place-items: center;
+        color: var(--faint);
+        font-size: 11px;
+        flex: none;
+      }
+      .media-thumb.filled {
+        border-style: solid;
+        border-color: var(--accent-line);
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+      .media-name {
+        min-width: 0;
+      }
+      .media-name b {
+        display: block;
+        font-size: 12.5px;
+        font-weight: 600;
+      }
+      .media-name span {
+        display: block;
+        font-size: 11px;
+        color: var(--faint);
+        margin-top: 1px;
+      }
+      .media-row .btn {
+        margin-left: auto;
+      }
+      .seg-row {
+        display: flex;
+        gap: 0;
+        margin-bottom: 12px;
+      }
+      .seg-row button {
+        flex: 1;
+        height: 32px;
+        border: 1px solid var(--line-2);
+        background: transparent;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .seg-row button + button {
+        border-left: 0;
+      }
+      .seg-row button:first-child {
+        border-radius: var(--r-sm) 0 0 var(--r-sm);
+      }
+      .seg-row button:last-child {
+        border-radius: 0 var(--r-sm) var(--r-sm) 0;
+      }
+      .seg-row button.is-on {
+        background: var(--accent-soft-2);
+        border-color: var(--accent-line);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .field-block {
+        margin-bottom: 12px;
+      }
+      .field-block label {
+        display: block;
+        font-size: 11.5px;
+        color: var(--dim);
+        margin-bottom: 5px;
+      }
+      .field-block .hint {
+        font-size: 11px;
+        color: var(--faint);
+        margin-top: 4px;
+      }
+      .reg-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 11px 0;
+        border-top: 1px solid var(--line);
+        font-size: 12.5px;
+      }
+      .reg-row:first-of-type {
+        border-top: 0;
+      }
+      .reg-row .g {
+        margin-left: auto;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--faint);
+      }
+      .preview-line {
+        border: 1px solid var(--line);
+        border-radius: var(--r-md);
+        padding: 14px;
+        margin-top: 12px;
+        background: rgba(var(--lh-color-surface-rgb), 0.45);
+      }
+      .preview-line .t {
+        font-size: 18px;
+        font-weight: 700;
+        color: var(--ink);
+      }
+      .preview-line .b {
+        font-size: 12.5px;
+        color: var(--dim);
+        margin-top: 6px;
+      }
+      .note {
+        font-size: 11.5px;
+        color: var(--faint);
+        line-height: 1.6;
+        margin: 12px 0 0;
+      }
+
+      /* ---------- 占位页 ---------- */
+      .soon-card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 10px;
+        padding: 56px 24px;
+      }
+      .soon-card .badge {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--warn);
+        background: var(--warn-soft);
+        border: 1px solid rgba(var(--lh-color-degraded-rgb), 0.32);
+        padding: 3px 10px;
+        border-radius: 999px;
+      }
+      .soon-card h2 {
+        margin: 4px 0 0;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .soon-card p {
+        margin: 0;
+        max-width: 480px;
+        font-size: 12.5px;
+        color: var(--dim);
+        line-height: 1.7;
+      }
+
+      /* ---------- toast ---------- */
+      .toast {
+        position: fixed;
+        left: 50%;
+        bottom: 28px;
+        transform: translateX(-50%);
+        background: var(--panel-3);
+        border: 1px solid var(--line-2);
+        border-radius: 999px;
+        padding: 9px 18px;
+        font-size: 12.5px;
+        color: var(--ink);
+        backdrop-filter: blur(8px);
+        z-index: 10;
+      }
+
+      @media (max-width: 1100px) {
+        .side {
+          flex-basis: 64px;
+          width: 64px;
+        }
+        .brand {
+          padding: 14px 0;
+          justify-content: center;
+        }
+        .brand > div,
+        .nav-cap,
+        .nav-item .lbl,
+        .nav-tail,
+        .side-foot {
+          display: none;
+        }
+        .nav-item {
+          justify-content: center;
+          padding: 0;
+        }
+        .nav-item.is-on::before {
+          left: -10px;
+        }
+        .editor {
+          grid-template-columns: 160px minmax(0, 1fr) 310px;
+        }
+        .grid-main {
+          grid-template-columns: 1fr;
+        }
+        .keys {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 860px) {
+        .grid-3,
+        .grid-2 {
+          grid-template-columns: 1fr;
+        }
+        .editor {
+          grid-template-columns: 1fr;
+          height: auto;
+        }
+        .view.is-editor {
+          overflow-y: auto;
+        }
+        .ed-nav {
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+          display: flex;
+          gap: 4px;
+          flex-wrap: wrap;
+          padding: 10px;
+        }
+        .ed-cap {
+          display: none;
+        }
+        .ed-props {
+          border-left: 0;
+          border-top: 1px solid var(--line);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <aside class="side" id="side"></aside>
+      <div class="main">
+        <header class="topbar" id="topbar"></header>
+        <main class="view" id="view"></main>
+      </div>
+    </div>
+    <div class="toast" id="toast" hidden></div>
+    <script>
+      /* =================================================================
+       * 图标（内联 SVG，24 网格）
+       * ================================================================= */
+      const IC = {
+        grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>',
+        list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+        chat: '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l2.2-3.1A8.5 8.5 0 1 1 21 11.5z"/>',
+        signal: '<path d="M4 20V13M10 20V8M16 20v-5M22 20H2M12 3l5 3.5h-10L12 3z"/>',
+        db: '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v6c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-6M4.5 11.5v6c0 1.6 3.4 2.8 7.5 2.8s7.5-1.2 7.5-2.8v-6"/>',
+        palette: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-.9 2-1.8 0-1.3-1-1.7-1-2.7 0-.8.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4C21 6.3 17 3 12 3z"/><circle cx="8" cy="11" r="1"/><circle cx="11" cy="7.5" r="1"/><circle cx="15.5" cy="9" r="1"/>',
+        play: '<rect x="3" y="4" width="18" height="14" rx="2.5"/><path d="M10 8.5l4.5 2.5L10 13.5z"/>',
+        shuffle: '<path d="M3 7h4l4 10h4M3 17h4l1.5-3.5M14 7h4M18 7l3 3-3 3M14 17h4M18 17l3-3-3-3"/>',
+        volume: '<path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4zM16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>',
+        shield: '<path d="M12 3l7 3v5.5c0 4.4-2.9 7.6-7 9.5-4.1-1.9-7-5.1-7-9.5V6l7-3z"/><path d="M9 12l2.2 2.2L15.5 10"/>',
+        pulse: '<path d="M3 12h4l2-6 4 12 2-6h6"/>',
+        history: '<path d="M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"/><path d="M12 8v4l3 2"/>',
+        doc: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+        power: '<path d="M12 3v8"/><path d="M6.5 6.5a8 8 0 1 0 11 0"/>',
+        plus: '<path d="M12 5v14M5 12h14"/>',
+        check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+        x: '<path d="M6 6l12 12M18 6L6 18"/>',
+        undo: '<path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12h-2"/>',
+        redo: '<path d="M15 7l5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12h2"/>',
+        ext: '<path d="M14 4h6v6M20 4l-9 9M10 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/>',
+        arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+      };
+      const ic = (n) =>
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+        IC[n] +
+        "</svg>";
+
+      /* =================================================================
+       * 导航（信息架构：按主播任务分组，不再平铺 20 个编号）
+       * ================================================================= */
+      const NAV = [
+        {
+          cap: "直播中控",
+          items: [
+            { id: "overview", label: "总览", icon: "grid", tail: "新" },
+            { id: "rundown", label: "今日流程", icon: "list" },
+            { id: "feed", label: "弹幕台账", icon: "chat" },
+            { id: "source", label: "直播数据源", icon: "signal", dot: "warn" },
+            { id: "storage", label: "数据落库", icon: "db" },
+          ],
+        },
+        {
+          cap: "画面设计",
+          items: [
+            { id: "editor", label: "主题编辑器", icon: "palette" },
+            { id: "preview", label: "实时预览", icon: "play" },
+          ],
+        },
+        {
+          cap: "互动与系统",
+          items: [
+            { id: "pin", label: "翻牌与上屏", icon: "shuffle", soon: true },
+            { id: "audio", label: "提示音与阈值", icon: "volume", soon: true },
+            { id: "filterlist", label: "不上屏名单", icon: "shield", soon: true },
+            { id: "diag", label: "链路与诊断", icon: "pulse", soon: true },
+            { id: "control", label: "链路控制", icon: "power", soon: true },
+            { id: "recovery", label: "持久化与恢复", icon: "history", soon: true },
+            { id: "log", label: "操作与状态日志", icon: "doc", soon: true },
+          ],
+        },
+      ];
+
+      const PAGE_META = {
+        overview: { crumb: "总览", title: "总览" },
+        rundown: { crumb: "直播中控 / 今日流程", title: "今日流程" },
+        feed: { crumb: "直播中控 / 弹幕台账", title: "弹幕台账" },
+        source: { crumb: "直播中控 / 直播数据源", title: "直播数据源" },
+        storage: { crumb: "直播中控 / 数据落库", title: "数据落库" },
+        editor: { crumb: "画面设计 / 主题编辑器", title: "主题编辑器" },
+        pin: { crumb: "互动与系统 / 翻牌与上屏", title: "翻牌与上屏" },
+        audio: { crumb: "互动与系统 / 提示音与阈值", title: "提示音与阈值" },
+        filterlist: { crumb: "互动与系统 / 不上屏名单", title: "不上屏名单" },
+        diag: { crumb: "互动与系统 / 链路与诊断", title: "链路与诊断" },
+        control: { crumb: "互动与系统 / 链路控制", title: "链路控制" },
+        recovery: { crumb: "互动与系统 / 持久化与恢复", title: "持久化与恢复" },
+        log: { crumb: "互动与系统 / 操作与状态日志", title: "操作与状态日志" },
+      };
+
+      const SOON_NOTE = {
+        pin: "翻牌候选列表与上屏 / 撤销。命中不上屏名单的候选会被禁用，不会发出帧。",
+        audio: "提示音总开关、音量、试听与礼物阈值。提示音由 WebAudio 现算，不引入音频资源。",
+        filterlist: "不上屏名单的查看、追加与重读。名单内联在本机配置中，只在本机生效。",
+        diag: "链路状态与诊断读数。帧率等无字段源的项会标注为「令牌声明值」，不冒充实测。",
+        control: "启动 / 停止数据源、重连、结束场次。达到门槛前只读，不提供动作。",
+        recovery: "跨场次持久化与重启恢复的 N/N 外显，与顶栏脏计数同源。",
+        log: "本机操作与状态日志（不是网关日志）。导出走网关的环回端点。",
+      };
+
+      const state = {
+        page: "overview",
+        ed: "colors",
+        template: "cyber",
+        preset: "cyber",
+      };
+
+      /* =================================================================
+       * 侧栏 / 顶栏
+       * ================================================================= */
+      function renderSide() {
+        const groups = NAV.map((g) => {
+          const items = g.items
+            .map((it) => {
+              const on = it.id === state.page;
+              const tail = it.soon ? '<span class="nav-tail">待上线</span>' : it.tail ? '<span class="nav-tail">' + it.tail + "</span>" : "";
+              return (
+                '<button class="nav-item' +
+                (on ? " is-on" : "") +
+                (it.soon ? " is-soon" : "") +
+                '" type="button" data-go="' +
+                it.id +
+                '" title="' +
+                it.label +
+                '">' +
+                '<span class="ic">' +
+                ic(it.icon) +
+                "</span>" +
+                '<span class="lbl">' +
+                it.label +
+                "</span>" +
+                tail +
+                "</button>"
+              );
+            })
+            .join("");
+          return '<div class="nav-cap">' + g.cap + '</div>' + items;
+        }).join("");
+        document.getElementById("side").innerHTML =
+          '<div class="brand">' +
+          '<div class="brand-mark">' +
+          ic("palette") +
+          "</div>" +
+          '<div><div class="brand-name">直播工作台</div><div class="brand-sub">本机控制台 · v0.26</div></div>' +
+          "</div>" +
+          '<nav class="nav" aria-label="主导航">' +
+          groups +
+          "</nav>" +
+          '<div class="side-foot">' +
+          '<div class="foot-row"><i class="pulse"></i><span>网关 <b>已连接</b></span><span class="foot-k">127.0.0.1:5310</span></div>' +
+          '<div class="foot-row"><i class="pulse off"></i><span>落库 <b>未启用</b></span></div>' +
+          '<div class="foot-row"><span class="foot-k">Ctrl S</span><span>保存并广播</span></div>' +
+          "</div>";
+      }
+
+      function renderTop() {
+        const meta = PAGE_META[state.page] || PAGE_META.overview;
+        document.getElementById("topbar").innerHTML =
+          '<div class="crumb"><span>本机工作台</span><i>/</i><b>' +
+          meta.crumb +
+          "</b></div>" +
+          '<div class="top-right">' +
+          '<span class="chip ok"><i class="dot"></i>链路已连接</span>' +
+          '<span class="chip">通道 <b>stub</b></span>' +
+          '<span class="chip">落库 <b>关闭</b></span>' +
+          '<span class="chip enh">来源 <b>非官方 1</b></span>' +
+          "</div>";
+      }
+
+      /* =================================================================
+       * 页面：总览
+       * ================================================================= */
+      function overview() {
+        const timeline = [
+          { t: "20:58", n: "开场 · 自检", note: "链路、音量、名单三查", s: "done" },
+          { t: "21:40", n: "翻牌段", note: "候选走「翻牌与上屏」页", s: "live" },
+          { t: "22:15", n: "抽奖", note: "阈值与提示音待确认", s: "todo" },
+          { t: "22:30", n: "收尾 · 明日预告", note: "立绘换回默认", s: "todo" },
+        ]
+          .map(
+            (x) =>
+              '<li class="tl-row ' +
+              x.s +
+              '">' +
+              '<span class="tl-time">' +
+              x.t +
+              "</span>" +
+              '<span class="tl-mark">' +
+              (x.s === "done" ? ic("check") : "") +
+              "</span>" +
+              '<div class="tl-body"><div class="tl-name">' +
+              x.n +
+              (x.s === "live" ? '<span class="chip warn" style="height:20px;font-size:10.5px">进行中</span>' : "") +
+              '</div><div class="tl-note">' +
+              x.note +
+              "</div></div></li>",
+          )
+          .join("");
+
+        const feed = [
+          ["21:41", "夜航西飞", "这个排版的边框是自带的还是插件画的"],
+          ["21:40", "阿柚不困", "前面那段重讲一遍，刚进来"],
+          ["21:40", "（无昵称）", "# 关注"],
+          ["21:39", "白噪声制造机", "小电视 ×1（阈值以下，未上屏）", "muted"],
+          ["21:39", "夜航西飞", "上一场也有这句，哈哈"],
+          ["21:38", "测试夹具甲", "host 账号那一场的第一条"],
+        ]
+          .map(
+            (r) =>
+              '<li class="feed-row ' +
+              (r[3] || "") +
+              '"><span class="feed-time">' +
+              r[0] +
+              '</span><span class="feed-who">' +
+              r[1] +
+              '</span><span class="feed-txt">' +
+              r[2] +
+              "</span></li>",
+          )
+          .join("");
+
+        return (
+          '<div class="page-head">' +
+          '<div><h1>总览</h1><p class="sub">上屏链路已连接，今日流程 4 项里 1 项进行中。这里只汇总，不提供修改动作。</p></div>' +
+          '<div class="head-actions">' +
+          '<button class="btn" type="button" data-act="toast" data-msg="实时预览为整屏裸壳，将在新窗口打开">打开实时预览</button>' +
+          '<button class="btn primary" type="button" data-go="editor">打开主题编辑器</button>' +
+          "</div></div>" +
+          '<div class="grid-3">' +
+          '<div class="card stat"><div class="stat-top"><span class="stat-k">上屏链路</span><span class="chip ok"><i class="dot"></i>已连接</span></div>' +
+          '<div class="stat-v">stub<span>通道</span></div>' +
+          '<div class="stat-m">127.0.0.1:5310 · 观众可见层 index.html</div></div>' +
+          '<div class="card stat"><div class="stat-top"><span class="stat-k">今日流程</span><span class="chip warn"><i class="dot"></i>进行中 1</span></div>' +
+          '<div class="stat-v">4<span>项 · 已完成 1</span></div>' +
+          '<div class="stat-m">进行中：21:40 翻牌段</div>' +
+          '<div class="bar"><i style="width:25%"></i></div></div>' +
+          '<div class="card stat"><div class="stat-top"><span class="stat-k">本场弹幕</span><span class="chip"><i class="dot"></i>实时</span></div>' +
+          '<div class="stat-v">8<span>条 · 最近 5 分钟</span></div>' +
+          '<div class="stat-m">未上屏 1 · 名单命中 0</div></div>' +
+          "</div>" +
+          '<div class="grid-main">' +
+          '<section class="card"><div class="card-head"><h2>接下来</h2><span class="spacer"></span><button class="link" type="button" data-go="rundown">编辑流程 →</button></div>' +
+          '<ol class="timeline">' +
+          timeline +
+          "</ol></section>" +
+          '<section class="card"><div class="card-head"><h2>本场弹幕</h2><span class="spacer"></span><button class="link" type="button" data-go="feed">打开台账 →</button></div>' +
+          '<ul class="feed">' +
+          feed +
+          "</ul></section>" +
+          "</div>" +
+          '<div class="grid-3 quick">' +
+          '<button class="quick-card" type="button" data-go="editor"><span class="quick-top"><span class="ic">' +
+          ic("palette") +
+          '</span>画面设计<span class="arrow">→</span></span><span class="quick-d">当前 科技 HUD × cyber · 偏离预设 2 项</span></button>' +
+          '<button class="quick-card" type="button" data-go="source"><span class="quick-top"><span class="ic">' +
+          ic("signal") +
+          '</span>直播数据源<span class="arrow">→</span></span><span class="quick-d">通道 stub · 非官方双开关未同真</span></button>' +
+          '<button class="quick-card" type="button" data-go="storage"><span class="quick-top"><span class="ic">' +
+          ic("db") +
+          '</span>数据落库<span class="arrow">→</span></span><span class="quick-d">未启用 · 修改后需重启网关</span></button>' +
+          "</div>"
+        );
+      }
+
+      /* =================================================================
+       * 页面：今日流程
+       * ================================================================= */
+      function rundown() {
+        const rows = [
+          { t: "20:58", n: "开场 · 自检", note: "链路、音量、名单三查", done: true, s: "done" },
+          { t: "21:40", n: "翻牌段", note: "候选走「翻牌与上屏」页", done: false, s: "live" },
+          { t: "", n: "抽奖", note: "", done: false, s: "" },
+          { t: "22:30", n: "收尾 · 明日预告", note: "立绘换回默认", done: false, s: "" },
+        ]
+          .map(
+            (r) =>
+              '<tr class="' +
+              r.s +
+              '">' +
+              '<td><input class="inp inp-time" aria-label="时间" value="' +
+              r.t +
+              '" placeholder="HH:MM" /></td>' +
+              '<td><input class="inp" aria-label="环节名" value="' +
+              r.n +
+              '" /></td>' +
+              '<td><input class="inp" aria-label="备注" value="' +
+              r.note +
+              '" placeholder="≤ 200 字" /></td>' +
+              '<td class="c"><input type="checkbox" aria-label="完成"' +
+              (r.done ? " checked" : "") +
+              " /></td>" +
+              '<td class="c"><button class="icon-btn danger" type="button" data-act="toast" data-msg="已删除该条目（样机演示）" title="删除">' +
+              ic("x") +
+              "</button></td></tr>",
+          )
+          .join("");
+        return (
+          '<div class="page-head">' +
+          '<div><h1>今日流程</h1><p class="sub">本场流程只保存在本机文件，不会进入直播画面。进行中的条目在左侧有青色标记。</p></div>' +
+          '<div class="head-actions"><span class="chip warn">待提交 <b>3</b></span><span class="chip">已存 <b>rev 12</b></span><span class="chip">共 <b>4</b> 条</span></div></div>' +
+          '<section class="card">' +
+          '<div class="toolbar">' +
+          '<button class="btn" type="button" data-act="toast" data-msg="已追加一条空条目（样机演示）">＋ 追加条目</button>' +
+          '<button class="btn" type="button" data-act="toast" data-msg="已复制为新场次 9f3c…（样机演示）">复制为新场次</button>' +
+          '<span class="spacer"></span>' +
+          '<span class="chip">本机 <b>21:41</b></span>' +
+          '<button class="btn primary" type="button" data-act="toast" data-msg="已保存到本机文件 · rev 13">保存到本机文件</button>' +
+          "</div>" +
+          '<div class="tbl-wrap"><table class="tbl">' +
+          '<colgroup><col style="width:96px" /><col style="width:200px" /><col /><col style="width:56px" /><col style="width:56px" /></colgroup>' +
+          '<thead><tr><th>时间</th><th>环节</th><th>备注</th><th class="c">完成</th><th class="c">操作</th></tr></thead>' +
+          "<tbody>" +
+          rows +
+          "</tbody></table></div>" +
+          '<details class="more"><summary>技术细节 · 落盘回执、校验与链路</summary>' +
+          '<dl class="kv">' +
+          "<dt>落盘回执</dt><dd>21:39:58 写入 ok · <b>rev 11 → 12</b> · 文件 <code>data/rundown.local.json</code></dd>" +
+          "<dt>校验</dt><dd>最多念 3 条：<b>时间未填</b>（第 3 条）· <b>环节名 214 字，上限 200 字</b>（第 5 条）· 备注未填；另有 <b>1</b> 条</dd>" +
+          "<dt>复制次数</dt><dd>本场 <b>1</b> 次（新场次 id <code>9f3c1a7e04b6…</code>）</dd>" +
+          "<dt>链路</dt><dd>已连 · 本页不请求 <code>/status</code>，无常驻定时器</dd>" +
+          "</dl></details>" +
+          "</section>"
+        );
+      }
+
+      /* =================================================================
+       * 页面：弹幕台账
+       * ================================================================= */
+      function feed() {
+        const rows = [
+          ["2026-12-25 21:41:07", "+1.4s", "chat.raw", "这个排版的边框是自带的还是插件画的", "夜航西飞", "2f1c…9ab4", "1842330771", "open", "9f3c1a7e04b6…", "3117", "live"],
+          ["2026-12-25 21:40:52", "+0.9s", "chat.raw", "前面那段重讲一遍，刚进来", "阿柚不困", "7d40…1c02", "447902116", "open", "9f3c1a7e04b6…", "3116", ""],
+          ["2026-12-25 21:40:31", "+2.1s", "chat.cmd", "# 关注", "（无昵称）", "5b2a…e9f0", "—", "open", "9f3c1a7e04b6…", "3115", ""],
+          ["2026-12-25 21:39:58", "—", "event.gift", "小电视 ×1（阈值以下，未上屏）", "白噪声制造机", "c1e8…40b7", "2203198845", "open", "9f3c1a7e04b6…", "3114", ""],
+          ["2026-12-25 21:39:12", "+1.1s", "chat.raw", "上一场也有这句，哈哈", "夜航西飞", "2f1c…9ab4", "1842330771", "open", "9f3c1a7e04b6…", "3113", ""],
+          ["2026-12-25 21:38:44", "+0.6s", "chat.raw", "host 账号那一场的第一条", "测试夹具甲", "9a77…3d15", "1000000231", "open", "4ab7d0e2c996…", "3112", ""],
+          ["2026-12-24 22:58:03", "—", "chat.raw", "迁移前的历史行：没有 ULID，游标 id 仍…", "旧场次观众", "—", "—", "—", "—", "61", ""],
+        ]
+          .map(
+            (r) =>
+              '<tr class="' +
+              r[10] +
+              '">' +
+              '<td class="mono">' +
+              r[0] +
+              '</td><td class="mono num">' +
+              r[1] +
+              '</td><td><span class="chip" style="height:20px;font-size:10.5px">' +
+              r[2] +
+              '</span></td><td class="ell" title="' +
+              r[3] +
+              '">' +
+              r[3] +
+              '</td><td><div style="line-height:1.25"><span>' +
+              r[4] +
+              '</span><br><span class="mono" style="font-size:10.5px;color:var(--faint)">' +
+              r[5] +
+              '</span></div></td><td class="mono num">' +
+              r[6] +
+              '</td><td><span class="chip" style="height:20px;font-size:10.5px">' +
+              r[7] +
+              '</span></td><td class="mono" title="' +
+              r[8] +
+              '">' +
+              r[8] +
+              '</td><td class="mono num">' +
+              r[9] +
+              "</td></tr>",
+          )
+          .join("");
+        return (
+          '<div class="page-head">' +
+          '<div><h1>弹幕台账</h1><p class="sub">已落库弹幕的归档视图，可按账号、场次、帧型、发送者与时间筛选。与观众端滚动条无关。</p></div>' +
+          '<div class="head-actions"><span class="chip">本筛选 <b>12,486</b> 条</span></div></div>' +
+          '<section class="card">' +
+          '<div class="filters">' +
+          '<label class="field">开播账号<select class="inp"><option>全部账号</option><option>23661001（primary）</option><option>23661002（host）</option></select></label>' +
+          '<label class="field wide">场次<select class="inp"><option>全部场次</option><option>9f3c1a7e… · 21:02 起 · open</option><option>4ab7d0e2… · 19:41 起 · enhancer</option></select></label>' +
+          '<label class="field">帧型<select class="inp"><option>全部帧型</option><option>chat.raw</option><option>chat.cmd</option><option>event.gift</option><option>event.sc</option></select></label>' +
+          '<label class="field wide">发送者 openId<input class="inp" placeholder="等值匹配，非模糊" /></label>' +
+          '<label class="field">起<input class="inp mono" type="datetime-local" /></label>' +
+          '<label class="field">止<input class="inp mono" type="datetime-local" /></label>' +
+          '<span class="spacer"></span>' +
+          '<button class="btn primary" type="button" data-act="toast" data-msg="已按当前条件查询（样机演示）">应用</button>' +
+          '<button class="btn" type="button" data-act="toast" data-msg="已刷新（样机演示）">刷新</button>' +
+          '<button class="btn ghost" type="button">重置</button>' +
+          "</div>" +
+          '<div class="tbl-wrap"><table class="tbl">' +
+          '<colgroup><col style="width:150px" /><col style="width:64px" /><col style="width:86px" /><col style="width:250px" /><col style="width:132px" /><col style="width:88px" /><col style="width:66px" /><col style="width:118px" /><col style="width:66px" /></colgroup>' +
+          '<thead><tr><th>时刻</th><th class="num">到库 Δ</th><th>帧型</th><th>正文</th><th>发送者</th><th class="num">UID</th><th>来源</th><th>场次</th><th class="num">ID</th></tr></thead>' +
+          "<tbody>" +
+          rows +
+          "</tbody></table></div>" +
+          '<div class="pager">' +
+          '<button class="btn sm" type="button" disabled>‹ 首页</button>' +
+          '<button class="btn sm" type="button" disabled>上一页</button>' +
+          '<span>第 <b style="color:var(--ink)">1</b> / 50 页</span>' +
+          '<span class="chip">窗口内 <b>5,000</b> 行</span>' +
+          '<span class="spacer"></span>' +
+          '<span>每页</span><div class="seg"><button class="is-on" type="button">50</button><button type="button">100</button><button type="button">200</button></div>' +
+          '<span>跳至</span><input class="inp" value="1" aria-label="跳页" /><button class="btn sm" type="button" data-act="toast" data-msg="已跳转到第 1 页（样机演示）">去</button>' +
+          '<button class="btn sm" type="button">下一页</button>' +
+          '<button class="btn sm" type="button">尾页 ›</button>' +
+          "</div>" +
+          '<div class="banner warn"><span class="tag">窗口守卫</span><span>offset + limit ≤ 5000，越界会返回 <code>bad-params</code>，请收窄时间范围。</span></div>' +
+          '<details class="more"><summary>数据口径与边界</summary>' +
+          '<dl class="kv">' +
+          "<dt>本机缓冲</dt><dd>200 条上限 / 已用 <b>137</b> / 溢出丢弃 <b>0</b> — 缓冲是最近窗口，台账是库里全量，两者不该相等</dd>" +
+          "<dt>落库方式</dt><dd>旁路，先上屏后写；批 <b>64</b> 行或 <b>500ms</b> flush；队列 1024 满即丢并计数，写库失败不影响观众端</dd>" +
+          "<dt>做不到的</dt><dd>全文检索、删除、导出 CSV、按 ULID 查询（索引已建，无消费方）</dd>" +
+          "</dl></details>" +
+          "</section>"
+        );
+      }
+
+      /* =================================================================
+       * 页面：直播数据源
+       * ================================================================= */
+      function source() {
+        return (
+          '<div class="src-route">#/ops/source</div>' +
+          '<div class="grid-2">' +
+          '<div class="stack">' +
+          '<section class="card"><div class="card-head"><h2>直播连接</h2></div>' +
+          '<div class="radio-cards is-row">' +
+          '<button class="radio-card is-on" type="button" data-radio="stub" title="离线演示数据，不连网"><span class="radio-dot"></span><div><b>桩数据</b><code>stub</code></div></button>' +
+          '<button class="radio-card" type="button" data-radio="open" title="官方开放平台，合规优先"><span class="radio-dot"></span><div><b>官方通道</b><code>open</code></div></button>' +
+          '<button class="radio-card" type="button" data-radio="enhancer" title="第三方增强协议，指标仅本机可见"><span class="radio-dot"></span><div><b>非官方增强</b><code>enhancer</code></div></button>' +
+          "</div>" +
+          '<details class="more"><summary>当前档说明与切换代价</summary>' +
+          '<p class="src-note">本机演示流，取的是「预置的基本序列」，不是真正直播。切档会让网关重启数据源；热改走 <code>config.apply</code>，只动运行态、<b>不写盘</b>。</p>' +
+          "</details>" +
+          '<div class="form-row" style="margin-top:10px">' +
+          '<label class="field" style="width:160px">桩源种子<input class="inp mono" type="number" value="0" /></label>' +
+          "</div>" +
+          "</section>" +
+          '<section class="card"><div class="card-head"><h2>连接自检</h2></div>' +
+          '<p class="src-line">缺项：<b>C3（不满足）</b>、C2（未接入）、C4（未接入）、C5（未接入）</p>' +
+          '<ul class="check-list">' +
+          '<li><span class="ck bad">' + ic("x") + '</span><span><b>C3</b> 通道切到 enhancer 且双开关同真<small>当前通道=stub · 两枚开关缺一不连</small></span><span class="ck-txt bad">不满足</span></li>' +
+          "</ul>" +
+          '<details class="more"><summary>全部判据</summary>' +
+          '<ul class="check-list">' +
+          '<li><span class="ck ok">' + ic("check") + '</span><span><b>C1</b> 房间号已记进本机配置<small>set(len=8)（已写入真值）</small></span><span class="ck-txt ok">满足</span></li>' +
+          '<li><span class="ck none">—</span><span><b>C2</b> 网关具备连接能力<small>未接入：stub 的理由码不构成落码证据</small></span><span class="ck-txt">未接入</span></li>' +
+          '<li><span class="ck bad">' + ic("x") + '</span><span><b>C3</b> 通道切到 enhancer 且双开关同真<small>当前通道=stub · 两枚开关缺一不连</small></span><span class="ck-txt bad">不满足</span></li>' +
+          '<li><span class="ck none">—</span><span><b>C4</b> 弹幕被允许上屏<small>未接入：本机层无字段源</small></span><span class="ck-txt">未接入</span></li>' +
+          '<li><span class="ck none">—</span><span><b>C5</b> 发送者不在不上屏名单里<small>未接入：名单状态只在网关 /status</small></span><span class="ck-txt">未接入</span></li>' +
+          "</ul></details>" +
+          "</section>" +
+          "</div>" +
+          '<div class="stack">' +
+          '<section class="card"><div class="card-head"><h2>直播间凭据</h2><span class="spacer"></span><span class="chip">本机已发 <b>2</b> 次</span></div>' +
+          '<div class="form-row">' +
+          '<label class="field" style="width:150px">房间号<input class="inp mono" inputmode="numeric" placeholder="只填数字" /></label>' +
+          '<label class="field" style="flex:1;min-width:160px">SESSDATA<input class="inp mono" type="password" placeholder="留空则不改" /></label>' +
+          '<button class="btn primary" type="button" data-act="toast" data-msg="已写入本机配置 · 重启后生效">写入本机配置</button>' +
+          "</div>" +
+          '<p class="src-line" style="margin-top:12px">房间号 <b>已写入</b> · SESSDATA <b>占位</b></p>' +
+          '<details class="more"><summary>回执详情</summary>' +
+          '<dl class="kv">' +
+          "<dt>房间号</dt><dd><b>已写入真值</b> · <code>secrets.rooms.primary</code></dd>" +
+          "<dt>SESSDATA</dt><dd>仍是模板占位值（等于没填）· <code>secrets.codes.host</code></dd>" +
+          "<dt>回执 / 生效</dt><dd>secrets.state · 本进程已装载这枚值（无需重启）</dd>" +
+          "</dl></details>" +
+          '<details class="more"><summary>写入规则与生效步骤</summary>' +
+          '<p class="src-note">空着的那一格不改这一项；按下后两格立即清空，值不回显、不进日志。凭据走 <code>secrets.set</code> 真写本机文件，与热改 <code>config.apply</code> 是两条写通道。</p>' +
+          "</details>" +
+          "</section>" +
+          '<section class="card"><div class="card-head"><h2>链路读数</h2></div>' +
+          '<p class="src-line"><b>connected</b>（已连接） · <b>stub</b> · stub-link-up</p>' +
+          '<details class="more"><summary>链路明细</summary>' +
+          '<dl class="kv">' +
+          "<dt>状态 / 通道</dt><dd><b>connected</b>（已连接） · <code>stub</code>（桩数据）</dd>" +
+          "<dt>理由码</dt><dd><code>stub-link-up</code>（占位时间线在跑）</dd>" +
+          "<dt>读数出处</dt><dd>session.snapshot 的 link 段 · 起始 21:02:14</dd>" +
+          "</dl></details>" +
+          "</section>" +
+          "</div></div>"
+        );
+      }
+
+      /* =================================================================
+       * 页面：数据落库
+       * ================================================================= */
+      function storage() {
+        const keys = [
+          ["enabled", "false", "配置目标值", ""],
+          ["state", "disabled", "未启用", ""],
+          ["driver", "sqlite", "本地文件", ""],
+          ["reasonCode", "—", "无错误", ""],
+          ["written", "0", "行", ""],
+          ["dropped", "0", "行 · 队列满即丢", ""],
+          ["writeErrors", "0", "次", ""],
+          ["lastErrorCode", "—", "null", ""],
+          ["lastWriteTs", "—", "尚未写入", ""],
+          ["schemaVersion", "1", "迁移由网关启动跑", ""],
+        ]
+          .map(
+            (k) =>
+              '<div class="key-cell"><em>' +
+              k[0] +
+              "</em><b>" +
+              k[1] +
+              "</b><small>" +
+              k[2] +
+              "</small></div>",
+          )
+          .join("");
+        return (
+          '<div class="page-head">' +
+          '<div><h1>数据落库</h1><p class="sub">把弹幕与事件写进本机数据库，供台账页查询与复盘。默认关闭，开启后需要重启网关才生效。</p></div>' +
+          '<div class="head-actions"><span class="chip">状态 <b>未启用</b></span><span class="chip">快照 <b>10</b>/10 键</span></div></div>' +
+          '<div class="stack">' +
+          '<section class="card"><div class="big-switch">' +
+          '<button class="sw" type="button" data-sw aria-label="启用数据落库"></button>' +
+          '<div><h2>数据落库</h2><p>关闭时不创建数据目录，也不加载驱动。打开只写本机配置，不会热启停数据库。</p></div>' +
+          '<span class="spacer"></span>' +
+          '<span class="chip warn">修改后需重启网关</span>' +
+          '<button class="btn primary" type="button" data-act="toast" data-msg="已写入配置 · 重启网关后生效">保存开关</button>' +
+          "</div></section>" +
+          '<section class="card"><div class="card-head"><h2>运行态读数</h2><span class="spacer"></span><span class="chip">逐键一行 · 缺值画 —</span></div>' +
+          '<div class="keys">' +
+          keys +
+          "</div>" +
+          '<div class="banner"><span>written / dropped / writeErrors 是<b>进程启动以来</b>的内存计数，重启清零，不是库里的行数。库体积与行数没有字段源，需要走台账页的总数。</span></div>' +
+          "</section>" +
+          '<section class="card"><div class="card-head"><h2>查询接口</h2><span class="spacer"></span><span class="chip">只读 · 只绑环回</span></div>' +
+          '<div class="api-row"><span class="m">GET /api/events</span><span>事件列表 · 游标分页 · 支持场次 / 类型 / 发送者 / 时间过滤</span></div>' +
+          '<div class="api-row"><span class="m">GET /api/events/count</span><span>总数与按类型计数</span></div>' +
+          '<div class="api-row"><span class="m">GET /api/sessions</span><span>场次列表</span></div>' +
+          "</section>" +
+          "</div>"
+        );
+      }
+
+      /* =================================================================
+       * 页面：主题编辑器（三栏：分区导航 / 舞台预览 / 属性面板）
+       * ================================================================= */
+      const ED_NAV = [
+        { cap: "骨架", items: [["template", "版式模板"], ["preset", "风格预设"]] },
+        { cap: "外观", items: [["colors", "色彩"], ["metrics", "圆角与线宽"], ["alpha", "透明度"], ["fonts", "字体"]] },
+        { cap: "素材", items: [["media", "背景与立绘"]] },
+        { cap: "内容", items: [["content", "文案与列表"], ["regions", "分区显示", "经典"]] },
+      ];
+      const ED_META = {
+        template: ["版式模板", "决定整屏骨架：科技 HUD 走槽位表与镂空主视窗；经典分区走五块固定分区。模板只换骨架与文案字段，逐项覆盖保留。"],
+        preset: ["风格预设", "一键套用整套令牌（色彩 / 透明度 / 圆角 / 线宽 / 字体）。切换预设会清空逐项覆盖，可撤销。"],
+        colors: ["色彩", "9 个色彩令牌。名称旁的圆点表示该项已偏离当前预设，右侧 ↺ 可单独还原。"],
+        metrics: ["圆角与线宽", "圆角 4 档（0–96 px）、线宽 4 档（0–24 px），同时作用于边框、槽位与分区。"],
+        alpha: ["透明度", "6 档透明度令牌，合成出画面上各类描边与底色的浓淡。"],
+        fonts: ["字体", "标题与正文两条字体栈；空串或含 ; { } < > 视为非法。"],
+        media: ["背景与立绘", "底景类型与位图。背景一张、左右立绘各一张，科技模板另有形象站位一张。"],
+        content: ["文案与列表", "按当前模板只列出会真正上屏的文案字段；空值在保存时会被本地校验拦下。"],
+        regions: ["分区显示", "经典分区 5 块区域的「填充」开关；悬停行可在预览里高亮对应分区。"],
+      };
+
+      const COLOR_ROWS = [
+        ["primary", "主色", "var(--lh-color-primary)", "53 · 224 · 242", false],
+        ["secondary", "辅助色", "var(--lh-color-secondary)", "138 · 92 · 255", false],
+        ["glow", "辉光", "var(--lh-color-glow)", "111 · 243 · 255", false],
+        ["ink", "正文", "var(--lh-color-ink)", "234 · 246 · 255", false],
+        ["inkDim", "次要文", "var(--lh-color-ink-dim)", "159 · 179 · 209", false],
+        ["surface", "底色", "var(--lh-color-surface)", "11 · 18 · 32", true],
+        ["surfaceAlt", "面板底", "var(--lh-color-surface-alt)", "22 · 35 · 59", false],
+        ["degraded", "警示", "var(--lh-color-degraded)", "255 · 176 · 32", true],
+        ["alert", "告警", "var(--lh-color-alert)", "255 · 77 · 109", false],
+      ];
+
+      const PRESETS = [
+        ["cute", "cute", "柔和糖果色，适合聊天杂谈", ["rgba(var(--lh-color-primary-rgb),.9)", "rgba(var(--lh-color-degraded-rgb),.85)", "rgba(var(--lh-color-glow-rgb),.85)", "rgba(var(--lh-color-secondary-rgb),.7)"]],
+        ["tech", "tech", "冷青与深蓝，信息感强", ["rgba(var(--lh-color-primary-rgb),.9)", "rgba(var(--lh-color-glow-rgb),.85)", "rgba(var(--lh-color-secondary-rgb),.7)", "rgba(var(--lh-color-ink-rgb),.85)"]],
+        ["warm", "warm", "暖橙与米白，亲和轻松", ["rgba(var(--lh-color-degraded-rgb),.9)", "rgba(var(--lh-color-alert-rgb),.7)", "rgba(var(--lh-color-glow-rgb),.8)", "rgba(var(--lh-color-primary-rgb),.6)"]],
+        ["game", "game", "高对比霓虹，节奏感强", ["rgba(var(--lh-color-secondary-rgb),.9)", "rgba(var(--lh-color-alert-rgb),.8)", "rgba(var(--lh-color-primary-rgb),.9)", "rgba(var(--lh-color-degraded-rgb),.8)"]],
+        ["cyber", "cyber", "默认赛博青紫，HUD 骨架", ["rgba(var(--lh-color-primary-rgb),.95)", "rgba(var(--lh-color-secondary-rgb),.85)", "rgba(var(--lh-color-glow-rgb),.85)", "rgba(var(--lh-color-ink-rgb),.9)"]],
+        ["ink", "ink", "水墨留白，极简低饱和", ["rgba(var(--lh-color-ink-rgb),.9)", "rgba(var(--lh-color-ink-dim-rgb),.8)", "rgba(var(--lh-color-ink-rgb),.6)", "rgba(var(--lh-color-surface-alt-rgb),.95)"]],
+      ];
+
+      function edProps() {
+        const sec = state.ed;
+        const head =
+          '<h3 class="prop-title">' + ED_META[sec][0] + '</h3><p class="prop-desc">' + ED_META[sec][1] + "</p>";
+        if (sec === "template") {
+          return (
+            head +
+            '<div class="tpl-grid">' +
+            '<button class="tpl-card' + (state.template === "cyber" ? " is-on" : "") + '" type="button" data-template="cyber"><div class="thumb thumb-cyber"><i></i><i></i><i></i><i></i></div><b>科技 HUD</b><span>槽位表 · 镂空主视窗</span></button>' +
+            '<button class="tpl-card' + (state.template === "classic" ? " is-on" : "") + '" type="button" data-template="classic"><div class="thumb thumb-classic"><i></i><i></i><i></i><i></i></div><b>经典分区</b><span>五块固定分区 · 坐标冻结</span></button>' +
+            "</div>" +
+            '<p class="note">切换模板会保留全部逐项覆盖：不适用于新模板的字段留在草稿里但不生效，切回后恢复。换模板会重建整屏 DOM。</p>'
+          );
+        }
+        if (sec === "preset") {
+          return (
+            head +
+            '<div class="preset-grid">' +
+            PRESETS.map(
+              (p) =>
+                '<button class="preset-card' + (state.preset === p[0] ? " is-on" : "") + '" type="button" data-preset="' + p[0] + '">' +
+                '<div class="dots">' + p[3].map((c) => '<i style="background:' + c + '"></i>').join("") + "</div>" +
+                "<b>" + p[1] + "</b><span>" + p[2] + "</span></button>",
+            ).join("") +
+            "</div>" +
+            '<p class="note">切换预设＝套用整套令牌并清空逐项覆盖，可用 Ctrl+Z 撤销；版式模板保持不变。</p>'
+          );
+        }
+        if (sec === "colors") {
+          return (
+            head +
+            COLOR_ROWS.map(
+              (r) =>
+                '<div class="prop-row"><span class="swatch" style="background:' + r[2] + '"></span>' +
+                '<span class="pr-name">' + r[1] + "<em>" + r[0] + "</em></span>" +
+                '<span class="pr-val">' + r[3] + "</span>" +
+                (r[4] ? '<span class="pr-off" title="已偏离当前预设"></span>' : "") +
+                '<button class="icon-btn" type="button" title="还原为预设值" data-act="toast" data-msg="已还原 ' + r[0] + "（样机演示）\">↺</button></div>",
+            ).join("") +
+            '<p class="note">写进 <code>--lh-color-*</code> 与对应的 <code>-rgb</code> 通道；所有派生色（描边 / 底板 / 辉光）随动。<code>surface</code> 同时是页面底色。</p>'
+          );
+        }
+        if (sec === "metrics") {
+          const radius = [["sm", "小圆角", 6], ["md", "中圆角", 12], ["lg", "大圆角", 20], ["xl", "特大圆角", 28]];
+          const line = [["hairline", "细线", 1], ["thin", "常规", 2], ["base", "粗线", 3], ["frame", "框线", 4]];
+          const row = (label, val, max) =>
+            '<div class="range-row"><span>' + label + '</span><input class="inp" type="range" min="0" max="' + max + '" value="' + val + '" /><span class="n">' + val + " px</span></div>";
+          return (
+            head +
+            '<div class="prop-group">圆角 · 0–96 px</div>' +
+            radius.map((r) => row(r[1], r[2], 96)).join("") +
+            '<div class="prop-group">线宽 · 0–24 px</div>' +
+            line.map((r) => row(r[1], r[2], 24)).join("")
+          );
+        }
+        if (sec === "alpha") {
+          const rows = [
+            ["canvas", "底色", 0],
+            ["surface", "面板底", 0.62],
+            ["stroke", "描边", 0.85],
+            ["glow", "辉光", 0.35],
+            ["dim", "弱化", 0.5],
+            ["scrim", "遮罩", 0.28],
+          ];
+          return (
+            head +
+            rows
+              .map(
+                (r) =>
+                  '<div class="alpha-row"><span>' + r[1] + "<em style=\"font-style:normal;font-family:var(--mono);font-size:10.5px;color:var(--faint);margin-left:4px\">" + r[0] + "</em></span>" +
+                  '<input class="inp" type="range" min="0" max="1" step="0.01" value="' + r[2] + '" />' +
+                  '<span class="n">' + r[2].toFixed(2) + "</span>" +
+                  '<span class="alpha-sw" style="background:rgba(var(--lh-color-primary-rgb),' + r[2] + ')"></span></div>',
+              )
+              .join("") +
+            '<p class="note">合成预览色块＝当前透明度的主色叠加结果。透明度令牌同时影响描边、底色与辉光的浓淡。</p>'
+          );
+        }
+        if (sec === "fonts") {
+          return (
+            head +
+            '<div class="field-block"><label>标题字体栈</label><input class="inp mono" value="&quot;Segoe UI Variable Display&quot;, &quot;Segoe UI&quot;, &quot;Microsoft YaHei&quot;, sans-serif" /><div class="hint">用于标题、胶囊标签与读数大数字</div></div>' +
+            '<div class="field-block"><label>正文字体栈</label><input class="inp mono" value="&quot;Segoe UI Variable Text&quot;, &quot;Segoe UI&quot;, &quot;Microsoft YaHei&quot;, system-ui, sans-serif" /><div class="hint">用于弹幕、列表与说明文字</div></div>' +
+            '<div class="preview-line"><div class="t">今晚 21:40 翻牌段</div><div class="b">观众弹幕会以正文字体滚动显示在右侧槽位里，标题使用标题字体栈。</div></div>'
+          );
+        }
+        if (sec === "media") {
+          const rows = [
+            ["背景", "background.image", "已上传", "filled"],
+            ["左立绘", "decor.left", "未设置", ""],
+            ["右立绘", "decor.right", "未设置", ""],
+            ["形象站位", "decor.figure", "未设置 · 经典模板不渲染仍占额度", ""],
+          ];
+          return (
+            head +
+            '<div class="quota">贴图额度：4 张共用 <b style="color:var(--ink)">180,000</b> 字符池 · 单张上限 60,000<br>已用 <b style="color:var(--ink)">12,480</b> · 余量 <b style="color:var(--accent)">167,520</b><div class="bar"><i></i></div></div>' +
+            rows
+              .map(
+                (r) =>
+                  '<div class="media-row"><div class="media-thumb ' + r[3] + '">' + (r[3] ? "图" : "＋") + "</div>" +
+                  '<div class="media-name"><b>' + r[0] + "</b><span>" + r[2] + "</span></div>" +
+                  '<button class="btn sm" type="button" data-act="toast" data-msg="上传位已就绪（样机演示）">上传</button></div>',
+              )
+              .join("") +
+            '<p class="note">只收内嵌 base64 位图（png / jpeg / webp / gif），不落文件、不进资产目录。超限时自动缩小后再收。</p>'
+          );
+        }
+        if (sec === "content") {
+          return (
+            head +
+            '<div class="prop-group">科技 HUD 文案</div>' +
+            '<div class="field-block"><label>主标题</label><input class="inp" value="今晚 21:40 翻牌段" /></div>' +
+            '<div class="field-block"><label>副标题</label><input class="inp" value="关注不迷路 · 每晚八点见" /></div>' +
+            '<div class="field-block"><label>胶囊标签</label><input class="inp" value="直播中" /></div>' +
+            '<div class="prop-group">经典分区文案</div>' +
+            '<div class="field-block"><label>列表空态</label><input class="inp" value="暂时没有新消息" /><div class="hint">仅经典模板生效</div></div>' +
+            '<p class="note">按当前模板只列出会真正上屏的文案字段；空值在保存时会被本地校验拦下。</p>'
+          );
+        }
+        const regions = [
+          ["banner", "顶部横幅", "96,54 · 560×140", true],
+          ["chat", "聊天区", "96,612 · 560×414", true],
+          ["metrics", "指标条", "720,962 · 980×64", true],
+          ["schedule", "日程卡", "1320,96 · 480×260", true],
+          ["follow", "关注卡", "1320,420 · 480×180", false],
+        ];
+        return (
+          head +
+          '<div class="banner" style="margin:0 0 12px"><span>仅<b>经典分区</b>模板生效；当前模板为科技 HUD 时这些开关保留但不生效。</span></div>' +
+          regions
+            .map(
+              (r) =>
+                '<div class="reg-row"><button class="sw' + (r[3] ? " is-on" : "") + '" type="button" data-sw aria-label="' + r[1] + '"></button>' +
+                "<span>" + r[1] + '</span><span class="g">' + r[2] + "</span></div>",
+            )
+            .join("") +
+          '<p class="note">悬停行可在预览里高亮对应分区。几何坐标冻结在经典模板里，改槽位不会移动这些分区。</p>'
+        );
+      }
+
+      function editor() {
+        const nav = ED_NAV.map(
+          (g) =>
+            '<div class="ed-cap">' + g.cap + "</div>" +
+            g.items
+              .map(
+                (it) =>
+                  '<button class="ed-item' + (state.ed === it[0] ? " is-on" : "") + '" type="button" data-ed="' + it[0] + '"><span>' + it[1] + "</span>" + (it[2] ? '<span class="t">' + it[2] + "</span>" : "") + "</button>",
+              )
+              .join(""),
+        ).join("");
+
+        return (
+          '<div class="editor">' +
+          '<nav class="ed-nav" aria-label="编辑器分区">' +
+          nav +
+          "</nav>" +
+          '<div class="ed-stage">' +
+          '<div class="ed-toolbar">' +
+          '<div class="seg"><button class="' + (state.template === "cyber" ? "is-on" : "") + '" type="button" data-template="cyber">科技 HUD</button><button class="' + (state.template === "classic" ? "is-on" : "") + '" type="button" data-template="classic">经典分区</button></div>' +
+          '<span class="chip">预设 <b>' + state.preset + "</b></span>" +
+          '<span class="meta">1920×1080 · 缩放 24%</span>' +
+          '<span class="spacer" style="flex:1"></span>' +
+          '<button class="icon-btn" type="button" title="撤销" data-act="toast" data-msg="已撤销上一步（样机演示）">' + ic("undo") + "</button>" +
+          '<button class="icon-btn" type="button" title="重做" data-act="toast" data-msg="已重做（样机演示）">' + ic("redo") + "</button>" +
+          '<button class="btn sm" type="button" data-act="toast" data-msg="实时预览为整屏裸壳，将在新窗口打开">' + ic("ext") + " 新窗口</button>" +
+          "</div>" +
+          '<div class="stage-wrap"><div class="stage" aria-label="舞台预览">' +
+          '<div class="slot safe" style="left:5%;top:5%;right:5%;bottom:5%"><span style="position:absolute;right:6px;bottom:4px">安全区 5%</span></div>' +
+          '<div class="slot hot" style="left:2.2%;top:3.9%;width:73.5%;height:5.6%">title · 标题</div>' +
+          '<div class="slot" style="left:2.2%;top:89.3%;width:73.5%;height:6.9%">metrics · 指标条</div>' +
+          '<div class="slot hot" style="left:77.8%;top:3.9%;width:20%;height:35.6%">feed · 弹幕</div>' +
+          '<div class="slot" style="left:77.8%;top:45.5%;width:20%;height:26%">figure · 形象站位</div>' +
+          "</div></div>" +
+          '<div class="stage-foot"><span>未保存 · 偏离预设 <b style="color:var(--warn)">2</b> 项</span><span class="spacer"></span><button class="btn ghost" type="button" data-act="toast" data-msg="已丢弃本次更改（样机演示）">丢弃更改</button><button class="btn primary" type="button" data-act="toast" data-msg="已保存并广播到所有视图">保存并广播</button></div>' +
+          "</div>" +
+          '<aside class="ed-props" id="ed-props">' +
+          edProps() +
+          "</aside>" +
+          "</div>"
+        );
+      }
+
+      /* =================================================================
+       * 页面：未落码占位
+       * ================================================================= */
+      function soon(id) {
+        const meta = PAGE_META[id];
+        return (
+          '<div class="page-head"><div><h1>' + meta.title + '</h1><p class="sub">这一页的界面层尚未落码，当前只有挂载点与说明。</p></div></div>' +
+          '<section class="card soon-card"><span class="badge">待上线</span><h2>' + meta.title + "</h2><p>" + (SOON_NOTE[id] || "") + "</p></section>"
+        );
+      }
+
+      /* =================================================================
+       * 渲染与交互
+       * ================================================================= */
+      const PAGES = {
+        overview,
+        rundown,
+        feed,
+        source,
+        storage,
+        editor,
+        pin: () => soon("pin"),
+        audio: () => soon("audio"),
+        filterlist: () => soon("filterlist"),
+        diag: () => soon("diag"),
+        control: () => soon("control"),
+        recovery: () => soon("recovery"),
+        log: () => soon("log"),
+      };
+
+      function render() {
+        renderSide();
+        renderTop();
+        const view = document.getElementById("view");
+        view.className = "view" + (state.page === "editor" ? " is-editor" : "");
+        view.innerHTML = (PAGES[state.page] || PAGES.overview)();
+        view.scrollTop = 0;
+      }
+
+      function renderEditorProps() {
+        const box = document.getElementById("ed-props");
+        if (box) box.innerHTML = edProps();
+        document.querySelectorAll(".ed-item").forEach((b) => {
+          b.classList.toggle("is-on", b.dataset.ed === state.ed);
+        });
+        const seg = document.querySelectorAll(".ed-toolbar .seg button");
+        seg.forEach((b) => b.classList.toggle("is-on", b.dataset.template === state.template));
+        const chip = document.querySelector(".ed-toolbar .chip b");
+        if (chip) chip.textContent = state.preset;
+      }
+
+      let toastTimer = 0;
+      function toast(msg) {
+        const t = document.getElementById("toast");
+        t.textContent = msg;
+        t.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          t.hidden = true;
+        }, 1800);
+      }
+
+      document.addEventListener("click", (e) => {
+        const t = e.target.closest("[data-go],[data-ed],[data-preset],[data-template],[data-radio],[data-sw],[data-act]");
+        if (!t) return;
+        if (t.dataset.go) {
+          const id = t.dataset.go;
+          if (id === "preview") {
+            toast("实时预览为整屏裸壳，将在新窗口打开（#/preview）");
+            return;
+          }
+          state.page = id;
+          if (location.hash !== "#" + id) location.hash = id;
+          render();
+          return;
+        }
+        if (t.dataset.ed) {
+          state.ed = t.dataset.ed;
+          renderEditorProps();
+          return;
+        }
+        if (t.dataset.preset) {
+          state.preset = t.dataset.preset;
+          renderEditorProps();
+          return;
+        }
+        if (t.dataset.template) {
+          state.template = t.dataset.template;
+          if (state.page === "editor") {
+            render();
+          }
+          return;
+        }
+        if (t.dataset.radio) {
+          t.parentElement.querySelectorAll(".radio-card").forEach((c) => c.classList.remove("is-on"));
+          t.classList.add("is-on");
+          return;
+        }
+        if (t.hasAttribute("data-sw")) {
+          t.classList.toggle("is-on");
+          return;
+        }
+        if (t.dataset.act === "toast") {
+          toast(t.dataset.msg || "已执行（样机演示）");
+        }
+      });
+
+      const initial = location.hash.replace(/^#\/?/, "").split("/")[0];
+      if (PAGES[initial]) state.page = initial;
+      window.addEventListener("hashchange", () => {
+        const id = location.hash.replace(/^#\/?/, "").split("/")[0];
+        if (PAGES[id] && id !== state.page) {
+          state.page = id;
+          render();
+        }
+      });
+      render();
+    </script>
+  </body>
+</html>

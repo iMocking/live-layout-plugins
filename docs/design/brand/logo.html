@@ -1,0 +1,834 @@
+<!doctype html>
+<!--
+  品牌标识样机与签核页（设计件，未接任何运行路径）。
+  定稿几何见同目录 mark.svg / mark-mono.svg / mark-sm.svg / lockup.svg。
+  色值一律走令牌（REQ-4）：标记只吃 currentColor 与 var(--lh-color-primary)，
+  令牌缺席时 fill 继承回落为单色 ⇒ 同一份 SVG 在应用内吃主题色、在应用外仍成立。
+  mask 里的 white/black 是遮罩亮度通道（不透明 / 挖空），不是色值来源。
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>品牌标识 · 定稿与签核页 · live-layout-plugins</title>
+    <link rel="stylesheet" href="../../../packages/stage/src/tokens/tokens.css" />
+    <style>
+      :root {
+        --pg-bg: var(--lh-color-surface);
+        --pg-panel: rgba(var(--lh-color-ink-rgb), 0.035);
+        --pg-line: rgba(var(--lh-color-ink-dim-rgb), 0.2);
+        --pg-line-soft: rgba(var(--lh-color-ink-dim-rgb), 0.11);
+        --pg-dim: rgba(var(--lh-color-ink-dim-rgb), 0.92);
+        --pg-faint: rgba(var(--lh-color-ink-dim-rgb), 0.62);
+        --pg-mono: ui-monospace, "Cascadia Mono", "Consolas", "Courier New", monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 28px 32px 72px;
+        background: var(--pg-bg);
+        color: var(--lh-color-ink);
+        font-family: var(--lh-font-body);
+        -webkit-font-smoothing: antialiased;
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 20px;
+        letter-spacing: 0.02em;
+      }
+      .lede {
+        margin: 0 0 26px;
+        font-size: 12.5px;
+        line-height: 1.7;
+        color: var(--pg-dim);
+        max-width: 88ch;
+      }
+      section {
+        margin: 0 0 24px;
+        border: 1px solid var(--pg-line);
+        border-radius: var(--lh-radius-md);
+        background: var(--pg-panel);
+        overflow: hidden;
+      }
+      .sec-h {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        padding: 11px 16px;
+        border-bottom: 1px solid var(--pg-line-soft);
+      }
+      .sec-h b {
+        font-size: 13px;
+        letter-spacing: 0.04em;
+      }
+      .sec-h span {
+        font: 11px/1.4 var(--pg-mono);
+        color: var(--pg-faint);
+      }
+      .sec-b {
+        padding: 18px 16px;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 14px;
+      }
+      .cell {
+        border: 1px solid var(--pg-line-soft);
+        border-radius: var(--lh-radius-sm);
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        align-items: flex-start;
+      }
+      .cell--dark {
+        background: var(--lh-color-surface-alt);
+      }
+      .cell--light {
+        background: var(--lh-color-ink);
+        color: var(--lh-color-surface);
+      }
+      .cap {
+        font: 10.5px/1.6 var(--pg-mono);
+        color: var(--pg-faint);
+        letter-spacing: 0.02em;
+      }
+      .cell--light .cap {
+        color: rgba(var(--lh-color-surface-rgb), 0.66);
+      }
+      .cap b {
+        color: var(--lh-color-primary);
+        font-weight: 700;
+      }
+      .stage {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        min-height: 104px;
+      }
+      .ladder {
+        display: flex;
+        align-items: flex-end;
+        gap: 18px;
+        flex-wrap: wrap;
+      }
+      .step {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 7px;
+      }
+      .step i {
+        font: 9.5px/1 var(--pg-mono);
+        font-style: normal;
+        color: var(--pg-faint);
+      }
+      svg {
+        display: block;
+      }
+      .ctx {
+        display: grid;
+        grid-template-columns: 218px 1fr;
+        gap: 14px;
+      }
+      .rail {
+        border: 1px solid var(--pg-line);
+        border-radius: var(--lh-radius-sm);
+        background: var(--pg-panel);
+        padding: 12px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .rail-brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 4px 10px;
+        margin-bottom: 6px;
+        border-bottom: 1px solid var(--pg-line-soft);
+      }
+      .rail-brand .wm {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.15;
+      }
+      .rail-brand .wm b {
+        font: 700 13px/1.15 var(--lh-font-display);
+        letter-spacing: 0.04em;
+      }
+      .rail-brand .wm i {
+        font: 9px/1.4 var(--pg-mono);
+        font-style: normal;
+        letter-spacing: 0.14em;
+        color: var(--pg-faint);
+      }
+      .cap2 {
+        font: 10px/1.5 var(--pg-mono);
+        letter-spacing: 0.1em;
+        color: var(--pg-faint);
+        padding: 0 4px;
+        margin: 8px 0 3px;
+      }
+      .item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 8px;
+        border-radius: 4px;
+        font-size: 12.5px;
+        color: var(--pg-dim);
+      }
+      .item.on {
+        background: rgba(var(--lh-color-primary-rgb), 0.11);
+        color: var(--lh-color-ink);
+        box-shadow: inset 2px 0 0 var(--lh-color-primary);
+      }
+      .item .n {
+        font: 10px/1 var(--pg-mono);
+        color: var(--pg-faint);
+      }
+      .canvas {
+        position: relative;
+        border: 1px solid var(--pg-line);
+        border-radius: var(--lh-radius-sm);
+        background: repeating-conic-gradient(
+          rgba(var(--lh-color-ink-dim-rgb), 0.08) 0% 25%,
+          transparent 0% 50%
+        );
+        background-size: 16px 16px;
+        min-height: 188px;
+      }
+      .canvas .mark {
+        position: absolute;
+        left: 16px;
+        top: 16px;
+        color: var(--lh-color-glow);
+        opacity: 0.7;
+      }
+      .canvas .bar {
+        position: absolute;
+        right: 14px;
+        bottom: 14px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        border: 1px solid rgba(var(--lh-color-ink-dim-rgb), 0.3);
+        border-radius: 999px;
+        background: rgba(var(--lh-color-surface-rgb), 0.62);
+        font: 10px/1 var(--pg-mono);
+        letter-spacing: 0.1em;
+        color: var(--pg-dim);
+      }
+      .canvas .bar em {
+        font-style: normal;
+        color: var(--lh-color-degraded);
+      }
+      .tabs {
+        display: flex;
+        gap: 6px;
+        align-items: flex-end;
+      }
+      .tab {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 7px 12px 8px;
+        border: 1px solid var(--pg-line);
+        border-bottom: none;
+        border-radius: 8px 8px 0 0;
+        background: var(--lh-color-surface-alt);
+        font-size: 11.5px;
+        color: var(--pg-dim);
+      }
+      .tab--off {
+        background: transparent;
+        color: var(--pg-faint);
+      }
+      .lockup-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 28px;
+        align-items: center;
+      }
+      .lk {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .lk-txt {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.1;
+      }
+      .lk-txt b {
+        font: 700 26px/1.05 var(--lh-font-display);
+        letter-spacing: 0.01em;
+      }
+      .lk-txt i {
+        font: 9.5px/1.7 var(--pg-mono);
+        font-style: normal;
+        letter-spacing: 0.24em;
+        color: var(--pg-faint);
+      }
+      .lk--cn b {
+        font-size: 22px;
+        letter-spacing: 0.1em;
+      }
+      .hair {
+        width: 1px;
+        align-self: stretch;
+        background: var(--pg-line);
+      }
+      .note {
+        margin: 14px 0 0;
+        font: 11px/1.75 var(--pg-mono);
+        color: var(--pg-faint);
+      }
+      ul.rules {
+        margin: 0;
+        padding-left: 18px;
+        font-size: 12.5px;
+        line-height: 1.85;
+        color: var(--pg-dim);
+      }
+      ul.rules code {
+        font-family: var(--pg-mono);
+        font-size: 11px;
+        color: var(--lh-color-ink);
+      }
+      .dont {
+        display: flex;
+        gap: 20px;
+        flex-wrap: wrap;
+        align-items: flex-end;
+      }
+      .dont figure {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        align-items: center;
+      }
+      .dont .bad {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 64px;
+        height: 64px;
+        border: 1px solid rgba(var(--lh-color-alert-rgb), 0.4);
+        border-radius: var(--lh-radius-sm);
+        background: rgba(var(--lh-color-alert-rgb), 0.07);
+        color: var(--lh-color-alert);
+      }
+      .dont .bad::after {
+        content: "×";
+        position: absolute;
+        right: 3px;
+        bottom: 0;
+        font: 700 13px/1 var(--pg-mono);
+      }
+      .pending {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .pending span {
+        border: 1px solid var(--pg-line);
+        border-radius: 999px;
+        padding: 4px 10px;
+        font: 10.5px/1.5 var(--pg-mono);
+        color: var(--pg-dim);
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <!-- 定稿主形：切角框 + 几何 L（= mark.svg） -->
+        <symbol id="mk" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            fill-rule="evenodd"
+            d="M6 1.5H18L22.5 6V18L18 22.5H6L1.5 18V6ZM7.9 4.2H16.1L19.8 7.9V16.1L16.1 19.8H7.9L4.2 16.1V7.9Z"
+          />
+          <path fill="var(--lh-color-primary)" d="M7.2 11 11 7.2V12.9H13L16.8 16.7H7.2Z" />
+        </symbol>
+        <!-- 单色形（= mark-mono.svg） -->
+        <symbol id="mk-mono" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            fill-rule="evenodd"
+            d="M6 1.5H18L22.5 6V18L18 22.5H6L1.5 18V6ZM7.9 4.2H16.1L19.8 7.9V16.1L16.1 19.8H7.9L4.2 16.1V7.9Z"
+          />
+          <path fill="currentColor" d="M7.2 11 11 7.2V12.9H13L16.8 16.7H7.2Z" />
+        </symbol>
+        <!-- 小尺寸简化形（= mark-sm.svg） -->
+        <symbol id="mk-sm" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            fill-rule="evenodd"
+            d="M7 1.5H17L22.5 7V17L17 22.5H7L1.5 17V7ZM7.5 5H16.5L19 7.5V16.5L16.5 19H7.5L5 16.5V7.5Z"
+          />
+          <path fill="var(--lh-color-primary)" d="M8 7.5H11.5V12.5H16V16H8Z" />
+        </symbol>
+        <!-- 备选 1：框 + 右下角板 -->
+        <symbol id="alt-1" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            fill-rule="evenodd"
+            d="M6 1.5H18L22.5 6V18L18 22.5H6L1.5 18V6ZM7.4 4.4H16.6L19.6 7.4V16.6L16.6 19.6H7.4L4.4 16.6V7.4Z"
+          />
+          <path fill="var(--lh-color-primary)" d="M12.6 12.6H19.6V16.6L16.6 19.6H12.6Z" />
+        </symbol>
+        <!-- 备选 2：框 + L 形侧栏底栏（无字标） -->
+        <symbol id="alt-2" viewBox="0 0 24 24">
+          <path
+            fill="currentColor"
+            fill-rule="evenodd"
+            d="M6 1.5H18L22.5 6V18L18 22.5H6L1.5 18V6ZM7.4 4.4H16.6L19.6 7.4V16.6L16.6 19.6H7.4L4.4 16.6V7.4Z"
+          />
+          <path
+            fill="var(--lh-color-primary)"
+            d="M13.4 5.5H18.5V18.5H5.5V13.4H10.2V15.3H16.6V7.4H13.4Z"
+          />
+        </symbol>
+        <!-- 备选 3：三臂取景框 + 实心角（继承现顶栏描线件的语汇） -->
+        <symbol id="alt-3" viewBox="0 0 24 24">
+          <g fill="currentColor">
+            <path d="M1.5 9.5 4.5 6.5V4.5H6.5L9.5 1.5H4.5L1.5 4.5Z" />
+            <path
+              d="M1.5 9.5 4.5 6.5V4.5H6.5L9.5 1.5H4.5L1.5 4.5Z"
+              transform="rotate(90 12 12)"
+            />
+            <path
+              d="M1.5 9.5 4.5 6.5V4.5H6.5L9.5 1.5H4.5L1.5 4.5Z"
+              transform="rotate(270 12 12)"
+            />
+          </g>
+          <path fill="var(--lh-color-primary)" d="M14.5 14.5H22.5V19.5L19.5 22.5H14.5Z" />
+        </symbol>
+        <!-- 试形：细焦点框两档。直边厚 t，斜切边按 t 乘根号 2 轴偏移，保证角上与直边等粗 -->
+        <path id="bx15" fill="currentColor" fill-rule="evenodd" d="M6 1.5H18L22.5 6V18L18 22.5H6L1.5 18V6ZM6.6 3H17.4L21 6.6V17.4L17.4 21H6.6L3 17.4V6.6Z" />
+        <path id="bx12" fill="currentColor" fill-rule="evenodd" d="M6 1.5H18L22.5 6V18L18 22.5H6L1.5 18V6ZM6.5 2.7H17.5L21.3 6.5V17.5L17.5 21.3H6.5L2.7 17.5V6.5Z" />
+        <!-- 试形：锤身在局部坐标（原点=包围盒中心）：脸块 2.0×7.6、筒高 6.4、右端收楔到 2.8、柄宽 2.2 -->
+        <path id="hx-h" d="M-4.7 -3.8H-3.3L-2.7 -3.2H2L5.3 -1.4V1.4L2 3.2H-2.7L-3.3 3.8H-4.7L-5.3 3.2V-3.2Z" />
+        <path id="hx-n" d="M-2 3.2H0.2V7.4L-0.4 8.6H-1.4L-2 7.4Z" />
+        <!-- 斜 -45 主形：脸在左下、楔在右上、柄拖向右下 -->
+        <symbol id="mk-hm" viewBox="0 0 24 24">
+          <use href="#bx15" />
+          <g transform="translate(12 12) rotate(-45) scale(0.92) translate(0 -2.4)">
+            <use href="#hx-n" fill="currentColor" />
+            <use href="#hx-h" fill="var(--lh-color-primary)" />
+          </g>
+        </symbol>
+        <!-- 同锤，框再细一档（1.2）：焦点环感更强，16px 档框成发丝 -->
+        <symbol id="mk-hm-thin" viewBox="0 0 24 24">
+          <use href="#bx12" />
+          <g transform="translate(12 12) rotate(-45) scale(0.92) translate(0 -2.4)">
+            <use href="#hx-n" fill="currentColor" />
+            <use href="#hx-h" fill="var(--lh-color-primary)" />
+          </g>
+        </symbol>
+        <!-- 斜锤单色形：托盘 / 蚀刻档 -->
+        <symbol id="mk-hm-mono" viewBox="0 0 24 24">
+          <use href="#bx15" />
+          <g transform="translate(12 12) rotate(-45) scale(0.92) translate(0 -2.4)" fill="currentColor">
+            <use href="#hx-n" />
+            <use href="#hx-h" />
+          </g>
+        </symbol>
+        <!-- 正立 A 留作小尺寸档候选（同换细框） -->
+        <symbol id="mk-hm-up" viewBox="0 0 24 24">
+          <use href="#bx15" />
+          <path fill="currentColor" d="M9.8 9.8H12.2V16.8L11.4 18.6H10.6L9.8 16.8Z" />
+          <path fill="var(--lh-color-primary)" d="M7.4 5.8H8.6L9.2 6.4H13.6L17.6 7.4V8.8L13.6 9.8H9.2L8.6 10.6H7.4L6.8 10.0V6.4Z" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <h1>品牌标识 · 定稿与签核页</h1>
+    <p class="lede">
+      定稿是一枚<b>切角框 + 几何 L</b> 的标记。框是播出画面的外框（与 <code>frame</code>
+      槽、安全区同一套 45° 切角语汇），L 同时是 <em>Live</em> / <em>Layout</em>
+      的字标，也是「贴在右侧与底部的两条叠层」——即事件流栏与指标带在画面里的实际位置。
+      框内留出的是透明区：观众要看的游戏画面从那里透出，这正是本插件的载体形态。
+      几何全部落在 24 网格上，无位图、无渐变、无滤镜、无动画，色道只有两条。
+    </p>
+
+    <section>
+      <div class="sec-h"><b>定稿三形</b><span>主形 / 单色 / 小尺寸简化</span></div>
+      <div class="sec-b">
+        <div class="row">
+          <div class="cell">
+            <div class="stage"><svg width="96" height="96"><use href="#mk" /></svg></div>
+            <div class="cap">
+              <b>mark.svg</b><br />
+              主形：框 currentColor + L primary；框厚 2.7、笔画 3.8、L 两端 45° 斜口
+            </div>
+          </div>
+          <div class="cell">
+            <div class="stage"><svg width="96" height="96"><use href="#mk-mono" /></svg></div>
+            <div class="cap">
+              <b>mark-mono.svg</b><br />
+              单色形：托盘图标、蚀刻、单色印刷；与主形同几何，只换 L 的色道
+            </div>
+          </div>
+          <div class="cell">
+            <div class="stage"><svg width="96" height="96"><use href="#mk-sm" /></svg></div>
+            <div class="cap">
+              <b>mark-sm.svg</b><br />
+              小尺寸简化形：框厚 2.7→3.5、斜口取直；16px 及以下专用
+            </div>
+          </div>
+        </div>
+        <p class="note">
+          已实测两条（headless Chromium 直接以 <code>img</code> 引这四件）：①
+          四件都能作为独立 SVG 解析——此前注释里写了令牌变量原名，而 XML 注释体禁止连续两个减号，
+          会让 mark.svg 与 lockup.svg 整件解析失败，已改写；② 隔离文档里页面 CSS 注不进来，
+          标记落在 UA 画布文字色（浅色模式即黑），所以深底 README 位需要下面「落地清单」那条 gen 派生件，
+          或改内联引用；单色回落本身按设计成立（L 继承 currentColor，不与框并色）。
+        </p>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-h"><b>尺寸阶梯</b><span>实拍自本件（headless Chromium）</span></div>
+      <div class="sec-b">
+        <div class="row">
+          <div class="cell cell--dark">
+            <div class="ladder">
+              <div class="step"><svg width="16" height="16"><use href="#mk-sm" /></svg><i>16</i></div>
+              <div class="step"><svg width="20" height="20"><use href="#mk-sm" /></svg><i>20</i></div>
+              <div class="step"><svg width="22" height="22"><use href="#mk" /></svg><i>22</i></div>
+              <div class="step"><svg width="24" height="24"><use href="#mk" /></svg><i>24</i></div>
+              <div class="step"><svg width="32" height="32"><use href="#mk" /></svg><i>32</i></div>
+              <div class="step"><svg width="48" height="48"><use href="#mk" /></svg><i>48</i></div>
+            </div>
+            <div class="cap">
+              16 / 20 走简化形，22 起走主形（22 是编辑器顶栏现件档位，换标不动尺寸）
+            </div>
+          </div>
+          <div class="cell cell--light">
+            <div class="ladder">
+              <div class="step"><svg width="16" height="16"><use href="#mk-sm" /></svg><i>16</i></div>
+              <div class="step"><svg width="24" height="24"><use href="#mk" /></svg><i>24</i></div>
+              <div class="step"><svg width="48" height="48"><use href="#mk" /></svg><i>48</i></div>
+            </div>
+            <div class="cap">浅底反相（<code>ink</code> 预设方向）：同一份文件，只换文字色</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-h"><b>主题跟随</b><span>标记不含色值字面量</span></div>
+      <div class="sec-b">
+        <div class="row">
+          <div class="cell">
+            <div class="stage"><svg width="64" height="64"><use href="#mk" /></svg></div>
+            <div class="cap">cyber / tech 出厂令牌（primary = 青）</div>
+          </div>
+          <div class="cell" style="color: var(--lh-color-secondary)">
+            <div class="stage"><svg width="64" height="64"><use href="#mk" /></svg></div>
+            <div class="cap">文字色换成 secondary：框跟随，L 仍吃 primary</div>
+          </div>
+          <div class="cell" style="color: var(--lh-color-degraded)">
+            <div class="stage"><svg width="64" height="64"><use href="#mk" /></svg></div>
+            <div class="cap">弱态 / 降级语境（degraded 通道）</div>
+          </div>
+          <div class="cell cell--light" style="color: var(--lh-color-surface)">
+            <div class="stage"><svg width="64" height="64"><use href="#mk-mono" /></svg></div>
+            <div class="cap">单色 + 浅底：应用图标 / 印刷位</div>
+          </div>
+        </div>
+        <p class="note">
+          六套风格预设换的是令牌值，不是标记文件——所以标记不需要六套变体，也不该有。
+        </p>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-h"><b>横排组合</b><span>字标名待拍板</span></div>
+      <div class="sec-b">
+        <div class="lockup-row">
+          <div class="lk">
+            <svg width="34" height="34"><use href="#mk" /></svg>
+            <div class="lk-txt"><b>SOForge</b><i>LIVE OVERLAY SUITE</i></div>
+          </div>
+          <div class="hair"></div>
+          <div class="lk lk--cn">
+            <svg width="34" height="34"><use href="#mk" /></svg>
+            <div class="lk-txt"><b>直播排版</b><i>SOFORGE · OVERLAY</i></div>
+          </div>
+          <div class="hair"></div>
+          <div class="lk">
+            <svg width="34" height="34"><use href="#mk" /></svg>
+            <div class="lk-txt"><b>live-layout</b><i>直播姬排版插件</i></div>
+          </div>
+        </div>
+        <p class="note">
+          现仓里 <code>soforge</code> 只出现在 npm scope 与 Go module 名，README 与四份治理文档没有品牌字面 ⇒
+          字标名是这次要新立的口径，得用户拍。组合件 lockup.svg 的文本是字体渲染，做安装包图标前需一次轮廓化。
+        </p>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-h"><b>应用内语境</b><span>栏头 / 上屏水印 / 标签页</span></div>
+      <div class="sec-b">
+        <div class="ctx">
+          <div class="rail">
+            <div class="rail-brand">
+              <svg width="22" height="22"><use href="#mk" /></svg>
+              <div class="wm"><b>SOForge</b><i>LIVE</i></div>
+            </div>
+            <div class="cap2">主题</div>
+            <div class="item on"><span class="n">01</span>版式模板</div>
+            <div class="item"><span class="n">02</span>风格预设</div>
+            <div class="cap2">运营</div>
+            <div class="item"><span class="n">10</span>当日计划</div>
+            <div class="item"><span class="n">11</span>弹幕流</div>
+          </div>
+          <div class="canvas">
+            <div class="mark"><svg width="26" height="26"><use href="#mk" /></svg></div>
+            <div class="bar">LIVE <em>·</em> 1920×1080 <em>·</em> 30fps</div>
+          </div>
+        </div>
+        <div class="tabs" style="margin-top: 14px">
+          <div class="tab"><svg width="16" height="16"><use href="#mk-sm" /></svg>观众可见层</div>
+          <div class="tab tab--off"><svg width="16" height="16"><use href="#mk-sm" /></svg>控制台</div>
+        </div>
+        <p class="note">
+          上屏角标是 <code>glow</code> 通道 + 0.7 透明度的水印位，压在 <code>frame</code>
+          槽内侧，不占任何信息槽；标签页 16px 走简化形。
+        </p>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-h"><b>试形 · 斜 45° 锤 + 细焦点框</b><span>按「对角 45 度 + 更细的框」重画，未替换定稿</span></div>
+      <div class="sec-b">
+        <div class="row">
+          <div class="cell">
+            <div class="stage"><svg width="96" height="96"><use href="#mk-hm" /></svg></div>
+            <div class="cap">
+              <b>主形候选 · 框厚 1.5</b><br />
+              锤身斜 -45°，与框体四道切角同轴；脸块 2.0×7.6 比筒高 1.2，靠这处不对称脱离箭头形
+            </div>
+          </div>
+          <div class="cell">
+            <div class="stage"><svg width="96" height="96"><use href="#mk-hm-thin" /></svg></div>
+            <div class="cap">
+              <b>框厚 1.2</b><br />
+              焦点环感更强、内腔更大；代价是 16px 档框只剩约 0.8 设备像素，读成发丝
+            </div>
+          </div>
+          <div class="cell">
+            <div class="stage"><svg width="96" height="96"><use href="#mk-hm-up" /></svg></div>
+            <div class="cap">
+              <b>正立 A 留档</b><br />
+              同一套细框。上一轮实测它 16px 仍能读成锤，本轮把它留作小尺寸档，不删
+            </div>
+          </div>
+        </div>
+        <div class="row" style="margin-top: 14px">
+          <div class="cell cell--dark">
+            <div class="ladder">
+              <div class="step"><svg width="16" height="16"><use href="#mk-hm" /></svg><i>16</i></div>
+              <div class="step"><svg width="20" height="20"><use href="#mk-hm" /></svg><i>20</i></div>
+              <div class="step"><svg width="22" height="22"><use href="#mk-hm" /></svg><i>22</i></div>
+              <div class="step"><svg width="24" height="24"><use href="#mk-hm" /></svg><i>24</i></div>
+              <div class="step"><svg width="32" height="32"><use href="#mk-hm" /></svg><i>32</i></div>
+              <div class="step"><svg width="48" height="48"><use href="#mk-hm" /></svg><i>48</i></div>
+            </div>
+            <div class="cap">斜 45° · 框厚 1.5 · 深底阶梯</div>
+          </div>
+          <div class="cell cell--light">
+            <div class="ladder">
+              <div class="step"><svg width="16" height="16"><use href="#mk-hm-mono" /></svg><i>16</i></div>
+              <div class="step"><svg width="20" height="20"><use href="#mk-hm-mono" /></svg><i>20</i></div>
+              <div class="step"><svg width="22" height="22"><use href="#mk-hm-mono" /></svg><i>22</i></div>
+              <div class="step"><svg width="24" height="24"><use href="#mk-hm-mono" /></svg><i>24</i></div>
+              <div class="step"><svg width="32" height="32"><use href="#mk-hm-mono" /></svg><i>32</i></div>
+              <div class="step"><svg width="48" height="48"><use href="#mk-hm-mono" /></svg><i>48</i></div>
+            </div>
+            <div class="cap">斜 45° 单色形 · 浅底阶梯（托盘 / 蚀刻档）</div>
+          </div>
+        </div>
+        <p class="note">
+          对角化的实测代价，要点名而不是藏：<b>24px 以下读不成锤，读成斜箭头</b>。根因是锤在
+          45° 上时，头是一条斜带、柄是一条斜线，两条斜线一交就是箭头；而框体的四道切角本身也是
+          45°，视觉质量会跟切角对齐并合并。加厚锤头（4.8→7.6）与放大到吃满内腔（0.92→1.04）都试了：
+          前者把 24px 档救回来一些，后者在 16px 直接让头贴住内腔。粗柄（2.2→2.8）反而更差——头柄一起变粗就并成一坨。
+          所以按实登记两条路线：其一，接受「斜 45° 只用于 ≥24px 的展示档」，16～22px
+          另发一枚正立简化形（即上面留档的 A）；其二，整件标记改走正立，放弃对角。
+          框厚取 1.5 还是 1.2 也一并拍：1.2 更好看，1.5 更扛小尺寸。
+        </p>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-h"><b>矢量复刻 · 双板 + 三横条 + 状态点</b><span>按「使用此图作为项目 logo」把栅格稿画成 SVG</span></div>
+      <div class="sec-b">
+        <div class="row">
+          <div class="cell">
+            <div class="stage"><img src="appicon.svg" width="112" height="112" alt="" /></div>
+            <div class="cap">
+              <b>appicon.svg · 带瓦片底</b><br />
+              1024 视口，几何按源栅格逐带实测：前板路径 335,260 起 457×394、圆角 64、描边 12；后板同尺寸偏移 −100,+80；三条胶囊 310 / 223 / 157 宽、高 41、端半圆；状态点圆心 725,328、半径 24
+            </div>
+          </div>
+          <div class="cell cell--dark">
+            <div class="stage"><img src="appicon-clear.svg" width="112" height="112" alt="" /></div>
+            <div class="cap">
+              <b>appicon-clear.svg · 无瓦片底</b><br />
+              同一份形制去掉底色矩形，深底档读起来与带瓦片几乎一致。板面填充本身半透，换底会跟着变——浅底后果见右格
+            </div>
+          </div>
+          <div class="cell cell--light">
+            <div class="stage"><img src="appicon-clear.svg" width="112" height="112" alt="" /></div>
+            <div class="cap">
+              <b>浅底假设（非现成主题）</b><br />
+              实测：去掉瓦片后板面在浅底上落成中灰蓝（前板中心亮度 107，底 244），形还站得住，但「磨砂玻璃」变成一块实心灰板，青色描边对底的对比同时塌掉。要在浅底用，得另发一枚实心形制，不能靠这一件
+            </div>
+          </div>
+        </div>
+        <div class="row" style="margin-top: 14px">
+          <div class="cell cell--dark">
+            <div class="ladder">
+              <div class="step"><img src="appicon.svg" width="128" height="128" /><i>128</i></div>
+              <div class="step"><img src="appicon.svg" width="64" height="64" /><i>64</i></div>
+              <div class="step"><img src="appicon.svg" width="48" height="48" /><i>48</i></div>
+              <div class="step"><img src="appicon.svg" width="32" height="32" /><i>32</i></div>
+              <div class="step"><img src="appicon.svg" width="24" height="24" /><i>24</i></div>
+              <div class="step"><img src="appicon.svg" width="16" height="16" /><i>16</i></div>
+            </div>
+            <div class="cap">带瓦片档 · 128 → 16 实拍阶梯</div>
+          </div>
+        </div>
+        <p class="note">
+          复刻保真度用像素对拍量过，不靠眼看：矢量渲染回 1024 后与源栅格逐行逐列比亮带位置，六条扫描线全部落在
+          1 像素内；整图三通道平均绝对差 <b>8.0</b>，差异超阈值的像素占 <b>2.76%</b>，残差集中在描边抗锯齿与源图手绘的不均匀处。
+          两处必须点名而不是混过去：<b>其一</b>，源栅格是 RGB 无 alpha（colorType 2），深蓝底是烧进去的，所以「项目 logo」
+          实际有两个面——带底瓦片与不带底，本件按 <b>appicon.svg / appicon-clear.svg</b> 成对交付，改形制要同步改两份。
+          <b>其二</b>，<b>48px 以下读不出「两块板 + 三行」</b>：24px 档已经并成一团亮线，16px 只剩一个亮点加一道横杠。
+          这不是矢量化的损失——同一张栅格缩到 16px 是同一团（上面阶梯可对照），是图形本身的信息密度下限。
+          所以它适合当应用图标 / 启动图 / 文档封面这类 ≥48px 的面，不适合直接顶替现有 16～24px 的 mark；
+          小尺寸仍走 <b>mark-sm.svg</b>，或者另出一枚减配形制（去后板、三横条并成两横条）。
+          <b>其三</b>，这枚形制破的是本页开头自己写的规矩——「无位图、无渐变、无滤镜、色道只有两条」：它带两条线性渐变、一条径向渐变加一道高斯模糊，色道实测 15 枚字面量。而机检看不见它：<code>scripts/lint.mjs</code> 的扫描扩展名是 ts / tsx / mjs / cjs / js / css / html / json，<b>不含 svg</b>，所以 <b>REQ-4 颜色单一来源对这两份文件天然失效</b>——不是被豁免，是根本没进扫描面。要么承认品牌件是栅格化美术、单列为色值例外面并在 docs 登记，要么由 <code>scripts/generate.mjs</code> 从 tokens 生成这两份 SVG。留空不管的话，下一个人改令牌时不会知道图标不会跟着变。
+        </p>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-h"><b>备选（评审留痕）</b><span>否掉的理由见各格</span></div>
+      <div class="sec-b">
+        <div class="row">
+          <div class="cell">
+            <div class="stage"><svg width="72" height="72"><use href="#alt-1" /></svg></div>
+            <div class="cap">框 + 右下角板：稳，但读起来像通用「布局」图标，没有字标</div>
+          </div>
+          <div class="cell">
+            <div class="stage"><svg width="72" height="72"><use href="#alt-2" /></svg></div>
+            <div class="cap">框 + L 形栏带：语义最直白，24px 以下缝宽撑不住</div>
+          </div>
+          <div class="cell">
+            <div class="stage"><svg width="72" height="72"><use href="#alt-3" /></svg></div>
+            <div class="cap">三臂取景框 + 实心角：最贴现顶栏描线件，但不对称读成「缺了一块」</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-h"><b>禁则</b><span>用坏比没有更糟</span></div>
+      <div class="sec-b">
+        <div class="dont">
+          <figure>
+            <div class="bad">
+              <svg width="40" height="40" style="transform: rotate(18deg)"><use href="#mk" /></svg>
+            </div>
+            <figcaption class="cap">旋转 / 斜切</figcaption>
+          </figure>
+          <figure>
+            <div class="bad">
+              <svg width="40" height="40" style="filter: blur(1.1px)"><use href="#mk" /></svg>
+            </div>
+            <figcaption class="cap">加发光、模糊、渐变</figcaption>
+          </figure>
+          <figure>
+            <div class="bad"><svg width="12" height="12"><use href="#mk" /></svg></div>
+            <figcaption class="cap">小于 16px 还用主形</figcaption>
+          </figure>
+          <figure>
+            <div class="bad">
+              <svg width="40" height="40" style="transform: scaleX(1.3)"><use href="#mk" /></svg>
+            </div>
+            <figcaption class="cap">非等比拉伸</figcaption>
+          </figure>
+          <figure>
+            <div class="bad">
+              <svg width="40" height="40" style="color: var(--lh-color-alert)"
+                ><path
+                  fill="currentColor"
+                  fill-rule="evenodd"
+                  d="M6 1.5H18L22.5 6V18L18 22.5H6L1.5 18V6ZM7.9 4.2H16.1L19.8 7.9V16.1L16.1 19.8H7.9L4.2 16.1V7.9Z"
+                />
+                <path fill="currentColor" d="M7.2 11 11 7.2V12.9H13L16.8 16.7H7.2Z"
+              /></svg>
+            </div>
+            <figcaption class="cap">拿 alert 通道当品牌色</figcaption>
+          </figure>
+        </div>
+        <ul class="rules">
+          <li>安全间距：四周留 ≥ 框厚（主形在 24 网格上 = 2.7 单位），栏头实测取 8px。</li>
+          <li>色道只有两条：框 = 所在面文字色，L = <code>--lh-color-primary</code>；单色场合换 <code>mark-mono.svg</code>。</li>
+          <li>上屏面（进推流）只用 <code>glow</code> 通道水印位，且不得新增动画——REQ-8 的常驻动画禁令对装饰件同样成立。</li>
+          <li>不重绘 L 的斜口角度：45° 与切角同源，改成圆角就换了语言。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-h"><b>签核后要落的点</b><span>本件未动任何运行路径</span></div>
+      <div class="sec-b">
+        <ul class="rules">
+          <li>
+            <code>apps/console/src/shell/editor-shell.html</code> 的
+            <code>.ed-brand-mark</code>（现为纯描线件）换成主形内联，<code>editor.css</code> 的 22×22 不动。
+          </li>
+          <li>
+            console 左栏栏头（<code>ConsoleLayout.tsx</code> 的 <code>.lh-rail</code> 顶部）新增品牌位——
+            DEC-91 去顶栏后整壳没有品牌落点，这是新增面，要一并过 DEC-98 的色道职责。
+          </li>
+          <li>
+            两枚入口的 favicon：由 <code>scripts/generate.mjs</code> 从
+            <code>packages/shared/src/tokens.ts</code> 派生出色值版 <code>favicon.svg</code>
+            落到 <code>apps/live/public</code> 与 <code>apps/console/public</code>——
+            手写色值会造出第二处来源，所以这一步必须走生成，且要过 <code>npm run gen:check</code>。
+          </li>
+          <li>上屏角标水印若要进画面，属 REQ-4 令牌面 + 播出面体积预算（<code>ON_AIR_LIMIT</code>）双重评审。</li>
+          <li>README 顶部徽标位挂 <code>lockup.svg</code>，纯文档面。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-h"><b>待拍板</b><span>五项，都不阻塞看图</span></div>
+      <div class="sec-b">
+        <div class="pending">
+          <span>字标名：SOForge / live-layout / 直播排版</span>
+          <span>落地范围：只 README + favicon，还是连栏头与上屏水印一起换</span>
+          <span>是否要一份 DEC 草案进 docs/02 登记表（编号需现算）</span>
+          <span>双板复刻件：只做 ≥48px 展示档，还是另出减配形制接管 16～24px</span>
+          <span>SVG 色值面：承认品牌件为例外面并登记，还是改由 tokens 生成</span>
+        </div>
+      </div>
+    </section>
+  </body>
+</html>

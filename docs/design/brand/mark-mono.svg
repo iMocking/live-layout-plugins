@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" role="img" aria-label="SOForge Live">
+  <!--
+    品牌标记 · 单色形（托盘图标 / 蚀刻位 / 传真级单色印刷）
+    与 mark.svg 同几何，只把 L 的 fill 换成 currentColor：整枚标记一个色道，任何底色靠反相成立。
+  -->
+  <path
+    fill="currentColor"
+    fill-rule="evenodd"
+    d="M6 1.5H18L22.5 6V18L18 22.5H6L1.5 18V6ZM7.9 4.2H16.1L19.8 7.9V16.1L16.1 19.8H7.9L4.2 16.1V7.9Z"
+  />
+  <path fill="currentColor" d="M7.2 11 11 7.2V12.9H13L16.8 16.7H7.2Z" />
+</svg>
