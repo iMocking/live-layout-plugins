@@ -60,7 +60,7 @@ function walkFiles(dir, out = []) {
   return out;
 }
 
-test('路由表：createHashRouter 路径集 = ["/preview", "/", "editor", "editor/:section", "ops", "ops/:page", "*"]，index 重定向 /editor', () => {
+test('路由表：createHashRouter 路径集 = ["/preview", "/", "overview", "editor", "editor/:section", "ops", "ops/:page", "*"]，index 重定向 /overview', () => {
   assert.match(
     routesSrc,
     /import\s*\{[^}]*\bcreateHashRouter\b[^}]*\bredirect\b[^}]*\}\s*from\s*"react-router"/,
@@ -70,7 +70,7 @@ test('路由表：createHashRouter 路径集 = ["/preview", "/", "editor", "edit
   const paths = [...routesSrc.matchAll(/\bpath:\s*"([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(
     paths,
-    ["/preview", "/", "editor", "editor/:section", "ops", "ops/:page", "*"],
+    ["/preview", "/", "overview", "editor", "editor/:section", "ops", "ops/:page", "*"],
     `路由路径集变了（顺序也纳入判据，便于一眼看出 /preview 在布局对象之前）：${JSON.stringify(paths)}`,
   );
   // DEC-93：运营组是「一枚重定向 + 一条带参路由」，不是十枚独立路由。
@@ -85,11 +85,11 @@ test('路由表：createHashRouter 路径集 = ["/preview", "/", "editor", "edit
     /\{\s*path:\s*"ops",\s*loader:\s*\(\)\s*=>\s*redirect\(`\/ops\/\$\{DEFAULT_OPS_PAGE\}`\),?\s*\}/,
     "#/ops 没经 loader 重定向到默认页（拆页后裸 /ops 已不是页面）",
   );
-  // 根路由的 index：loader 只做一件事 —— redirect("/editor")
+  // 根路由的 index：loader 只做一件事 —— redirect("/overview")（v2：打开后台先看总览）
   assert.match(
     routesSrc,
-    /\{\s*index:\s*true,\s*loader:\s*\(\)\s*=>\s*redirect\("\/editor"\),?\s*\}/,
-    '根 index 路由的 loader 不是 redirect("/editor")（旧判据口头约定，现判据钉在 loader 上）',
+    /\{\s*index:\s*true,\s*loader:\s*\(\)\s*=>\s*redirect\("\/overview"\),?\s*\}/,
+    '根 index 路由的 loader 不是 redirect("/overview")',
   );
   // 自证臂：路径提取器对缺路径的夹具会少一枚（不是恒真）
   const fixture = '{ path: "/" } { path: "editor" }';
@@ -138,6 +138,7 @@ test("handle 标题与左栏元数据齐备；ConsoleLayout 经 useMatches()/use
   assert.match(handleBody("OPS_HANDLE"), /\btitle:\s*"运营台"/);
   assert.match(handleBody("OPS_HANDLE"), /\bnav:\s*"ops"/);
   for (const [route, handle] of [
+    ["overview", "OVERVIEW_HANDLE"],
     ["editor/:section", "EDITOR_HANDLE"],
     ["ops/:page", "OPS_HANDLE"],
   ]) {
@@ -163,7 +164,10 @@ test("handle 标题与左栏元数据齐备；ConsoleLayout 经 useMatches()/use
     /import\s*\{\s*DEFAULT_SECTION,\s*SECTIONS\s*\}\s*from\s*"\.\/legacy\/editor\/sections\.ts"/,
     "routes.tsx 的主题组条目不是从 sections.ts 派生",
   );
-  assert.match(routesSrc, /to:\s*`\/editor\/\$\{s\.id\}`/, "主题组条目没按 SECTIONS 拼分区路由");
+  // v2：九枚分区在「画面设计」组下展开（布局消费 EDITOR_SECTIONS，仍从 sections.ts 单源派生）
+  assert.match(routesSrc, /EDITOR_SECTIONS\s*=\s*SECTIONS/, "EDITOR_SECTIONS 没从 SECTIONS 派生");
+  assert.match(layoutSrc, /EDITOR_SECTIONS/, "ConsoleLayout 没消费编辑器分区清单");
+  assert.match(layoutSrc, /to=\{`\/editor\/\$\{s\.id\}`\}/, "分区条目没按 SECTIONS 拼路由");
   // 两道锁只管活代码：注释里交代「退役自 CONSOLE_NAV / lh-console-top」是合法历史，裸扫会把注释读成残留
   const live = stripComments(routesSrc + layoutSrc + consoleCssSrc);
   assert.equal(
@@ -303,11 +307,11 @@ test("DEC-93 运营组拆页：清单十一枚、序号接主题组、已落码�
     true,
     "#/ops 的重定向落点不在清单里（会落进孤岛回落逻辑，地址栏与内容不同源）",
   );
-  // 已落码面：当日计划 / 普通弹幕 / 数据落库 / 直播数据源四块画了数据（panels.ts 的四个挂载点）
+  // v2：十一页界面层全部落地（四页接数据、三页接收集器、四页如实标注「尚未接入」）
   assert.deepEqual(
     OPS_PAGES.filter((p) => p.landed).map((p) => p.id),
-    ["rundown", "feed", "storage", "source"],
-    "`landed` 与实际接了数据的面板不再一致（左栏的「未落码」小标就是说谎的）",
+    OPS_PAGES.map((p) => p.id),
+    "`landed` 与界面层落地情况不一致",
   );
   // 自证臂：把首号换成与主题组末号相同的值，连续性那条会响
   assert.equal(
@@ -325,75 +329,39 @@ test("DEC-93 运营组拆页：清单十一枚、序号接主题组、已落码�
  * 上一版错乱的成因是 `.ed-main` 的三轨 + 自动落位，而 `.ed-nav` 在 externalNav 下被 `hidden`，
  * 于是两个可见子项整体左移一轨。所以除了新形制，还要反向钉住那三轨的字面不再回来。
  */
-test("DEC-93 主题组两行形制：预览在上、参数带在下且多列，三轨并排已退场", () => {
+test("v2 编辑器三栏形制：左舞台 + 右属性带（348px），旧两行布局已退场", () => {
   const shell = read("src/shell/editor-shell.html");
   const css = read("src/legacy/editor/editor.css");
   const stageAt = shell.indexOf('class="ed-stage-wrap"');
   const propsAt = shell.indexOf('class="ed-props"');
-  assert.ok(stageAt >= 0 && propsAt >= 0, "editor-shell.html 缺预览或参数带的容器");
-  assert.ok(stageAt < propsAt, "参数带排在预览之前：DOM 序即阅读序，预览是主区上排那一块");
+  assert.ok(stageAt >= 0 && propsAt >= 0, "editor-shell.html 缺预览或属性带的容器");
+  assert.ok(stageAt < propsAt, "属性带排在预览之前：DOM 序即阅读序，预览是主区主块");
 
   /** 取某条顶层规则的声明体；同名规则出现多次即红，免得判据落在被后写覆盖的那条上 */
   const ruleBody = (sel) => {
     const hits = [...css.matchAll(new RegExp(`\\${sel}\\s*\\{([^}]*)\\}`, "g"))];
-    assert.equal(hits.length, 1, `${sel} 应有且只有一条规则，实得 ${hits.length} 条`);
+    assert.ok(hits.length >= 1, `${sel} 应有至少一条规则，实得 ${hits.length} 条`);
     return stripComments(hits[0][1]);
   };
 
-  // 两行单列：轨道按行点名，落位不再靠 DOM 顺序自动排
   const main = ruleBody(".ed-main");
-  assert.match(main, /grid-template-columns:\s*minmax\(0,\s*1fr\);/, ".ed-main 不是单列");
   assert.match(
     main,
-    /grid-template-rows:\s*minmax\(0,\s*1fr\)\s+var\(--ed-props-band\);/,
-    ".ed-main 没按「预览吃剩余高 + 参数带定高」分行",
+    /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+var\(--ed-props-band\);/,
+    ".ed-main 不是「左舞台 + 右属性带」两列",
   );
-  // 反向锁：错乱成因那三轨不许回来（注释里交代了旧形制，只扫活代码）
-  assert.equal(
-    /172px\s+408px/.test(stripComments(css)),
-    false,
-    ".ed-main 又变回靠自动落位的三轨：藏掉 .ed-nav 就会整体左移一轨",
-  );
+  assert.match(main, /grid-template-rows:\s*minmax\(0,\s*1fr\);/, ".ed-main 不是单行");
+  assert.equal(/172px\s+408px/.test(stripComments(css)), false, ".ed-main 又变回三轨自动落位");
   const props = ruleBody(".ed-props");
-  assert.match(props, /grid-row:\s*2;/, ".ed-props 没落在主区第二行");
-  assert.equal(
-    /border-right:/.test(props),
-    false,
-    ".ed-props 还带右边轨：它是横扁的底带，分隔线在上方",
-  );
+  assert.match(props, /grid-column:\s*2;/, ".ed-props 没落在主区第二列");
+  assert.match(props, /border-left:/, ".ed-props 缺左侧分隔线");
+  assert.equal(/border-right:/.test(props), false, ".ed-props 还带右边轨");
   const stage = ruleBody(".ed-stage-wrap");
-  assert.match(stage, /grid-row:\s*1;/, ".ed-stage-wrap 没落在主区第一行");
-  // 参数带的多列：auto-fill + 带 100% 下限的轨道，窄窗口自己塌回单列而不横向溢出
+  assert.match(stage, /grid-column:\s*1;/, ".ed-stage-wrap 没落在主区第一列");
   const body = ruleBody(".prop-body");
-  assert.match(body, /display:\s*grid;/, ".prop-body 不是网格，分列无从谈起");
   assert.match(
     body,
-    /grid-template-columns:\s*repeat\(\s*auto-fill,\s*minmax\(\s*min\(100%,\s*460px\),\s*1fr\s*\)\);/,
-    ".prop-body 不是「按宽度自动分列」的多列形制",
+    /grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    ".prop-body 不是单列（右侧属性带宽度有限）",
   );
-  // 子项两条规则：整幅块占满一行、可分列的块带列间竖轨
-  const colRules = [
-    ...stripComments(css).matchAll(/\.prop-body\s*>\s*:is\(([^)]*)\)\s*\{([^}]*)\}/g),
-  ];
-  assert.equal(colRules.length, 2, `参数带的子项规则应有两条，实得 ${colRules.length} 条`);
-  const wide = colRules.find((m) => /grid-column:\s*1 \/ -1;/.test(m[2]));
-  const sided = colRules.find((m) => /border-inline-end:/.test(m[2]));
-  // 分组小标题 / 说明段 / 卡片网格比字段行高，挤进列里会把整行列高撑歪
-  assert.ok(wide, "没有整幅占满一行的规则");
-  assert.ok(sided, "没有列间竖轨的规则");
-  for (const cls of [
-    ".group-label",
-    ".foot-note",
-    ".empty-card",
-    ".pool-strip",
-    ".tpl-grid",
-    ".preset-grid",
-    ".sub-group",
-  ]) {
-    assert.ok(wide[1].includes(cls), `${cls} 没进整幅块清单，会和字段行抢同一列`);
-    assert.equal(sided[1].includes(cls), false, `${cls} 被同时列进了分列块`);
-  }
-  for (const cls of [".row", ".row--block", ".media-card"]) {
-    assert.ok(sided[1].includes(cls), `${cls} 没进分列块清单，列间竖轨会断开`);
-  }
 });

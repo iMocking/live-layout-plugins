@@ -358,8 +358,13 @@ test("console 侧 ops 路由 lazy chunk 独立：三页各自 lazy，editor / pr
   );
   assert.deepEqual(
     lazyTargets,
-    ["./pages/PreviewPage.tsx", "./pages/EditorPage.tsx", "./pages/OpsPage.tsx"],
-    "routes.tsx 的三条 lazy 动态导入形制变了（ops 路由不再独立拆 chunk，或顺序/目标被改）",
+    [
+      "./pages/PreviewPage.tsx",
+      "./pages/OverviewPage.tsx",
+      "./pages/EditorPage.tsx",
+      "./pages/OpsPage.tsx",
+    ],
+    "routes.tsx 的 lazy 动态导入形制变了（ops 路由不再独立拆 chunk，或顺序/目标被改）",
   );
   for (const target of lazyTargets) {
     const abs = resolve(APP, "src", "routes.tsx", "..", target);
@@ -748,7 +753,8 @@ test("DEC-93 一块一页：壳写满各页、只揭当前页、每页带自己�
   );
 
   // 每页一个挂载点，且落在自己那一页的块里：面板挂错页是「点进去看不到东西」的那类错
-  const chunks = OPS_SHELL.split(PAGE_SPLIT).slice(1);
+  const shellPages = OPS_SHELL.slice(0, OPS_SHELL.indexOf('<details class="lh-ops-about"'));
+  const chunks = shellPages.split(PAGE_SPLIT).slice(1);
   assert.equal(
     chunks.length,
     ids.length,
@@ -767,17 +773,23 @@ test("DEC-93 一块一页：壳写满各页、只揭当前页、每页带自己�
   );
   assert.equal(mountIds(polluted).length, 2, "挂载点收集器对重复锚漏判");
 
-  // 页头三件套 + 落码态外显
+  // v2 页头：标题 + 说明 + 可抄地址；归属退到 data-lh-ops-owner 属性（不再上屏编号与任务号）
+  // 例外：source 页按用户要求收掉整块页头内容，只留可抄路由（标题/说明仍在清单位供左栏与归属使用）
   for (const [i, def] of OPS_PAGES.entries()) {
     const head = chunks[i].slice(0, chunks[i].indexOf("</header>"));
-    assert.ok(head.includes(`>${def.num}<`), `${def.id} 页头没带序号 ${def.num}`);
+    if (def.bareHead) {
+      assert.equal(head.includes(def.title), false, `${def.id} 页头标题未收掉`);
+      assert.equal(head.includes(def.note), false, `${def.id} 页头说明未收掉`);
+      assert.ok(head.includes(`#/ops/${def.id}`), `${def.id} 页头缺可照抄的地址`);
+      continue;
+    }
     assert.ok(head.includes(def.title), `${def.id} 页头标题与清单不一致`);
-    assert.ok(head.includes(def.owner), `${def.id} 页头没有归属 ${def.owner}`);
+    assert.ok(head.includes(def.note), `${def.id} 页头缺一句话说明`);
     assert.ok(head.includes(`#/ops/${def.id}`), `${def.id} 页头缺可照抄的地址`);
-    assert.equal(
-      head.includes("界面未落码"),
-      !def.landed,
-      `${def.id} 的「界面未落码」外显与清单 landed=${def.landed} 相反`,
+    assert.equal(head.includes("界面未落码"), false, `${def.id} 页头仍在说「界面未落码」`);
+    assert.ok(
+      chunks[i].includes(`data-lh-ops-owner="${def.owner}"`),
+      `${def.id} 缺 data-lh-ops-owner=${def.owner} 归属标注`,
     );
   }
 

@@ -26,6 +26,7 @@ import type { OpsRoot } from "./dom.ts";
 import { mountOps as mountOpsShell } from "./ops.ts";
 import { mountOpsPanels } from "./panels.ts";
 import { DEFAULT_OPS_PAGE, isOpsPageId, type OpsPageId } from "./pages.ts";
+import { gatewayJson } from "../../lib/gateway.ts";
 
 /**
  * 剪贴板通道：本机层唯一直接依赖的浏览器能力，注入给面板，`panels.ts` 因此仍可在 Node 里断言。
@@ -41,6 +42,32 @@ function copyToClipboard(text: string): Promise<string> {
     () => `已复制正文（${String(chars)} 字）`,
     () => "复制失败：写入剪贴板被拒（权限或非安全上下文）",
   );
+}
+
+/**
+ * 试听提示音：WebAudio 现算一声短音，不引入音频资源（REQ-18 / DEC-13）。
+ * 浏览器不支持或被策略拦下时静默返回，不让试听失败带崩面板。
+ */
+function playBeep(volume: number): void {
+  const Ctx = window.AudioContext;
+  if (typeof Ctx !== "function") return;
+  try {
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = 880;
+    gain.gain.value = Math.max(0, Math.min(1, volume));
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.15);
+    osc.addEventListener("ended", () => {
+      void ctx.close();
+    });
+  } catch {
+    // 试听只是辅助动作：失败不抛
+  }
 }
 
 /**
@@ -78,6 +105,9 @@ export function mountOps(root: Document | HTMLElement = document, page?: unknown
     send: (type, payload) => opsLink.send(type, payload),
     phase: () => opsLink.phase,
     clipboard: copyToClipboard,
+    http: (path) => gatewayJson<unknown>(path),
+    reconnect: () => opsLink.retry(),
+    audio: playBeep,
   });
 
   opsLink.start();

@@ -344,12 +344,12 @@ button {
  * 这里改成显式两行两列都点名落位：轨道数与可见子项数不再耦合，隐藏谁都不会让别的块搬家。
  */
 .ed-main {
-  --ed-props-band: clamp(196px, 34vh, 430px);
+  --ed-props-band: 348px;
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) var(--ed-props-band);
+  grid-template-columns: minmax(0, 1fr) var(--ed-props-band);
+  grid-template-rows: minmax(0, 1fr);
 }
 
 /* ==========================================================================
@@ -468,14 +468,15 @@ button {
    3) 底部参数带（DEC-93：原本是 `.ed-main` 三轨里的中栏）
    ========================================================================== */
 .ed-props {
-  grid-row: 2;
-  grid-column: 1;
+  grid-row: 1;
+  grid-column: 2;
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
   background: var(--ed-panel);
-  border-top: 1px solid var(--ed-line);
+  border-left: 1px solid var(--ed-line);
+  overflow-y: auto;
 }
 .prop-head {
   flex: 0 0 auto;
@@ -535,7 +536,7 @@ button {
   padding-bottom: 18px;
   scrollbar-gutter: stable;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
 }
 
@@ -1627,4 +1628,68 @@ button {
   left: 50%;
   transform: translateX(-50%);
   top: 8px;
+}
+
+/* ==========================================================================
+   v2「直播工作台」：三栏（左栏分区 / 中间舞台 / 右栏属性）的视觉收口。
+   ========================================================================== */
+.ed-app {
+  min-width: 0;
+  background: transparent;
+}
+.ed-top {
+  border-bottom: 1px solid var(--ed-line-soft);
+  background: transparent;
+}
+.ed-props .prop-head {
+  padding: 16px 16px 12px;
+}
+.ed-props .prop-head h2 {
+  font-size: 15px;
+  font-weight: 700;
+}
+.ed-props .prop-head p {
+  font-size: 12px;
+  line-height: 1.55;
+}
+.ed-stage-wrap {
+  background: transparent;
+  background-image: none;
+}
+.ed-props .prop-body {
+  padding-bottom: 24px;
+}
+.ed-props .row:not(.row--block) {
+  grid-template-columns: 104px minmax(0, 1fr) 22px;
+  padding: 8px 12px 8px 16px;
+}
+.ed-props .group-label {
+  display: block;
+  padding: 12px 16px 6px;
+}
+.ed-props .group-label span {
+  display: block;
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.ed-props .tpl-grid,
+.ed-props .preset-grid {
+  grid-template-columns: 1fr;
+}
+.ed-props .media-card {
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  padding: 9px 12px;
+}
+.ed-props .media-acts {
+  display: flex;
+  gap: 4px;
+}
+.ed-props .pool-strip {
+  padding: 10px 12px 12px;
+}
+@media (max-width: 1100px) {
+  .ed-main {
+    --ed-props-band: 300px;
+  }
 }

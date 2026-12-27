@@ -40,6 +40,8 @@ export interface OpsPageDef {
   label: string;
   /** 已落界面层的块（rundown / feed / storage / source 四块由 panels.ts 画数据） */
   landed: boolean;
+  /** 页头只留可抄路由、不画标题与说明（直播数据源页按用户要求收掉页头） */
+  bareHead?: boolean;
 }
 
 /** 单源清单：左栏条目、壳里的分区块、#ops 重定向的默认页都从这一张表派生 */
@@ -47,11 +49,11 @@ export const OPS_PAGES: readonly OpsPageDef[] = Object.freeze([
   {
     id: "rundown",
     num: "10",
-    label: "当日计划",
-    title: "当日计划",
+    label: "今日流程",
+    title: "今日流程",
     owner: "T-2.2",
     landed: true,
-    note: "条目表与「从模板复制为新场次」。清单只落本机文件，不进观众可见层产物。",
+    note: "本场的时间线清单，只保存在本机文件，不会进入直播画面。",
   },
   {
     id: "filterlist",
@@ -59,17 +61,17 @@ export const OPS_PAGES: readonly OpsPageDef[] = Object.freeze([
     label: "不上屏名单",
     title: "不上屏名单",
     owner: "T-2.4",
-    landed: false,
-    note: "名单读写与「重读文件」。写回通道的存在性/条数与 /status 的 filter 字段同源，别在页内另算一份。",
+    landed: true,
+    note: "查看与维护不上屏名单；名单命中条在上屏侧已被筛除，本机仍可见。",
   },
   {
     id: "feed",
     num: "12",
-    label: "普通弹幕",
-    title: "普通弹幕（本机滚动）",
+    label: "弹幕台账",
+    title: "弹幕台账",
     owner: "T-2.3",
     landed: true,
-    note: "滚动区、暂停、上限与丢弃最旧计数。名单命中条在上屏侧已被筛除，本机仍可见——这是分区的定义而非漏洞。",
+    note: "已落库弹幕的归档查询（读 /api/events）与本机实时滚动缓冲；落库未开启时台账会显示原因。",
   },
   {
     id: "audio",
@@ -77,8 +79,8 @@ export const OPS_PAGES: readonly OpsPageDef[] = Object.freeze([
     label: "提示音与阈值",
     title: "提示音与阈值",
     owner: "T-2.6",
-    landed: false,
-    note: "总开关、音量、试听、礼物阈值。提示音由 WebAudio 现算，不引入音效资源，也不做 TTS。",
+    landed: true,
+    note: "提示音总开关、音量、试听与礼物阈值；提示音由 WebAudio 现算，不引入音频资源。",
   },
   {
     id: "pin",
@@ -86,8 +88,8 @@ export const OPS_PAGES: readonly OpsPageDef[] = Object.freeze([
     label: "翻牌候选与上屏",
     title: "翻牌候选与上屏",
     owner: "T-2.5",
-    landed: false,
-    note: "候选列表与翻牌/撤销。DEC-46 ③：命中不上屏名单的候选，本侧按钮禁用且不发帧——判据与按钮同批落，本切片只留位。",
+    landed: true,
+    note: "翻牌候选来自本机收到的 pin.ask 事件；点「上屏」发送 action.pin（网关没有撤销通道）。",
   },
   {
     id: "diag",
@@ -95,17 +97,17 @@ export const OPS_PAGES: readonly OpsPageDef[] = Object.freeze([
     label: "链路与诊断",
     title: "链路与诊断",
     owner: "T-2.7",
-    landed: false,
-    note: "/status 与 /status/stream 的只读外显。帧率与渲染耗时在 /status 没有字段源，届时只能标令牌声明值（--lh-fps），不得冒充实测读数（DEC-46 诊断面）。",
+    landed: true,
+    note: "链路状态、收帧计数与事件窗口的只读读数；没有字段源的项如实标注。",
   },
   {
     id: "recovery",
     num: "16",
     label: "持久化与恢复",
-    title: "跨场次持久化与重启恢复",
+    title: "持久化与恢复",
     owner: "T-2.8",
-    landed: false,
-    note: "恢复 N/N 的外显，与页头那枚脏计数 chip 同源（置顶是为了不滚到页面底部才看得见）。",
+    landed: true,
+    note: "跨场次持久化与重启恢复的状态：当日计划、数据落库与凭据各自是否需要重启。",
   },
   {
     id: "storage",
@@ -114,7 +116,7 @@ export const OPS_PAGES: readonly OpsPageDef[] = Object.freeze([
     title: "数据落库",
     owner: "DEC-88",
     landed: true,
-    note: "落库开关与运行态：只写本机配置并重启网关后生效，不热启停数据库。",
+    note: "把弹幕与事件写进本机数据库，供台账查询与复盘；修改后需重启网关。",
   },
   {
     id: "control",
@@ -122,26 +124,27 @@ export const OPS_PAGES: readonly OpsPageDef[] = Object.freeze([
     label: "链路控制",
     title: "链路控制",
     owner: "REQ-29",
-    landed: false,
-    note: "启动源 / 停止源 / 重连 / 结束场次，受 G2 闸门约束：未达门槛前只读。",
+    landed: true,
+    note: "启动 / 停止数据源、重连与结束场次；受 G2 闸门约束，未达门槛前只读。",
   },
   {
     id: "log",
     num: "19",
     label: "操作与状态日志",
-    title: "操作与状态日志（本机层面板，非网关日志）",
+    title: "操作与状态日志",
     owner: "T-2.1",
-    landed: false,
-    note: "本机层自己的操作日志——与网关日志是两件事，别混（导出走网关那条环回端点）。",
+    landed: true,
+    note: "本机层收到的帧记录（不是网关日志）；导出走网关的环回端点。",
   },
   {
     id: "source",
     num: "20",
     label: "直播数据源",
-    title: "直播数据源（本机层热改）",
+    title: "直播数据源",
     owner: "DEC-91",
     landed: true,
-    note: "卡 A 四字段走 config.apply：只动运行态、不写盘，重启网关回 config.yaml 的种子值。房间号 / SESSDATA 走 secrets.set：真写本机文件的 secrets 段，回执只念键名与三态（DEC-95 卡 A）；落点文件与段数仍无字段源，页内留位（DEC-96 §11 的五道条件同页自检）。",
+    bareHead: true,
+    note: "选择弹幕来源通道、维护本机凭据，并查看连接自检的五道条件。",
   },
 ]);
 

@@ -2,7 +2,7 @@
  * DEC-91 P3 / DEC-94 · 「直播数据源」页面板的判据（现校投影 / 一控件一帧 / 无回执下的旁证）
  *
  * 这一页最难判的地方是**没有回执帧**：`config.apply` 在网关只动计数（
- * `internal/hub/inbound.go:166-203`，`OutcomeConfig` 无下游消费者），所以「已发送」不等于
+ * `internal/hub/inbound.go:176-213`，`OutcomeConfig` 无下游消费者），所以「已发送」不等于
  * 「已生效」。判据就分成三段，缺一会撒谎：
  *  1. **发帧形制**：一控件一帧、单一键路径、值现校（`active` 只认三档、`seed` 只认 0～1e9 整数），
  *     不知道现值时**拒发**——盲发一帧改不动也看不见的东西比不发更糟；
@@ -34,18 +34,25 @@ const opsShellMod = await import(srcUrl("legacy/ops/ops.ts"));
 const domMod = await import(srcUrl("legacy/ops/dom.ts"));
 const feedMod = await import(srcUrl("legacy/ops/feedlist.ts"));
 
+import { SOURCE_KINDS } from "@soforge/live-layout-shared";
+
 const { OPS_ANCHORS } = domMod;
 const { PANEL_ANCHORS, mountOpsPanels } = panelsMod;
 const { createOpsCollector } = collectMod;
 const {
   CONFIG_APPLY_TYPE,
   SOURCE_FIELDS,
+  SOURCE_PANEL_ANCHOR,
+  SOURCE_TABS_ANCHOR,
+  SOURCE_TAB_GROUP,
   SOURCE_SEED_MIN,
   SOURCE_SEED_MAX,
   isSourceField,
+  renderSourceChannelPanel,
   renderSourceShell,
   renderSourceLinkRead,
   renderSourceScopeRead,
+  renderSourceTabs,
   sourceConfigOf,
   linkReadOf,
 } = sourcesMod;
@@ -204,14 +211,44 @@ function harness(start = snapshotFrame()) {
   const mount = root.querySelector(OPS_ANCHORS.mountFor("source"));
   const field = (key) => mount.querySelector(PANEL_ANCHORS.srcField(key));
   const read = (sel) => mount.querySelector(`[data-lh-ops="${sel}"]`);
+  const tabOf = (kind) => mount.querySelector(PANEL_ANCHORS.srcTab(kind));
+  /** 当前位（DEC-105 的三枚 radio）：按 `.checked` 认，不认 value 属性——那三枚的 value 恒等于自己那一档 */
+  const selectedKind = () => SOURCE_KINDS.filter((k) => tabOf(k)?.checked === true);
+  /**
+   * 提交一次控件改动。通道那一格是 radio：真浏览器里点 label 会把同组其它枚弹开并给被点的那枚
+   * `checked=true`，再发 `change`（target 是 input）；假根没有这套互斥，所以这里手工补齐，
+   * 免得判据只覆盖「值传对了」而漏掉「当前位真的换了」。
+   */
   const commit = (key, patch) => {
+    if (key === SOURCE_FIELDS.active) {
+      const hit = tabOf(patch.value);
+      const node =
+        hit ??
+        makeNode({
+          tag: "input",
+          attrs: {
+            "data-lh-ops-src": SOURCE_FIELDS.active,
+            "data-lh-ops-kind": String(patch.value),
+            value: String(patch.value),
+            type: "radio",
+          },
+        });
+      if (hit !== null) {
+        for (const kind of SOURCE_KINDS) {
+          const tab = tabOf(kind);
+          if (tab !== null) tab.checked = kind === patch.value;
+        }
+      }
+      mount.fire("change", node);
+      return node;
+    }
     const node = field(key);
     if (patch.value !== undefined) node.value = patch.value;
     if (patch.checked !== undefined) node.checked = patch.checked;
     mount.fire("change", node);
     return node;
   };
-  return { collector, sent, root, panels, mount, field, read, commit };
+  return { collector, sent, root, panels, mount, field, read, commit, tabOf, selectedKind };
 }
 
 /* ------------------------------------------------------------------ *
@@ -224,20 +261,49 @@ test("壳：四个控件位、三块读数容器、且明写「热改不写盘�
   assert.deepEqual(
     keys,
     [
-      SOURCE_FIELDS.active,
+      // 通道那一格是三枚同组 radio（DEC-105），所以 active 锚出现三次的形制是预期的
+      ...SOURCE_KINDS.map(() => SOURCE_FIELDS.active),
       SOURCE_FIELDS.seed,
       SOURCE_FIELDS.enhancerEnabled,
       SOURCE_FIELDS.enhancerAckRisk,
     ],
     `控件锚与 SOURCE_FIELDS 不同源（漏一枚就没有写通道，多一枚是死控件）：${JSON.stringify(keys)}`,
   );
-  for (const anchor of ["src-effect", "src-link", "src-scope"]) {
+  for (const anchor of [
+    "src-effect",
+    "src-link",
+    "src-scope",
+    SOURCE_TABS_ANCHOR,
+    SOURCE_PANEL_ANCHOR,
+  ]) {
     assert.equal(
       html.split(`data-lh-ops="${anchor}"`).length - 1,
       1,
       `读数容器 ${anchor} 应当有且只有一枚`,
     );
   }
+  /* DEC-105：通道那一格是 tab 条（三枚同组原生 radio），不是下拉。
+     下拉的三宗罪都在这页说过：看不见另外两档、切换要两次交互、当前位被折进控件里读不出代价。 */
+  assert.equal(
+    html.split("<select").length - 1,
+    0,
+    "通道切换件又退回下拉（DEC-105 已换形制，回滚要连本条判据一起撤）",
+  );
+  const kinds = [...html.matchAll(/data-lh-ops-kind="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(
+    kinds,
+    [...SOURCE_KINDS],
+    `tab 条的档集与契约 SOURCE_KINDS 不同源（少一枚就没有写通道，多一枚是死档）：${JSON.stringify(kinds)}`,
+  );
+  assert.equal(html.split('type="radio"').length - 1, SOURCE_KINDS.length, "每档一枚原生 radio");
+  assert.deepEqual(
+    [...html.matchAll(/name="([^"]+)"/g)].map((m) => m[1]),
+    SOURCE_KINDS.map(() => SOURCE_TAB_GROUP),
+    "三枚 radio 不同名就不是互斥组（能同时按下两档，切通道就成了多值）",
+  );
+  assert.match(html, /role="radiogroup"/, "整组没有语义名，读屏只念到三枚孤立控件");
+  // 反证：role 只到 radiogroup 为止——本层没有方向键接线，标 tablist 就是兑现不了的 ARIA 承诺
+  assert.equal(/role="tablist"|role="tab"/.test(html), false, "出现了没接线的 tab 语义");
   assert.match(html, /不写盘/, "热改不落盘这件事必须写在页面上，不能只在文档里");
   assert.match(html, /config\.apply/, "页面上要点名走的是哪条写通道");
   // 契约区间要落到控件属性上：只写 min 时浏览器给的 valuemax 是 0，超限值只剩发帧前那道现校。
@@ -270,7 +336,7 @@ test("壳：四个控件位、三块读数容器、且明写「热改不写盘�
   const stripped = html.replace('data-lh-ops-src="seed"', 'data-lh-ops-x="seed"');
   assert.equal(
     [...stripped.matchAll(/data-lh-ops-src="([^"]+)"/g)].length,
-    3,
+    SOURCE_KINDS.length + 2,
     "控件锚收集器漏判（上面那条形制断言就是空转）",
   );
 });
@@ -490,14 +556,57 @@ test("拒发：不知道现值 / 形制外的值都不发帧，并把原因写�
 
 test("在途：帧发出后，旧快照不许把控件刷回改动之前的值", () => {
   const h = harness();
-  assert.equal(h.field(SOURCE_FIELDS.active).value, "stub", "初始值没从快照带进控件");
+  assert.deepEqual(
+    h.selectedKind(),
+    ["stub"],
+    "初始值没从快照带进当前位（radio 的 value 恒等于自己那一档，只能看 checked）",
+  );
   h.commit(SOURCE_FIELDS.active, { value: "open" });
   // 中间插一条与本页无关的帧：面板会重画，此时快照里的 config 还是 stub
   h.collector.applyEnvelope(env("theme.state", { name: "demo" }));
-  assert.equal(h.field(SOURCE_FIELDS.active).value, "open", "在途改动被旧快照回滚了");
+  assert.deepEqual(h.selectedKind(), ["open"], "在途改动被旧快照回滚了");
   assert.deepEqual(h.panels.sourceModel().heldPaths(), ["source.active"]);
   assert.match(h.read("src-effect").innerHTML, /待对齐/);
   assert.match(h.read("src-effect").innerHTML, /等 link\.status 或下一次快照佐证/);
+});
+
+test("切换件（DEC-105）：三档并排、当前档说明随当前位走，同一段话不在两处重复", () => {
+  const tabs = renderSourceTabs();
+  for (const kind of SOURCE_KINDS) {
+    assert.ok(
+      tabs.includes(`<code class="lh-ops-tab-k">${kind}</code>`),
+      `tab 上没有契约通道码 ${kind}`,
+    );
+  }
+  const h = harness();
+  const panel = () => h.read(SOURCE_PANEL_ANCHOR).innerHTML;
+  assert.deepEqual(h.selectedKind(), ["stub"], "挂载即对齐时当前位没落到快照那一档");
+  assert.match(panel(), /本机演示流/, "stub 档的说明没进面板");
+  assert.equal(
+    h.read("src-effect").innerHTML.includes("通道说明"),
+    false,
+    "通道说明同时挂在改动结论区与面板里（DEC-105 起只该有一处）",
+  );
+  h.commit(SOURCE_FIELDS.active, { value: "enhancer" });
+  assert.deepEqual(h.selectedKind(), ["enhancer"], "点档没换当前位");
+  assert.match(panel(), /双开关同真且已填房间号/, "面板文案没跟着换档");
+  // 在途优先：与控件同一条判据——旧快照不许把面板刷回改动之前的档
+  h.collector.applyEnvelope(env("theme.state", { name: "demo" }));
+  assert.match(panel(), /双开关同真且已填房间号/, "在途改动被旧快照回滚了面板");
+  // 面板只在换档时重画（同表体的理由：无谓重建节点会把焦点与选区打掉）
+  const painted = panel();
+  h.collector.applyEnvelope(env("theme.state", { name: "demo-2" }));
+  assert.equal(panel(), painted, "同档重画了面板");
+});
+
+test("切换件：未知通道名不猜当前位，面板点名它不在三档里", () => {
+  assert.match(renderSourceChannelPanel("gateway"), /不在三档通道里/);
+  assert.match(renderSourceChannelPanel(""), /还没收到 session\.snapshot/);
+  const h = harness();
+  h.commit(SOURCE_FIELDS.active, { value: "open" });
+  assert.equal(h.selectedKind().length, 1, "当前位不止一枚（互斥没生效）");
+  // 反证：三档之外没有第四枚 radio，形制外的值只能靠现校拒发（见「拒发」那条）
+  assert.equal(h.tabOf("gateway"), null, "切换件里出现了契约之外的档位");
 });
 
 test("旁证一：切通道后那条 link.status 才算证据，握手时的旧广播不算", () => {
@@ -543,7 +652,7 @@ test("旁证二：新快照是权威对齐点，值不一致要说「不一致�
     `对齐结论没出来：${JSON.stringify(texts)}`,
   );
   assert.deepEqual(h.panels.sourceModel().heldPaths(), [], "对齐后仍占着在途位");
-  assert.equal(h.field(SOURCE_FIELDS.active).value, "open");
+  assert.deepEqual(h.selectedKind(), ["open"], "快照对齐后当前位没跟上");
 
   // 反方向：网关没接受（快照还是旧值）
   const h2 = harness();
@@ -554,7 +663,7 @@ test("旁证二：新快照是权威对齐点，值不一致要说「不一致�
     bad.some((o) => o.text === "快照显示 stub，与发出的 enhancer 不一致" && o.tone === "bad"),
     `分歧被静默吞掉了：${JSON.stringify(bad)}`,
   );
-  assert.equal(h2.field(SOURCE_FIELDS.active).value, "stub", "权威值没夺回控件");
+  assert.deepEqual(h2.selectedKind(), ["stub"], "权威值没夺回当前位");
 });
 
 test("enhancer 两枚：没有旁证就只有「等快照」这一句话，且双开关只开一枚要点名", () => {
@@ -656,6 +765,102 @@ test("跨页：弹幕页把「帧标注」与「当前通道」分成两行，�
   assert.equal(probe.includes("unofficial（非官方增强）"), true, "旧文案的收集器恒真");
   assert.match(feedMod.renderFeedRead(feed, "", "open"), /标注口径/);
   assert.match(feedMod.renderFeedRead(feed, "", "open"), /当前通道/);
+});
+
+/* ------------------------------------------------------------------ *
+ * 6. 第三轮精简：参数按通道收口 / 摘要态色 / 无改动静默
+ * ------------------------------------------------------------------ */
+
+test("参数按通道收口：stub 只显示种子、enhancer 只显示双开关、open 两者都收起", () => {
+  const h = harness();
+  const seedBox = () => h.mount.querySelector('[data-lh-ops-value="src-seed-box"]');
+  const switches = () => h.mount.querySelector('[data-lh-ops-value="src-switches"]');
+  const noParam = () => h.mount.querySelector('[data-lh-ops-value="src-no-param"]');
+  assert.deepEqual(
+    [seedBox().hidden, switches().hidden, noParam().hidden],
+    [false, true, true],
+    "stub 档把种子藏了，或把双开关露了出来",
+  );
+  h.commit(SOURCE_FIELDS.active, { value: "enhancer" });
+  assert.deepEqual(
+    [seedBox().hidden, switches().hidden, noParam().hidden],
+    [true, false, true],
+    "enhancer 档的参数组不对",
+  );
+  h.commit(SOURCE_FIELDS.active, { value: "open" });
+  assert.deepEqual(
+    [seedBox().hidden, switches().hidden, noParam().hidden],
+    [true, true, false],
+    "open 档应只留一句「无需额外参数」",
+  );
+  // 隐藏期间控件节点仍在 DOM 里，在途值与提交链路不丢
+  assert.equal(h.field(SOURCE_FIELDS.seed) !== null, true);
+  h.commit(SOURCE_FIELDS.seed, { value: "9" });
+  assert.equal(h.sent.at(-1).payload.patch.source.seed, 9);
+});
+
+test("页头与摘要条已删：只留 #/ops/source，状态改由卡片与顶栏承担", () => {
+  const shell = opsShellMod.opsShell("source");
+  const start = shell.indexOf('data-lh-ops-page="source"');
+  const head = shell.slice(start, shell.indexOf("</header>", start));
+  assert.match(head, /#\/ops\/source/, "可照抄的路由标记不该被删");
+  assert.equal(head.includes("直播数据源"), false, "source 页头标题没删干净");
+  assert.equal(head.includes("选择弹幕来源通道"), false, "source 页头说明没删干净");
+
+  const html = renderSourceShell();
+  for (const dead of [
+    "lh-src-summary",
+    "src-sum-kind",
+    "src-sum-link",
+    "src-sum-cred",
+    "src-dirty",
+  ]) {
+    assert.equal(html.includes(dead), false, `摘要条残留 ${dead}`);
+  }
+  const h = harness();
+  assert.deepEqual(h.panels.missing(), [], "删掉摘要锚后仍有缺位");
+  // 在途改动数仍在改动结论区可读，全站待提交计数仍在顶栏 chip
+  h.commit(SOURCE_FIELDS.active, { value: "open" });
+  assert.match(h.read("src-effect").innerHTML, /待对齐/);
+  assert.notEqual(h.root.querySelector('[data-lh-ops="dirty"]'), null, "顶栏待提交计数的锚被误删");
+});
+
+test("无在途热改时改动结论区静默，不与顶部「待对齐 0」重复", () => {
+  const h = harness();
+  assert.equal(h.read("src-effect").innerHTML, "", "空状态仍画了一行「待对齐 0」");
+  h.commit(SOURCE_FIELDS.active, { value: "open" });
+  assert.match(h.read("src-effect").innerHTML, /待对齐/);
+});
+
+test("四卡说明与明细折叠：默认只留主操作与一行摘要，工程细节一键展开", () => {
+  const shell = renderSourceShell();
+  assert.equal(shell.includes('class="lh-src-sub"'), false, "卡片副标题仍占着视觉层");
+  assert.match(shell, /<details class="lh-src-more lh-src-panel-more">/, "通道说明没折叠");
+  assert.match(shell, /<details class="lh-src-more"><summary>数据口径与边界<\/summary>/);
+  const cred = sourcesMod.renderCredRead(
+    {
+      idRef: "primary",
+      sessdataRef: "host",
+      room: "set(len=8)",
+      sessdata: "placeholder",
+      reloadRequired: false,
+      receivedTs: NOW_TS,
+    },
+    "",
+  );
+  assert.match(cred, /房间号 <b>已写入<\/b> · SESSDATA <b>占位<\/b>/);
+  assert.match(cred, /<details class="lh-src-more lh-src-cred-more"><summary>回执详情<\/summary>/);
+  const link = sourcesMod.renderSourceLinkRead({
+    kind: "stub",
+    state: "connected",
+    degraded: false,
+    reasonCode: "stub-link-up",
+    sinceTs: NOW_TS,
+    from: "snapshot",
+    receivedTs: NOW_TS,
+  });
+  assert.match(link, /<b>connected<\/b>（已连接） · <b>stub<\/b> · stub-link-up/);
+  assert.match(link, /<details class="lh-src-more lh-src-link-more"><summary>链路明细<\/summary>/);
 });
 
 test("源文本锁：面板层不 fetch、不建第二条连接、无常驻定时器（REQ-8 / AC-A-09）", () => {

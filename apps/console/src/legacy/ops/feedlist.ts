@@ -204,20 +204,25 @@ export function createFeedListModel(collector: OpsCollector): FeedListModel {
 /** 面板主体（工具条 + 滚动容器 + 读数容器）：挂载时写一次，之后只换行与读数 */
 export function renderFeedShell(): string {
   return [
-    '<div class="lh-ops-toolbar">',
-    '  <button type="button" class="lh-ops-btn" data-lh-ops-act="pause">暂停</button>',
-    '  <label class="lh-ops-lbl" for="lh-ops-feed-src">帧标注</label>',
-    '  <select class="lh-ops-inp lh-ops-inp--select" id="lh-ops-feed-src" data-lh-ops-field="source">',
-    '    <option value="all">全部标注</option>',
-    '    <option value="open">标注 open</option>',
-    '    <option value="unofficial">标注 unofficial</option>',
-    "  </select>",
-    '  <span class="lh-ops-spacer"></span>',
-    '  <span class="lh-ops-lbl" data-lh-ops-value="feed-count">0 / 0</span>',
-    '  <span class="lh-ops-lbl" data-lh-ops-value="feed-dropped">丢弃最旧 0</span>',
-    "</div>",
+    '<section class="lh-src-card">',
+    '  <header class="lh-src-head"><div><div class="lh-src-title">本机实时缓冲</div><p class="lh-src-sub">最近收到的弹幕与事件；只在本机可见，不进推流画面。</p></div></header>',
+    '  <div class="lh-ops-toolbar">',
+    '    <button type="button" class="lh-ops-btn" data-lh-ops-act="pause">暂停</button>',
+    '    <label class="lh-ops-lbl" for="lh-ops-feed-src">帧标注</label>',
+    '    <select class="lh-ops-inp lh-ops-inp--select" id="lh-ops-feed-src" data-lh-ops-field="source">',
+    '      <option value="all">全部标注</option>',
+    '      <option value="open">标注 open</option>',
+    '      <option value="unofficial">标注 unofficial</option>',
+    "    </select>",
+    '    <span class="lh-ops-spacer"></span>',
+    '    <span class="lh-ops-lbl" data-lh-ops-value="feed-count">0 / 0</span>',
+    '    <span class="lh-ops-lbl" data-lh-ops-value="feed-dropped">丢弃最旧 0</span>',
+    "  </div>",
     '  <div class="lh-ops-scroller lh-ops-scroller--feed" data-lh-ops="feed-box"></div>',
-    '  <div class="lh-ops-read" data-lh-ops="feed-read"></div>',
+    '  <details class="lh-src-more"><summary>缓冲读数 · 容量 / 暂停 / 复制回执</summary>',
+    '    <div class="lh-ops-read lh-src-read" data-lh-ops="feed-read"></div>',
+    "  </details>",
+    "</section>",
   ].join("\n");
 }
 

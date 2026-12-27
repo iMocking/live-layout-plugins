@@ -444,9 +444,25 @@ test("回执三态各自念法，且回执没给引用名时点名「无从核�
   // 键名是这一页要核对的东西：写去哪条必须看得见（DEC-95 §2.2）
   const keys = renderCredRead(credView(), "");
   assert.match(keys, /secrets\.rooms\.primary/);
-  assert.match(keys, /secrets\.credentials\.host\.sessdata/);
+  // 2026-12-27 本批改锁（DEC-101 同批）：原断言是 /secrets\.credentials\.host\.sessdata/，
+  // 但 `internal/transport/secretscfg.go` 的 setYAMLSecrets 写的是 secrets.codes.<codeRef>，
+  // credentials 表只放官方通道的 accessKey / accessSecret（DEC-99）——页面外显抄的是设计稿的
+  // 「新键」草案而不是实物，故按实物改锁，不是放宽。
+  assert.match(keys, /secrets\.codes\.host/);
   assert.match(renderCredRead(credView({ idRef: "" }), ""), /回执没给 idRef/);
-  assert.match(renderCredRead(credView({ sessdataRef: "" }), ""), /secrets\.credentials\./);
+  assert.match(renderCredRead(credView({ sessdataRef: "" }), ""), /secrets\.codes\./);
+  // D6 反向锁（2026-12-27，与 DEC-100 同批）：这一页的理由句曾写「secrets.codes.* 写进去没有消费者、
+  // 画出来就是一格死值」——enhancer 拿这一格当登录态之后，那句话是假话，且它正是 D7 抄草案键名的成因。
+  // 旧句回流即红，新句必须在场（同一条判据的两半）。
+  const shell = renderSourceShell();
+  assert.equal(
+    shell.includes("没有消费者"),
+    false,
+    "「secrets.codes 无消费者」的旧死值理由回流（DEC-100 起 enhancer 读这一格）",
+  );
+  assert.match(shell, /没有单独的「主播身份码」那一格/);
+  assert.match(shell, /secrets\.codes\.\*/);
+
   // 还没收到回执时的空态也要说清「本页仍会把值写出去」，别让人以为按钮是死的
   const empty = renderCredRead(null, "");
   assert.match(empty, /还没收到 secrets\.state/);
@@ -703,6 +719,37 @@ test("渲染：五道各一行并念「满足 / 不满足 / 未接入」的字�
     5,
     "五道没都落到「满足」档",
   );
+});
+
+test("自检摘要优先：只展开「不满足」的依据，满足 / 未接入的依据收进折叠区", () => {
+  const collector = createOpsCollector({ now: () => NOW_TS });
+  collector.applyEnvelope(snapshotFrame());
+  collector.applyEnvelope(env("secrets.state", credPayload({ room: "set(len=8)" })));
+  const rows = credCheckRows(sourceConfigOf(collector), linkReadOf(collector), collector.secrets());
+  const html = renderCredCheckRead(rows);
+  const bad = rows.find((row) => row.tone === "bad");
+  const none = rows.find((row) => row.tone === "none");
+  assert.ok(html.includes(`>${bad.id}</span>`), "不满足项没在列表里");
+  assert.equal(
+    html.includes(`<p class="lh-src-check-detail">${bad.detail}</p>`),
+    true,
+    "不满足项没把依据摊开",
+  );
+  assert.equal(
+    html.includes(`<p class="lh-src-check-detail">${none.detail}</p>`),
+    false,
+    "未接入项仍占着主视图的篇幅",
+  );
+  const inline = html.slice(html.indexOf('<ul class="lh-src-checks">'), html.indexOf("</ul>"));
+  assert.equal(
+    (inline.match(/<li class="lh-src-check"/g) ?? []).length,
+    1,
+    "主视图不只摊开不满足项",
+  );
+  assert.match(html, /<details class="lh-src-more lh-src-check-more">/, "缺「全部判据」折叠区");
+  for (const row of rows) {
+    assert.equal(html.includes(row.detail), true, `折叠区漏了 ${row.id} 的判据`);
+  }
 });
 
 /* ------------------------------------------------------------------ *

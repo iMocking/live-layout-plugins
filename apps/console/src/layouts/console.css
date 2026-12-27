@@ -1,17 +1,12 @@
 /*
- * 控制台外壳（统一分组左栏 + 内容区）样式 —— DEC-98「暗 · 操作台」美术层。
+ * 控制台外壳（v2「直播工作台」）样式：品牌块 + 分组左栏 + 顶栏 + 内容区。
  *
- * - 颜色一律来自生成的 tokens.css 令牌与它们的 `-rgb` 通道：本文件不出现色值字面量、外部样式导入、
+ * - 颜色一律来自生成的 tokens.css 令牌与它们的 `-rgb` 通道：不出现色值字面量、外部样式导入、
  *   位图资源，也不写 transition / animation / @keyframes（REQ-4 / REQ-8 / AC-A-09）。
- * - 尺度是**绝对阶梯**（10 / 11 / 12.5 / 13 / 15），不再从 1920 画布的 `--lh-font-xs`(18px) 折算：
- *   画布令牌服务的是上屏面，本机层拿它当基准会把 chrome 撑成「松、大、稀」。
- * - 别名键统一 `--lh-console-*` 前缀、挂在 `.lh-console` 上，与 ops.css 的 `--lh-ops-*` 不重名——
- *   两份表在同一份文档里同时装载，同名不同值会让加载顺序决定观感。
- * - 色道职责（DEC-98）：青只作「当前位 / 焦点环」，进程点用紫，降级与弱态用橙，
- *   被拒与缺值用粉；hover 不再吃青，改走墨度抬起。结构线从中性细线出，不再用紫描边。
- * - 文字四档里 faint（α0.76）是正文下限，mute（α0.62）只给装饰字形与禁用件——判据是 α 先与
- *   所在底逐级合成后再算 WCAG 2.1 相对亮度。
- * - 与 legacy 孤岛共存时的尺寸适配（editor / ops）在本文件末尾，那部分形制不动。
+ * - 尺度是绝对阶梯（11 / 12 / 12.5 / 13 / 14 / 22），不再从 1920 画布的 `--lh-font-xs` 折算。
+ * - 别名键统一 `--lh-console-*` 前缀、挂在 `.lh-console` 上，与 ops.css 的 `--lh-ops-*` 不重名。
+ * - 色道职责：青=当前位 / 焦点 / 主操作，紫=非官方来源，橙=降级/待办，粉=被拒/错误；
+ *   结构线从中性墨度出，不再用紫描边。
  */
 html,
 body,
@@ -21,20 +16,15 @@ body,
 }
 body {
   background: var(--lh-color-surface);
-  color: var(--lh-ink-fill);
+  color: var(--lh-ink-fill, var(--lh-color-ink));
   font-family: var(--lh-font-body);
 }
 
-/* 滚动条与孤岛同档：ops 与 editor 在别的入口装载，这里不能只靠 editor.css 的那一条 */
 * {
   scrollbar-width: thin;
   scrollbar-color: rgba(var(--lh-color-ink-dim-rgb), 0.26) transparent;
 }
 
-/* 盒形制自给：`editor.css` 有一条未加作用域的 `*{box-sizing:border-box}`，而那座岛是动态挂载的——
-   只有先访问过主题页它才在场。于是同一张 ops 页按两种进入顺序会量出两套几何（左栏横向溢出与否、
-   控件边长都跟着翻）。形制收在 `.lh-console` 子树里，进入顺序不再参与观感；主题岛那条不动（禁改面）。
-   伪元素一并列出：`::before/::after` 落回 content-box 后，带尺寸的装饰件要逐条重算。 */
 .lh-console,
 .lh-console *,
 .lh-console *::before,
@@ -43,83 +33,113 @@ body {
 }
 
 .lh-console {
-  /* 等宽族：读数一律配 tabular-nums，数字错位是操作台最扎眼的破绽 */
   --lh-console-mono: ui-monospace, "Cascadia Mono", "Consolas", "Courier New", monospace;
-  /* 尺度阶梯与间距（外壳只用到这几档；完整阶梯在 ops.css 的别名层） */
-  --lh-console-fs-micro: 10px;
-  --lh-console-fs-ui: 12.5px;
-  --lh-console-fs-title: 15px;
-  --lh-console-lh: 1.45;
+  --lh-console-fs-micro: 11px;
+  --lh-console-fs-ui: 13px;
+  --lh-console-fs-title: 14px;
+  --lh-console-lh: 1.5;
   --lh-console-g1: 4px;
   --lh-console-g2: 8px;
   --lh-console-g3: 12px;
   --lh-console-g4: 16px;
-  /* 218px：栏内「序号 + 标签 + 角标」一行放得下 7 字标签的最窄值（214 时差 1px，末字被省略号吃掉） */
-  --lh-console-rail-w: 218px;
-  /* 圆角两档（面板档在 ops 面用得上，外壳没有面板） */
-  --lh-console-r-chip: calc(var(--lh-radius-sm) - 2px);
-  --lh-console-r-ctl: var(--lh-radius-sm);
-  /* 表面三级：全部由 ink 通道叠在近黑底上 */
+  --lh-console-rail-w: 232px;
+  --lh-console-r-chip: 6px;
+  --lh-console-r-ctl: 8px;
+  --lh-console-r-card: 12px;
   --lh-console-base: var(--lh-color-surface);
   --lh-console-sheet: rgba(var(--lh-color-ink-rgb), 0.022);
-  --lh-console-raised: rgba(var(--lh-color-ink-rgb), 0.045);
-  --lh-console-bevel: inset 0 1px 0 rgba(var(--lh-color-ink-rgb), 0.05);
-  /* 结构线：从现盘的紫描边（--lh-hairline-stroke = secondary α0.5）退到中性细线 */
-  --lh-console-hair: rgba(var(--lh-color-ink-dim-rgb), 0.12);
-  /* 文字三档：外壳用不到 mute（无禁用件），mute 档只在 ops 面出现 */
+  --lh-console-panel: rgba(var(--lh-color-ink-rgb), 0.032);
+  --lh-console-raised: rgba(var(--lh-color-ink-rgb), 0.062);
+  --lh-console-line: rgba(var(--lh-color-ink-rgb), 0.075);
+  --lh-console-line-2: rgba(var(--lh-color-ink-rgb), 0.14);
   --lh-console-ink: var(--lh-color-ink);
-  --lh-console-dim: rgba(var(--lh-color-ink-dim-rgb), 0.9);
-  --lh-console-faint: rgba(var(--lh-color-ink-dim-rgb), 0.76);
-  /* 色道：青=当前位，紫=进程点，橙=降级/弱态，粉=被拒/缺值 */
+  --lh-console-dim: rgba(var(--lh-color-ink-rgb), 0.72);
+  --lh-console-faint: rgba(var(--lh-color-ink-rgb), 0.52);
   --lh-console-accent: var(--lh-color-primary);
-  --lh-console-accent-soft: rgba(var(--lh-color-primary-rgb), 0.07);
-  --lh-console-enh: var(--lh-color-secondary);
+  --lh-console-accent-soft: rgba(var(--lh-color-primary-rgb), 0.1);
+  --lh-console-accent-soft-2: rgba(var(--lh-color-primary-rgb), 0.17);
+  --lh-console-accent-line: rgba(var(--lh-color-primary-rgb), 0.42);
   --lh-console-warn: var(--lh-color-degraded);
-  --lh-console-warn-soft: rgba(var(--lh-color-degraded-rgb), 0.1);
+  --lh-console-warn-soft: rgba(var(--lh-color-degraded-rgb), 0.11);
   --lh-console-bad: var(--lh-color-alert);
-  --lh-console-bad-soft: rgba(var(--lh-color-alert-rgb), 0.07);
+  --lh-console-bad-soft: rgba(var(--lh-color-alert-rgb), 0.11);
 
   display: flex;
   flex-direction: row;
   height: 100%;
   min-height: 100vh;
-  background: var(--lh-console-base);
+  background:
+    radial-gradient(1100px 520px at 78% -12%, rgba(var(--lh-color-primary-rgb), 0.07), transparent 70%),
+    var(--lh-console-base);
   color: var(--lh-console-ink);
   font-family: var(--lh-font-body);
+  font-size: var(--lh-console-fs-ui);
+  line-height: var(--lh-console-lh);
 }
 
-/* 统一分组左栏（DEC-91）：宽与条目尺寸取本机层阶梯，条目仍照旧只由 NavLink 的 is-on 判定当前位 */
+/* ---------- 左栏 ---------- */
 .lh-rail {
   flex: 0 0 var(--lh-console-rail-w);
   width: var(--lh-console-rail-w);
   display: flex;
   flex-direction: column;
   gap: 1px;
-  /* 顶留白补在栏上（改前是 0）：样机那一档顶留白由一枚 `.lh-rail-head` 品牌块供，现盘没有该 DOM，
-     用户裁决「不新增内容块」，所以只用声明值把它换回来。栏内其余节奏仍按样机（组 8px / 条目 1px）。 */
-  padding: var(--lh-console-g2) 0;
-  background: var(--lh-console-sheet);
-  border-right: 1px solid var(--lh-console-hair);
-  font-size: var(--lh-console-fs-ui);
-  line-height: var(--lh-console-lh);
+  padding: var(--lh-console-g4) 0 var(--lh-console-g3);
+  background: rgba(var(--lh-color-surface-rgb), 0.55);
+  border-right: 1px solid var(--lh-console-line);
   overflow-y: auto;
+}
+.lh-rail-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 18px 14px;
+}
+.lh-rail-mark {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--lh-console-accent-soft-2);
+  border: 1px solid var(--lh-console-accent-line);
+  display: grid;
+  place-items: center;
+  color: var(--lh-console-accent);
+  flex: none;
+}
+.lh-rail-mark svg {
+  width: 18px;
+  height: 18px;
+}
+.lh-rail-brand-txt {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.lh-rail-brand-txt b {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.lh-rail-brand-txt em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--lh-console-faint);
+  margin-top: 2px;
 }
 .lh-rail-group {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 0 var(--lh-console-g2);
+  gap: 2px;
+  padding: 0 10px;
 }
-
-/* 分组小字（参考件的「主题 / 运营」）：不占条目高度、不可点；尾随一条细线代替空白分层 */
 .lh-rail-caption {
   display: flex;
   align-items: center;
   gap: var(--lh-console-g2);
-  padding: var(--lh-console-g2) var(--lh-console-g1) 2px;
-  font-size: var(--lh-console-fs-micro);
+  padding: 14px 8px 6px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.08em;
   color: var(--lh-console-faint);
   user-select: none;
 }
@@ -127,28 +147,25 @@ body {
   content: "";
   flex: 1 1 auto;
   height: 1px;
-  background: var(--lh-console-hair);
+  background: var(--lh-console-line);
 }
-/* 首组只再补 2px（8 + 2 ＝ 距顶 10px）：栏本身已经带顶留白，两条合起来才是 HEAD 那 10 + 2 的观感 */
-.lh-rail-group:first-child .lh-rail-caption {
-  padding-top: 2px;
+.lh-rail-group:first-of-type .lh-rail-caption {
+  padding-top: 6px;
 }
-
 .lh-rail-item {
   display: flex;
   align-items: center;
   gap: var(--lh-console-g2);
   width: 100%;
-  height: 26px;
-  padding: 0 var(--lh-console-g2) 0 7px;
-  border-radius: var(--lh-console-r-chip);
+  height: 34px;
+  padding: 0 9px;
+  border-radius: var(--lh-console-r-ctl);
   color: var(--lh-console-dim);
   font-size: var(--lh-console-fs-ui);
   text-decoration: none;
   white-space: nowrap;
   flex: 0 0 auto;
 }
-/* hover 抬起只加墨度：青留给「当前位」，否则一排条目都在抢同一枚强调色 */
 .lh-rail-item:hover {
   background: var(--lh-console-raised);
   color: var(--lh-console-ink);
@@ -156,38 +173,25 @@ body {
 .lh-rail-item.is-on {
   background: var(--lh-console-accent-soft);
   color: var(--lh-console-ink);
-  box-shadow: inset 2px 0 0 var(--lh-console-accent);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--lh-console-accent);
 }
-.lh-rail-item:focus-visible {
+.lh-rail-item:focus-visible,
+.lh-rail-subitem:focus-visible {
   outline: 2px solid var(--lh-console-accent);
   outline-offset: 1px;
-}
-/* 序号槽：右对齐等宽，形成一个可见的数字列 */
-.rail-num {
-  flex: 0 0 20px;
-  text-align: right;
-  font-family: var(--lh-console-mono);
-  font-size: var(--lh-console-fs-micro);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-  color: var(--lh-console-faint);
-}
-.lh-rail-item.is-on .rail-num {
-  color: var(--lh-console-accent);
 }
 .rail-label {
   flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 小标：去边框改淡底（routes.tsx 里它同时念「经典」与「未落码」，所以只抬墨度、不借色道） */
 .rail-tag {
   flex: 0 0 auto;
-  font-size: var(--lh-console-fs-micro);
+  font-size: 10.5px;
   line-height: 1;
-  padding: 3px 4px;
-  border-radius: 3px;
+  padding: 3px 5px;
+  border-radius: 4px;
   background: var(--lh-console-raised);
   color: var(--lh-console-dim);
 }
@@ -196,9 +200,9 @@ body {
   min-width: 17px;
   height: 17px;
   padding: 0 4px;
-  border-radius: var(--lh-console-r-chip);
+  border-radius: 5px;
   font-family: var(--lh-console-mono);
-  font-size: var(--lh-console-fs-micro);
+  font-size: 10.5px;
   font-variant-numeric: tabular-nums;
   line-height: 17px;
   text-align: center;
@@ -212,53 +216,117 @@ body {
 .rail-badge[hidden] {
   display: none;
 }
-.lh-rail-foot {
-  margin-top: auto;
-  padding: var(--lh-console-g2) var(--lh-console-g3) 0;
-  border-top: 1px solid var(--lh-console-hair);
-  font-size: var(--lh-console-fs-micro);
-  line-height: 1.55;
-  color: var(--lh-console-faint);
+
+/* 编辑器分区：在「画面设计」组下缩进展开 */
+.lh-rail-sub {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  margin: 2px 0 4px 10px;
+  padding-left: 8px;
+  border-left: 1px solid var(--lh-console-line);
 }
-.lh-rail-foot span {
-  white-space: nowrap;
+.lh-rail-subitem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--lh-console-r-ctl);
+  color: var(--lh-console-dim);
+  font-size: 12.5px;
+  text-decoration: none;
 }
-.lh-rail-foot span.lh-rail-note {
-  white-space: normal;
-  margin-top: var(--lh-console-g1);
-  line-height: 1.6;
+.lh-rail-subitem:hover {
+  background: var(--lh-console-raised);
+  color: var(--lh-console-ink);
+}
+.lh-rail-subitem.is-on {
+  background: var(--lh-console-accent-soft);
+  color: var(--lh-console-ink);
+  font-weight: 600;
+}
+
+.lh-rail-foot {
+  margin: auto 10px 0;
+  padding: 12px 10px 0;
+  border-top: 1px solid var(--lh-console-line);
+  font-size: 11px;
+  line-height: 1.8;
+  color: var(--lh-console-faint);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .lh-rail-foot kbd {
   font-family: var(--lh-console-mono);
-  font-size: var(--lh-console-fs-micro);
+  font-size: 10.5px;
   line-height: 1;
-  padding: 2px 4px;
-  border-radius: 3px;
+  padding: 2px 5px;
+  border-radius: 4px;
   background: var(--lh-console-raised);
-  box-shadow: var(--lh-console-bevel);
   color: var(--lh-console-dim);
   white-space: nowrap;
 }
-/* 进程点：紫在本机层只剩这一处与「非官方来源」的淡底（ops 面），结构线不再吃紫 */
-.lh-rail-dot {
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--lh-console-enh);
-  vertical-align: middle;
-  margin-right: 3px;
+
+/* ---------- 主区与顶栏 ---------- */
+.lh-console-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.lh-topbar {
+  flex: 0 0 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 26px;
+  border-bottom: 1px solid var(--lh-console-line);
+}
+.lh-crumb {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--lh-console-faint);
+}
+.lh-crumb b {
+  color: var(--lh-console-ink);
+  font-weight: 600;
+}
+.lh-crumb i {
+  font-style: normal;
+  opacity: 0.4;
+}
+.lh-topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lh-topbar-note {
+  font-size: 11.5px;
+  color: var(--lh-console-faint);
+}
+.lh-console-outlet {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .lh-console-link {
   display: inline-flex;
   align-items: center;
-  padding: var(--lh-console-g1) 10px;
+  padding: 6px 12px;
   border-radius: var(--lh-console-r-ctl);
-  background: var(--lh-console-sheet);
+  background: var(--lh-console-raised);
   color: var(--lh-console-dim);
   font-size: var(--lh-console-fs-ui);
   text-decoration: none;
@@ -266,47 +334,172 @@ body {
 }
 .lh-console-link:hover {
   color: var(--lh-console-ink);
-  background: var(--lh-console-raised);
+  background: var(--lh-console-panel);
 }
-/* 错误页那一枚是整幅页面上唯一的动作，抬一档底把它从说明文字里拎出来 */
-.lh-console-error .lh-console-link {
-  background: var(--lh-console-raised);
-}
-.lh-console-link:focus-visible {
-  outline: 2px solid var(--lh-console-accent);
-  outline-offset: 1px;
-}
-
 .lh-console-title {
   margin: 0;
-  font-size: var(--lh-console-fs-title);
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 700;
   color: var(--lh-console-ink);
 }
+.lh-console-notfound,
+.lh-console-error {
+  padding: 24px 26px;
+}
+.lh-console-note,
+.lh-console-error-detail {
+  color: var(--lh-console-dim);
+  font-size: var(--lh-console-fs-ui);
+  line-height: var(--lh-console-lh);
+}
 
-.lh-console-outlet {
+/* ---------- 总览页 ---------- */
+.lh-overview {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 26px 40px;
+}
+.lh-ov-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.lh-ov-head h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+}
+.lh-ov-head p {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--lh-console-dim);
+  max-width: 640px;
+}
+.lh-ov-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.lh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: var(--lh-console-r-ctl);
+  border: 1px solid var(--lh-console-line-2);
+  background: var(--lh-console-panel);
+  color: var(--lh-console-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.lh-btn:hover {
+  background: var(--lh-console-raised);
+}
+.lh-btn--primary {
+  background: var(--lh-console-accent);
+  border-color: var(--lh-console-accent);
+  color: var(--lh-color-surface);
+}
+.lh-btn--primary:hover {
+  background: var(--lh-color-glow);
+  border-color: var(--lh-color-glow);
+}
+.lh-ov-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.lh-ov-card {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0; /* 缺它时内容最小宽会顶穿 flex 轨，把左栏挤窄并造出横向滚动 */
-  min-height: 0;
-  overflow: hidden;
+  gap: 8px;
+  padding: 16px 18px;
+  border: 1px solid var(--lh-console-line);
+  border-radius: 14px;
+  background: var(--lh-console-panel);
+  text-decoration: none;
+  color: var(--lh-console-ink);
+  min-height: 124px;
 }
-/* 内容区的一条光谱轨：本机层唯一的装饰件，静态渐变、只引用令牌通道 */
-.lh-console-outlet::before {
-  content: "";
-  display: block;
-  flex: 0 0 2px;
-  height: 2px;
-  background: linear-gradient(
-    90deg,
-    rgba(var(--lh-color-primary-rgb), 0.62),
-    rgba(var(--lh-color-glow-rgb), 0.14) 26%,
-    transparent 58%
-  );
+.lh-ov-card:hover {
+  border-color: var(--lh-console-accent-line);
+  background: var(--lh-console-raised);
+}
+.lh-ov-card--primary {
+  border-color: var(--lh-console-accent-line);
+  background: var(--lh-console-accent-soft);
+}
+.lh-ov-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.lh-ov-card-top i {
+  margin-left: auto;
+  font-style: normal;
+  color: var(--lh-console-faint);
+}
+.lh-ov-card--primary .lh-ov-card-top i {
+  color: var(--lh-console-accent);
+}
+.lh-ov-card-desc {
+  font-size: 12.5px;
+  color: var(--lh-console-dim);
+  line-height: 1.55;
+}
+.lh-ov-card-meta {
+  margin-top: auto;
+  font-size: 11.5px;
+  color: var(--lh-console-faint);
+}
+.lh-ov-system {
+  margin-top: 22px;
+}
+.lh-ov-system h2 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lh-console-faint);
+  letter-spacing: 0.06em;
+}
+.lh-ov-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lh-ov-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--lh-console-line);
+  background: var(--lh-console-panel);
+  color: var(--lh-console-dim);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.lh-ov-link:hover {
+  color: var(--lh-console-ink);
+  border-color: var(--lh-console-accent-line);
+}
+.lh-ov-link span {
+  color: var(--lh-console-faint);
 }
 
-/* editor 孤岛：.ed-app 原按独立页 100vh 设计，这里嵌在左栏右侧占满剩余空间 */
+/* ---------- 嵌入孤岛 ---------- */
 .lh-console-outlet > .lh-console-editor {
   display: flex;
   flex-direction: column;
@@ -319,28 +512,144 @@ body {
   flex: 1 1 auto;
   min-height: 0;
 }
-
-/* ops 孤岛：.lh-ops 原按独立页 min-height:100vh 设计，这里自身滚动 */
 .lh-console-outlet > .lh-ops {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
 }
 
-.lh-console-notfound,
-.lh-console-error {
-  padding: var(--lh-console-g4);
+@media (max-width: 1100px) {
+  .lh-console {
+    --lh-console-rail-w: 188px;
+  }
+  .lh-ov-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
-.lh-console-note,
-.lh-console-error-detail {
-  color: var(--lh-console-dim);
-  font-size: var(--lh-console-fs-ui);
-  line-height: var(--lh-console-lh);
-}
-
-/* 窄窗（叠在直播姬窗口旁边用）：栏宽退一档，把宽度让给内容区 */
 @media (max-width: 900px) {
   .lh-console {
-    --lh-console-rail-w: 178px;
+    --lh-console-rail-w: 168px;
+  }
+  .lh-ov-grid {
+    grid-template-columns: 1fr;
+  }
+  .lh-ov-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .lh-ov-actions {
+    margin-left: 0;
+  }
+}
+
+/* ---------- 总览实时读数（v2 补全） ---------- */
+.lh-ov-error {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--lh-color-degraded-rgb), 0.35);
+  background: var(--lh-console-warn-soft);
+  color: var(--lh-console-warn);
+  font-size: 12.5px;
+}
+.lh-ov-live {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.lh-ov-live-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--lh-console-line);
+  border-radius: 14px;
+  background: var(--lh-console-panel);
+  min-width: 0;
+}
+.lh-ov-live-k {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--lh-console-faint);
+}
+.lh-ov-live-v {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lh-ov-live-m {
+  font-size: 11.5px;
+  color: var(--lh-console-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lh-ov-recent {
+  margin-bottom: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--lh-console-line);
+  border-radius: 14px;
+  background: var(--lh-console-panel);
+}
+.lh-ov-recent h2 {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--lh-console-faint);
+}
+.lh-ov-recent ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.lh-ov-recent li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--lh-console-line);
+  font-size: 12.5px;
+}
+.lh-ov-recent li:first-child {
+  border-top: 0;
+}
+.lh-ov-recent-t {
+  flex: 0 0 62px;
+  font-family: var(--lh-console-mono);
+  font-size: 11px;
+  color: var(--lh-console-faint);
+}
+.lh-ov-recent-type {
+  flex: 0 0 96px;
+  font-family: var(--lh-console-mono);
+  font-size: 11px;
+  color: var(--lh-console-dim);
+}
+.lh-ov-recent-who {
+  flex: 0 0 96px;
+  color: var(--lh-console-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lh-ov-recent-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1100px) {
+  .lh-ov-live {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .lh-ov-live {
+    grid-template-columns: 1fr;
   }
 }

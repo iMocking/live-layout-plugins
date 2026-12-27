@@ -394,14 +394,15 @@ export function renderRundownRows(rows: readonly RundownRow[], opts: RundownRend
 /** 面板主体（工具条 + 表头 + 空表体 + 读数容器）：只在挂载时写一次，之后只换表体与读数 */
 export function renderRundownShell(): string {
   return [
-    '<div class="lh-ops-toolbar">',
-    '  <button type="button" class="lh-ops-btn" data-lh-ops-act="add">追加条目</button>',
-    '  <button type="button" class="lh-ops-btn" data-lh-ops-act="copy-session">复制为新场次</button>',
-    '  <button type="button" class="lh-ops-btn" data-lh-ops-act="save">保存到本机文件</button>',
-    '  <span class="lh-ops-spacer"></span>',
-    '  <span class="lh-ops-lbl" data-lh-ops-value="rd-clock">本机 —</span>',
-    '  <span class="lh-ops-lbl">持久：仅本机 · <span data-lh-ops-value="rd-file">data/rundown.local.json</span></span>',
-    "</div>",
+    '<section class="lh-src-card">',
+    '  <div class="lh-ops-toolbar">',
+    '    <button type="button" class="lh-ops-btn" data-lh-ops-act="add">追加条目</button>',
+    '    <button type="button" class="lh-ops-btn" data-lh-ops-act="copy-session">复制为新场次</button>',
+    '    <span class="lh-ops-spacer"></span>',
+    '    <span class="lh-ops-lbl" data-lh-ops-value="rd-clock">本机 —</span>',
+    '    <span class="lh-ops-lbl">持久：仅本机 · <span data-lh-ops-value="rd-file">data/rundown.local.json</span></span>',
+    '    <button type="button" class="lh-ops-btn lh-ops-btn--primary" data-lh-ops-act="save">保存到本机文件</button>',
+    "  </div>",
     '  <div class="lh-ops-scroller" data-lh-ops="rd-scroll">',
     '    <table class="lh-ops-table" data-lh-ops="rundown-table">',
     "      <thead><tr>",
@@ -411,7 +412,10 @@ export function renderRundownShell(): string {
     '      <tbody data-lh-ops="rundown-body"></tbody>',
     "    </table>",
     "  </div>",
-    '  <div class="lh-ops-read" data-lh-ops="rundown-read"></div>',
+    '  <details class="lh-src-more"><summary>运行读数 · 待提交 / 校验 / 链路</summary>',
+    '    <div class="lh-ops-read lh-src-read" data-lh-ops="rundown-read"></div>',
+    "  </details>",
+    "</section>",
   ].join("\n");
 }
 

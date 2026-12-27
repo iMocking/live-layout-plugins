@@ -72,13 +72,14 @@ var usageLines = []string{
 }
 
 // roleByKey 是入口 key → 角色的对照（播报用）。清单仍只从两枚 vite 的 input 表与 console 路由表现读，这里不另写名单。
-// DEC-86：live 两枚（index / probe）+ console 三路由（editor / ops / preview）；键是入口 key（file 不再唯一）。
+// DEC-86：live 两枚（index / probe）+ console 四路由（overview / editor / ops / preview）；键是入口 key（file 不再唯一）。
 var roleByKey = map[string]string{
-	"index":   "观众可见层画面",
-	"probe":   "B-1 alpha 探针",
-	"editor":  "主题编辑器（console #/editor）",
-	"ops":     "运营台（console #/ops）",
-	"preview": "主题预览（console #/preview）",
+	"index":    "观众可见层画面",
+	"probe":    "B-1 alpha 探针",
+	"editor":   "主题编辑器（console #/editor）",
+	"ops":      "运营台（console #/ops）",
+	"overview": "工作台总览（console #/overview）",
+	"preview":  "主题预览（console #/preview）",
 }
 
 // child 是一条被托管的子进程：输出进缓冲（横幅要从里面逐字取），退出被记账。

@@ -14,7 +14,7 @@
  *     替代形制分别是 `npm run dev -- --no-gateway`、`node scripts/run-go.mjs gateway --serve`、
  *     `npm run build:gateway`；DEC-43 的「不带 `--serve` 只打印状态」假成功面由 Go 侧锁
  *     （`cmd/lh-gateway/cmd_test.go`），不再靠一枚 npm 键承载。
- *  2. **入口清单与 launchers 族同源**：五枚入口由 `contract/gateway-v1.json` 的
+ *  2. **入口清单与 launchers 族同源**：六枚入口由 `contract/gateway-v1.json` 的
  *     `launchers.overlayEntries` 承载（Go 侧 `internal/launch` 的同一提取谓词已对账），
  *     Node 侧再与两枚 `vite.config.ts` 的 input 表 + console 路由表现读对账——两边都得是现算，
  *     不得各写一份名单（DEC-86）。含 `:` 的动态段两端一起丢（`internal/launch.ParseConsoleRoutes`
@@ -134,7 +134,7 @@ test("根脚本表：六枚启动器键指向仓内薄壳（run-go.mjs），stub
 
 // ---------------------------------------------------------------- ② 入口清单
 
-test("入口清单与 launchers 族同源：五枚入口从两枚 vite input 表与 console 路由表现算（DEC-86）", () => {
+test("入口清单与 launchers 族同源：六枚入口从两枚 vite input 表与 console 路由表现算（DEC-86）", () => {
   const entries = overlayEntriesFromConfigs({
     liveViteText: runnerText("apps/live/vite.config.ts"),
     consoleViteText: runnerText("apps/console/vite.config.ts"),
@@ -142,8 +142,8 @@ test("入口清单与 launchers 族同源：五枚入口从两枚 vite input 表
   });
   assert.deepEqual(
     entries.map((e) => e.key),
-    ["index", "probe", "editor", "ops", "preview"],
-    "入口表键集变了：live 两枚 + console 三路由（DEC-86）",
+    ["index", "probe", "editor", "ops", "overview", "preview"],
+    "入口表键集变了：live 两枚 + console 四路由（DEC-86）",
   );
   // 契约件 launchers 族里的那份必须与现读逐项相等（Go 侧同一提取谓词已在 internal/launch 对账）
   assert.deepEqual(
@@ -169,7 +169,7 @@ test("入口清单与 launchers 族同源：五枚入口从两枚 vite input 表
     ports: { live: 5173, console: 5174 },
     entries,
   });
-  assert.equal(urls.length, 5, `入口地址应为 5 条，实得 ${urls.length}`);
+  assert.equal(urls.length, 6, `入口地址应为 6 条，实得 ${urls.length}`);
   for (const u of urls) {
     assert.equal(
       u.url,

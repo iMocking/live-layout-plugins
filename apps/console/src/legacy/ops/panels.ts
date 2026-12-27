@@ -25,6 +25,7 @@
  * 口径，就会出现「ops 页里有两条取数路径」——那正是 T-2.7 要收口的东西。这一枚保持壳里的
  * `hidden`（未被本文件触碰），机检见 apps/console/test/ops-rundown.test.mjs 的「挂载后仍 hidden」。
  */
+import { SOURCE_KINDS } from "@soforge/live-layout-shared";
 import type { OpsCollector } from "./collect.ts";
 import {
   OPS_ANCHORS,
@@ -55,6 +56,28 @@ import {
 } from "./rundown.ts";
 import { OPS_PAGES, type OpsPageId } from "./pages.ts";
 import {
+  renderAudioPanel,
+  renderControlPanel,
+  renderDiagPanel,
+  renderFilterListPanel,
+  renderLogPanel,
+  renderPinPanel,
+  renderRecoveryPanel,
+  type AudioConfig,
+  type FilterStatus,
+  type PinCandidate,
+} from "./extras.ts";
+import {
+  LEDGER_ANCHORS,
+  createLedgerModel,
+  renderLedgerNote,
+  renderLedgerPager,
+  renderLedgerRows,
+  renderLedgerSessions,
+  renderLedgerShell,
+  renderLedgerTotal,
+} from "./ledger.ts";
+import {
   STORAGE_SAVE_TYPE,
   renderStorageRead,
   renderStorageShell,
@@ -67,12 +90,15 @@ import {
   CRED_FIELD_LIST,
   CRED_SEND_ACTION,
   SECRETS_SET_TYPE,
+  SOURCE_PANEL_ANCHOR,
+  SOURCE_TABS_ANCHOR,
   createSourceModel,
   credCheckRows,
   credPlanPayload,
   isSourceField,
   renderCredCheckRead,
   renderCredRead,
+  renderSourceChannelPanel,
   renderSourceShell,
   renderSourceEffectRead,
   renderSourceLinkRead,
@@ -109,9 +135,20 @@ export const PANEL_ANCHORS = Object.freeze({
   srcEffect: '[data-lh-ops="src-effect"]',
   srcLink: '[data-lh-ops="src-link"]',
   srcScope: '[data-lh-ops="src-scope"]',
-  srcDirty: '[data-lh-ops-value="src-dirty"]',
+  /** 按当前通道条件显示的参数块（stub 种子 / enhancer 双开关 / open 无额外参数） */
+  srcSeedBox: '[data-lh-ops-value="src-seed-box"]',
+  srcSwitches: '[data-lh-ops-value="src-switches"]',
+  srcNoParam: '[data-lh-ops-value="src-no-param"]',
   /** 四个热改控件：值写回与 change 分派共用这一枚选择器 */
   srcField: (key: string) => `[data-lh-ops-src="${key}"]`,
+  /**
+   * DEC-105 通道切换件：tab 条容器 / 当前档说明面板 / 逐档 radio。
+   * 三枚 radio 的节点是固定的（`renderSourceTabs` 只在挂载时写一次），所以当前位
+   * 按 kind 逐枚取节点写 `.checked`——不整段重画，焦点与键盘位置都不动。
+   */
+  srcTabs: `[data-lh-ops="${SOURCE_TABS_ANCHOR}"]`,
+  srcPanel: `[data-lh-ops="${SOURCE_PANEL_ANCHOR}"]`,
+  srcTab: (kind: string) => `[data-lh-ops-kind="${kind}"]`,
   /** DEC-95 卡 A：凭据读数、五道自检、两枚真值控件、提交按钮 */
   srcCred: '[data-lh-ops="src-cred"]',
   srcCheck: '[data-lh-ops="src-check"]',
@@ -136,6 +173,12 @@ export interface OpsPanelsOptions {
   phase?: () => string;
   now?: () => number;
   clipboard?: OpsCopyChannel;
+  /** 网关 HTTP 只读通道（/status、/api/events*）：入口注入，缺省视为未配置 */
+  http?: (path: string) => Promise<unknown>;
+  /** 本机重连运营台连接（链路控制页的「重连链路」）：入口注入 */
+  reconnect?: () => void;
+  /** 试听提示音（WebAudio 由入口注入，本模块不碰环境 API） */
+  audio?: (volume: number) => void;
 }
 
 export interface OpsPanels {
@@ -185,11 +228,137 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   if (rdMount === null) missing.push("mount:rundown");
   else rdMount.innerHTML = renderRundownShell();
   if (feedMount === null) missing.push("mount:feed");
-  else feedMount.innerHTML = renderFeedShell();
+  else feedMount.innerHTML = renderLedgerShell() + renderFeedShell();
   if (storageMount === null) missing.push("mount:storage");
   else storageMount.innerHTML = renderStorageShell();
   if (sourceMount === null) missing.push("mount:source");
   else sourceMount.innerHTML = renderSourceShell();
+  /** v2 补全的七页：有数据源的（诊断 / 恢复 / 日志）每次重画，其余三页静态形制 */
+  const extraMounts: Partial<Record<OpsPageId, OpsElement | null>> = {};
+  for (const id of ["pin", "audio", "filterlist", "diag", "recovery", "control", "log"] as const) {
+    const mount = opts.root.querySelector(OPS_ANCHORS.mountFor(id));
+    extraMounts[id] = mount;
+    if (mount === null) {
+      missing.push(`mount:${id}`);
+      continue;
+    }
+    adoptMount(mount);
+  }
+  /** v2 补全七页的本地状态：回执文本与最近一次 /status.filter 读数 */
+  let pinNotice = "";
+  let pinnedRef = "";
+  let audioNotice = "";
+  let filterStatus: FilterStatus | null = null;
+  let filterError = "";
+  let filterNotice = "";
+  let controlNotice = "";
+  const http =
+    opts.http ?? (() => Promise.reject(new Error("未配置网关端点（缺少 ?gw= 或注入位）")));
+  const ledger = createLedgerModel(http);
+  let lastSessionSig = "";
+
+  /** 翻牌候选：本机收帧缓冲里的 pin.ask（带 refId），最新在前、最多 20 条 */
+  function pinCandidates(): PinCandidate[] {
+    const out: PinCandidate[] = [];
+    for (const rec of collector.events()) {
+      const ev = rec.event;
+      if (ev === null || ev.t !== "pin.ask") continue;
+      const refId = typeof ev.refId === "string" ? ev.refId : "";
+      if (refId === "") continue;
+      out.push({
+        refId,
+        text: typeof ev.text === "string" ? ev.text : "",
+        who: ev.actor?.nickname ?? ev.actor?.openId ?? "",
+        ts: rec.ts,
+      });
+    }
+    return out.slice(-20).reverse();
+  }
+
+  /** 快照里的音频配置（session.snapshot 的 config 扩展；缺项按「尚未收到」处理） */
+  function audioConfig(): AudioConfig | null {
+    const ext = collector.extensions();
+    const cfg = ext === null ? null : ext.config;
+    if (cfg === null || typeof cfg !== "object") return null;
+    const rec = cfg as Record<string, unknown>;
+    const audio = (rec["audio"] ?? {}) as Record<string, unknown>;
+    const thresholds = (rec["thresholds"] ?? {}) as Record<string, unknown>;
+    const volume = typeof audio["volume"] === "number" ? audio["volume"] : null;
+    const giftCoin = typeof thresholds["giftCoin"] === "number" ? thresholds["giftCoin"] : null;
+    if (volume === null || giftCoin === null) return null;
+    return { enabled: audio["enabled"] === true, volume, giftCoin };
+  }
+
+  function paintExtras(): void {
+    const phase = readPhase();
+    if (extraMounts.pin)
+      extraMounts.pin.innerHTML = renderPinPanel({
+        candidates: pinCandidates(),
+        notice: pinNotice,
+        pinned: pinnedRef,
+      });
+    if (extraMounts.audio)
+      extraMounts.audio.innerHTML = renderAudioPanel({ cfg: audioConfig(), notice: audioNotice });
+    if (extraMounts.filterlist)
+      extraMounts.filterlist.innerHTML = renderFilterListPanel({
+        status: filterStatus,
+        error: filterError,
+        notice: filterNotice,
+      });
+    if (extraMounts.control)
+      extraMounts.control.innerHTML = renderControlPanel({
+        phase,
+        linkState: collector.linkStatus()?.state ?? "—",
+        notice: controlNotice,
+      });
+    if (extraMounts.diag) extraMounts.diag.innerHTML = renderDiagPanel(collector, phase);
+    if (extraMounts.recovery)
+      extraMounts.recovery.innerHTML = renderRecoveryPanel(collector, phase);
+    if (extraMounts.log) extraMounts.log.innerHTML = renderLogPanel(collector, phase);
+  }
+
+  /** 台账重画：只回写表体 / 总数 / 翻页器 / 场次选项，筛选控件不重建（焦点与已填值保留） */
+  function paintLedger(): void {
+    if (feedMount === null) return;
+    const st = ledger.state();
+    const body = feedMount.querySelector(LEDGER_ANCHORS.body);
+    if (body !== null) body.innerHTML = renderLedgerRows(st);
+    const total = feedMount.querySelector(LEDGER_ANCHORS.total);
+    if (total !== null) total.textContent = renderLedgerTotal(st);
+    const note = feedMount.querySelector(LEDGER_ANCHORS.note);
+    if (note !== null) note.textContent = renderLedgerNote(st);
+    const pager = feedMount.querySelector(LEDGER_ANCHORS.pager);
+    if (pager !== null) pager.innerHTML = renderLedgerPager(st);
+    const sig = st.sessions.map((x) => x.id).join(",");
+    if (sig !== lastSessionSig) {
+      lastSessionSig = sig;
+      const sessions = feedMount.querySelector(LEDGER_ANCHORS.field("session")) as OpsField | null;
+      if (sessions !== null)
+        sessions.innerHTML = renderLedgerSessions(st.sessions, st.filters.session);
+    }
+  }
+
+  /** 读 /status.filter 的只读快照（条数 / 加载时刻 / 解析错误），名单原文不进状态端点 */
+  async function refreshFilterStatus(): Promise<void> {
+    filterError = "";
+    try {
+      const res = (await http("/status")) as { filter?: Record<string, unknown> };
+      const f = (res.filter ?? {}) as Record<string, unknown>;
+      filterStatus = {
+        exists: f["exists"] === true,
+        rules: typeof f["rules"] === "number" ? f["rules"] : 0,
+        skipped: typeof f["skipped"] === "number" ? f["skipped"] : 0,
+        loadedTs: typeof f["loadedTs"] === "number" ? f["loadedTs"] : null,
+        detail: typeof f["detail"] === "string" ? f["detail"] : "",
+      };
+    } catch (err) {
+      filterError = err instanceof Error ? err.message : "读取失败";
+    }
+    paintExtras();
+  }
+
+  paintExtras();
+  paintLedger();
   if (rdMount) adoptMount(rdMount);
   if (feedMount) adoptMount(feedMount);
   if (storageMount) adoptMount(storageMount);
@@ -212,9 +381,13 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   const storageRead = pick(storageMount, PANEL_ANCHORS.storageRead, "storage-read");
   const storageToggle = pick(storageMount, PANEL_ANCHORS.storageToggle, "storage-toggle");
   const srcEffect = pick(sourceMount, PANEL_ANCHORS.srcEffect, "src-effect");
+  const srcTabs = pick(sourceMount, PANEL_ANCHORS.srcTabs, "src-tabs");
+  const srcPanel = pick(sourceMount, PANEL_ANCHORS.srcPanel, "src-panel");
   const srcLink = pick(sourceMount, PANEL_ANCHORS.srcLink, "src-link");
   const srcScope = pick(sourceMount, PANEL_ANCHORS.srcScope, "src-scope");
-  const srcDirty = pick(sourceMount, PANEL_ANCHORS.srcDirty, "src-dirty");
+  const srcSeedBox = pick(sourceMount, PANEL_ANCHORS.srcSeedBox, "src-seed-box");
+  const srcSwitches = pick(sourceMount, PANEL_ANCHORS.srcSwitches, "src-switches");
+  const srcNoParam = pick(sourceMount, PANEL_ANCHORS.srcNoParam, "src-no-param");
   const srcCred = pick(sourceMount, PANEL_ANCHORS.srcCred, "src-cred");
   const srcCheck = pick(sourceMount, PANEL_ANCHORS.srcCheck, "src-check");
   const credSent = pick(sourceMount, PANEL_ANCHORS.credSent, "cred-sent");
@@ -230,6 +403,8 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   /** 数据源页的本地操作回执（发帧成功/被拒/未发送的原因都在这里，不进内存态） */
   let srcNotice = "";
   let lastSrcSnapshots = -1;
+  /** 上一次写进说明面板的通道名（DEC-105）：只有换档才重画面板，同档不白白重建节点 */
+  let lastPanelKind: string | null = null;
   /** 正在键入的控件（focusin 记、change 清）：在途改动与键入中的值都不许被旧快照回写覆盖 */
   let srcEditing: SourceField | null = null;
   /**
@@ -333,9 +508,30 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       if (patch.kind === "checked") box.checked = patch.text === "true";
       else box.value = patch.text;
     }
-    if (srcDirty !== null) srcDirty.textContent = `待对齐 ${String(src.heldPaths().length)}`;
+    /**
+     * DEC-105 通道切换件：当前位按 `shownKind()`（在途值优先）逐枚写 `.checked`，
+     * 面板只在换档时重画。三枚 radio 的 `change` 与另外两枚复选框走同一个 `onSourceCommit`
+     * 入口，所以这里没有第二条提交路径。
+     */
+    const tabKind = src.shownKind();
+    if (srcTabs !== null) {
+      for (const kind of SOURCE_KINDS) {
+        const tab = srcTabs.querySelector(PANEL_ANCHORS.srcTab(kind)) as OpsField | null;
+        if (tab !== null) tab.checked = kind === tabKind;
+      }
+    }
+    if (srcPanel !== null && tabKind !== lastPanelKind) {
+      srcPanel.innerHTML = renderSourceChannelPanel(tabKind);
+      lastPanelKind = tabKind;
+    }
+    // 参数按当前通道收口：non-current 通道的控件不占视觉层，但节点固定在 DOM 里，在途值不会丢
+    if (srcSeedBox !== null) srcSeedBox.hidden = tabKind !== "stub";
+    if (srcSwitches !== null) srcSwitches.hidden = tabKind !== "enhancer";
+    if (srcNoParam !== null) srcNoParam.hidden = tabKind !== "open";
+    const link = src.link();
+    // 在途改动数只在「改动结论」区出现（顶栏仍有全站待提交计数），不另设摘要条
     if (srcEffect !== null) srcEffect.innerHTML = renderSourceEffectRead(src, srcNotice);
-    if (srcLink !== null) srcLink.innerHTML = renderSourceLinkRead(src.link());
+    if (srcLink !== null) srcLink.innerHTML = renderSourceLinkRead(link);
     /**
      * 凭据两格的读数（回执 + 五道自检）。刻意**不**回写控件：`secrets.state` 只有三态与键名，
      * 拿它往输入框里填就是拿脱敏值冒充原文，而清空后的控件本来就该是空的（DEC-95 §2.3）。
@@ -400,7 +596,9 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   function onSourceFocus(event: OpsUIEvent): void {
     const el = event.target;
     const key = el === null || el.dataset === undefined ? undefined : el.dataset.lhOpsSrc;
-    if (isSourceField(key)) srcEditing = key;
+    // DEC-105：通道那三枚是 radio，焦点落在上面不构成「正在键入」——数字框里的值不属于任何
+    // 快照、必须 held 住，而当前位本来就由 shownKind() 撑着，再 held 一层只是把焦点当输入。
+    if (isSourceField(key) && key !== SOURCE_FIELDS.active) srcEditing = key;
   }
 
   function onSourceCommit(event: OpsUIEvent): void {
@@ -523,6 +721,22 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     const el = event.target;
     if (el === null || el.dataset === undefined) return;
     const act = el.dataset.lhOpsAct;
+    if (act === "ledger-apply") {
+      void ledger.apply().then(paintLedger);
+      return;
+    }
+    if (act === "ledger-next") {
+      void ledger.next().then(paintLedger);
+      return;
+    }
+    if (act === "ledger-prev") {
+      void ledger.prev().then(paintLedger);
+      return;
+    }
+    if (act === "ledger-reset") {
+      void ledger.reset().then(paintLedger);
+      return;
+    }
     if (act === "pause") {
       feed.togglePause();
       paintFeed();
@@ -537,10 +751,116 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   function onFeedChange(event: OpsUIEvent): void {
     const el = event.target;
     if (el === null || el.dataset === undefined) return;
+    const ledgerKey = el.dataset.lhOpsLedger;
+    if (ledgerKey !== undefined) {
+      const value = (el as OpsField).value;
+      const text = typeof value === "string" ? value : "";
+      if (
+        ledgerKey === "session" ||
+        ledgerKey === "type" ||
+        ledgerKey === "actor" ||
+        ledgerKey === "since" ||
+        ledgerKey === "until"
+      ) {
+        ledger.setFilter(ledgerKey, text);
+      }
+      return;
+    }
     if (el.dataset.lhOpsField !== "source") return;
     const value = (el as OpsField).value;
     feed.setSource(typeof value === "string" ? value : "");
     paintFeed();
+  }
+
+  /** v2 补全七页的委托入口：翻牌 / 试听 / 名单追加与重读 / 重连 */
+  function onExtraClick(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    const act = el.dataset.lhOpsAct;
+    if (act === "pin-apply") {
+      const refId = el.dataset.lhOpsKey ?? "";
+      if (refId === "") return;
+      if (opts.send("action.pin", { refId })) {
+        pinnedRef = refId;
+        pinNotice = `已发送 action.pin（refId=${refId}），等待网关广播`;
+      } else {
+        pinNotice = "未发送：链路未就绪（action.pin 没发出去）";
+      }
+      paintExtras();
+      return;
+    }
+    if (act === "audio-preview") {
+      const cfg = audioConfig();
+      if (cfg === null) return;
+      opts.audio?.(cfg.volume);
+      audioNotice = cfg.enabled ? "" : "总开关已关闭；试听仍会按当前音量发声";
+      paintExtras();
+      return;
+    }
+    if (act === "filter-append") {
+      const filterMount = extraMounts.filterlist ?? null;
+      const input =
+        filterMount === null
+          ? null
+          : (filterMount.querySelector('[data-lh-ops-filter="line"]') as OpsField | null);
+      const line = input === null || typeof input.value !== "string" ? "" : input.value.trim();
+      if (line === "") {
+        filterNotice = "未发送：名单行是空的";
+        paintExtras();
+        return;
+      }
+      if (opts.send("filter.append", { line })) {
+        if (input !== null) input.value = "";
+        filterNotice = "已发送 filter.append；生效条数以「刷新状态」读到的 /status.filter 为准";
+      } else {
+        filterNotice = "未发送：链路未就绪（filter.append 没发出去）";
+      }
+      paintExtras();
+      return;
+    }
+    if (act === "filter-reload") {
+      if (opts.send(CONFIG_APPLY_TYPE, { patch: { filter: { reload: true } } })) {
+        filterNotice = "已发送重读请求（config.apply filter.reload=true）";
+      } else {
+        filterNotice = "未发送：链路未就绪";
+      }
+      paintExtras();
+      return;
+    }
+    if (act === "filter-refresh") {
+      void refreshFilterStatus();
+      return;
+    }
+    if (act === "control-reconnect") {
+      opts.reconnect?.();
+      controlNotice = "已请求重连：运营台连接会重新建立";
+      paintExtras();
+    }
+  }
+
+  /** 提示音 / 阈值控件的提交（change）：每项各发一帧 config.apply 热改 */
+  function onExtraChange(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    const key = el.dataset.lhOpsAudio;
+    if (key === undefined) return;
+    const box = el as OpsField;
+    let patch: Record<string, unknown> | null = null;
+    if (key === "enabled") patch = { audio: { enabled: box.checked === true } };
+    else if (key === "volume") {
+      const volume = Number(box.value);
+      if (Number.isFinite(volume)) patch = { audio: { volume } };
+    } else if (key === "giftCoin") {
+      const giftCoin = Number(box.value);
+      if (Number.isFinite(giftCoin)) patch = { thresholds: { giftCoin } };
+    }
+    if (patch === null) return;
+    if (opts.send(CONFIG_APPLY_TYPE, { patch })) {
+      audioNotice = "已发送 config.apply 热改，等待网关生效";
+    } else {
+      audioNotice = "未发送：链路未就绪";
+    }
+    paintExtras();
   }
 
   /**
@@ -579,6 +899,7 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       paintStorage();
     }
     paintFeed();
+    paintExtras();
   }
 
   /**
@@ -606,6 +927,16 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     feedMount.addEventListener("click", onFeedEvent);
     feedMount.addEventListener("change", onFeedChange);
   }
+  const extraInteractive = [
+    extraMounts.pin,
+    extraMounts.audio,
+    extraMounts.filterlist,
+    extraMounts.control,
+  ].filter((m): m is OpsElement => m !== null && m !== undefined);
+  for (const mount of extraInteractive) {
+    mount.addEventListener("click", onExtraClick);
+    mount.addEventListener("change", onExtraChange);
+  }
   if (storageMount !== null) storageMount.addEventListener("click", onStorageEvent);
   if (sourceMount !== null) {
     sourceMount.addEventListener("change", onSourceCommit);
@@ -617,6 +948,10 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   const unsubscribe = collector.subscribe(syncFromCollector);
   // 挂载即对齐一次：握手补发的 rundown.state 可能已经躺在内存态里
   syncFromCollector();
+  // 台账与名单状态是 HTTP 只读端点：挂载时各取一次，之后由「查询 / 刷新状态」按钮驱动（无常驻定时器）
+  void ledger.refreshSessions().then(paintLedger);
+  void ledger.apply().then(paintLedger);
+  void refreshFilterStatus();
 
   return {
     missing: () => [...missing],
@@ -631,6 +966,10 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       if (feedMount !== null) {
         feedMount.removeEventListener("click", onFeedEvent);
         feedMount.removeEventListener("change", onFeedChange);
+      }
+      for (const mount of extraInteractive) {
+        mount.removeEventListener("click", onExtraClick);
+        mount.removeEventListener("change", onExtraChange);
       }
       if (storageMount !== null) storageMount.removeEventListener("click", onStorageEvent);
       if (sourceMount !== null) {

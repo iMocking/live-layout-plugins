@@ -3650,6 +3650,12 @@
         "urlPath": "#/ops"
       },
       {
+        "key": "overview",
+        "file": "index.html",
+        "app": "console",
+        "urlPath": "#/overview"
+      },
+      {
         "key": "preview",
         "file": "index.html",
         "app": "console",
@@ -3672,6 +3678,10 @@
       {
         "key": "ops",
         "role": "运营台（console #/ops）"
+      },
+      {
+        "key": "overview",
+        "role": "工作台总览（console #/overview）"
       },
       {
         "key": "preview",

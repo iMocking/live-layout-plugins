@@ -1,27 +1,33 @@
 /**
- * DEC-91 P3 / DEC-94 / DEC-95 卡 A · 「直播数据源」页（四字段热改 + 凭据真写面 + 链路只读读数）—— 纯模型 + markup，不碰 DOM
+ * DEC-91 P3 / DEC-94 / DEC-95 卡 A / DEC-105 · 「直播数据源」页（四字段热改 + 凭据真写面 + 链路只读读数）—— 纯模型 + markup，不碰 DOM
  *
  * 这一页能诚实承诺的比样机少，少的那几项全部写在页面上，理由都是网关现读而不是推测：
  *
  *  - **热改不落盘**：那四项的 `config.apply` 只动运行态，重启网关就回 `config.yaml` 的种子值。样机那枚
  *    「写盘」按钮属于 P4 的 YAML 帧面（DEC-92 同一件事），本批那四项仍没有写盘控件；页面上唯一会落盘
  *    的动作是下面凭据那一枚 `secrets.set`，它的落点与生效语义单列（见凭据段）。
- *  - **没有回执帧**：`internal/hub/inbound.go:166-203` 处理完 config.apply 只动计数——
+ *  - **没有回执帧**：`internal/hub/inbound.go:176-213` 处理完 config.apply 只动计数——
  *    `OutcomeConfig` 在网关里没有下游消费者。于是「改了有没有生效」只能靠旁证，见 `heldPaths()`
  *    与 `outcomes()`；把「发出去了」写成「生效了」是这一页最容易犯的谎。
- *  - **切通道会重启数据源**：`internal/transport/server.go:593` 仅当改动含 `source.active` /
- *    `source.seed` 才 `restartSource`，重启后源发一条状态 → `hub.PublishStatus` 广播 `link.status`。
+ *  - **切通道会重启数据源**：`internal/runtimecfg/runtimecfg.go:529-536` 把含 `source.active` /
+ *    `source.seed` / `thresholds.giftCoin` 的改动标成 `RestartSource`，`internal/transport/server.go:616-623`
+ *    在**当前通道是 enhancer 且两枚许可位有变化**时再多拨一次；重启后源发一条状态 →
+ *    `hub.PublishStatus` 广播 `link.status`。
  *    这条广播是本机层唯一看得见的生效证据，也是 `collect.ts` 留最近一份 `link.status` 的原因。
+ *    正因为按下就是重启，DEC-105 把这枚下拉换成了**三档并排的 tab 条 + 当前档说明面板**：
+ *    下拉看不到另外两档、且每次切换要两次交互，而「切过去会怎样」这句话必须在按下之前就在眼前。
  *  - **enhancer 两枚开关没有任何可见回执**：既不过跨字段校验（`crossFieldIssues` 的唯一调用点在
  *    `internal/contract/config.go:541`，热改路径不经过它），也不触发重启，只能等下一次
  *    `session.snapshot` 对齐。两枚只开一枚时网关**照收不报错**，所以这一页必须自己点名（DEC-11
  *    的双开关摩擦设计在热改面上是缺位的）。
  *  - **凭据（房间号 / SESSDATA）自 DEC-95 卡 A 起是真写面**：走 `secrets.set` → `secrets.state`
  *    这一对帧，落点是网关侧生效配置给出的键名（`secrets.rooms.<room.idRef>` 与
- *    `secrets.credentials.<room.codeRef>.sessdata`），引用名由网关给、界面不让用户自由填
- *    （填出一个没人引用的键等于配了个死值）。`EffectiveView` 仍只投影 source / thresholds /
- *    audio / feed 四段，所以这三格靠回执而不是快照读数；`codeRef` 那一格（主播身份码）
- *    <b>本批不给控件</b>——`secrets.codes.*` 在本仓还没有消费者。
+ *    `secrets.codes.<room.codeRef>`——SESSDATA 写进的就是 codes 那一格，见
+ *    `internal/transport/secretscfg.go:304-307`，消费链 `server.go:512` → `enhancer.go:361`），
+ *    引用名由网关给、界面不让用户自由填（填出一个没人引用的键等于配了个死值）。
+ *    `EffectiveView` 仍只投影 source / thresholds / audio / feed 四段，所以这三格靠回执而不是快照读数；
+ *    `codeRef` 那一格<b>本批不给控件</b>（DEC-101 复核：页面文案仍写作「还没有消费者」，实测 codes
+ *    这一格已是 SESSDATA 的落点并有消费链，缺它只影响登录态而不影响出流——文案待与 T-3.x 一并裁，见回报 D6）。
  *    本机层的分区纪律照旧：不 fetch /status、不建第二条连接（REQ-8 / AC-A-09），
  *    落点文件路径与段数那一格仍是留位说明。
  *  - **真值只在这一帧上出现一次**：输入框的值只活到 `secrets.set` 发出那一瞬，提交后控件立即清空，
@@ -80,6 +86,13 @@ export const SOURCE_KIND_LABELS: Readonly<Record<string, string>> = Object.freez
   enhancer: "非官方增强",
 });
 
+/** 通道选择卡上的一句话说明（只描述用途，不替代下面的 SOURCE_KIND_NOTICES 完整说明） */
+export const SOURCE_KIND_SHORT: Readonly<Record<string, string>> = Object.freeze({
+  stub: "离线演示数据，不连网",
+  open: "官方开放平台，合规优先",
+  enhancer: "第三方增强协议，指标仅本机可见",
+});
+
 export const SOURCE_KIND_NOTICES: Readonly<Record<string, string>> = Object.freeze({
   stub: "本机演示流，离线可跑；发的是脚本化事件序列，不是真弹幕",
   open: "本仓未接入（T-3.1～T-3.6 未落）：切过去会立刻变 unconfigured，普通弹幕停流",
@@ -94,11 +107,44 @@ const STATE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   unconfigured: "未就绪",
 });
 
-const REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  "source-not-ready": "该通道尚未实现，占位源不发事件",
-  "source-disabled": "非官方增强未启用（enhancer 双开关不同真）",
-  "stub-link-down": "桩源按计划停流",
-  "stub-link-up": "桩源已连上",
+/**
+ * 链路理由码 → 运营可读文案（DEC-101）
+ *
+ * 这一格是「配了却没弹幕」能不能自证的关键：网关状态帧只给 `kind / state / reasonCode` 三位，
+ * 裸码对运营没有信息量。键集与 Go 侧**生产者**同源，由
+ * `apps/console/test/ops-reason-labels.test.mjs` 现读 `internal/enhancer` 与 `internal/source`
+ * 的码集双向对表（少一枚、多一枚、或留一枚没有生产者的死标签都会红）。
+ */
+export const SOURCE_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  /* 占位源（internal/source/sources.go 的 PlaceholderFor） */
+  "source-not-ready": "该通道尚未接入本仓，占位源不发事件",
+  "source-disabled": "非官方增强未启用：source.enhancer 的 enabled 与 ackRisk 需同时为 true",
+
+  /* 桩源（internal/source/stub_source.go、timeline.go） */
+  "stub-not-started": "桩源还没启动：实例已造出但未 Start，时间线未走",
+  "stub-link-up": "桩源时间线在跑（发的是演示序列，不是真弹幕）",
+  "stub-link-drop": "桩源进入计划内的降级窗口：这段时间不发事件",
+  "stub-link-restored": "桩源已恢复：读数回到实时值",
+  "stub-session-ended": "桩源演示序列已走到收尾（live-end）：这是正常结束，不是掉线",
+  "stub-source-stopped": "桩源在半途被停止：时间线剩下的步骤被跳过",
+
+  /* 非官方增强链路（internal/enhancer/enhancer.go 的 reasonCode 全集） */
+  "enhancer-disabled": "双开关不同真（enabled / ackRisk 缺一）：本通道一次都不会拨号",
+  "room-unconfigured": "本机没有房间号：secrets.rooms 引用缺失或仍是模板占位值",
+  "enhancer-room-invalid": "房号不是十进制整数：端点解析与 AUTH 的 roomid 都做不了",
+  "enhancer-connecting": "正在取 buvid / token 并拨号（过渡态，不是故障）",
+  "enhancer-link-up": "已连上并在收包（AUTH 回执已到）",
+  "enhancer-buvid-unavailable": "buvid3 取不到（指纹接口失败）：链路继续跑，但部分请求可能被风控",
+  "enhancer-token-denied": "取 token 的三级降级链跑完仍失败（含 -352）：按可重试的降级处理",
+  "enhancer-dial-failed": "所有候选端点都没握上手（TCP / TLS / HTTP 升级层失败）",
+  "enhancer-auth-rejected": "AUTH 已发但窗口内没等到回执：多半是 token 与 UA 不同源",
+  "enhancer-read-timeout": "超过 3×心跳没收到任何帧：远端静默掉线（不发 close 的形态）",
+  "enhancer-remote-close": "服务端关掉了连接：常见原因是重复 AUTH 或 token 失效",
+  "enhancer-frame-error": "WS 帧形制错误或单条消息超上限：收到的是垃圾帧",
+  "enhancer-packet-error": "包帧解码不自洽或触发解压炸弹闸：超三道闸",
+  "enhancer-link-drop": "读路径拿到网络错误（既非超时也非对端 close）",
+  "enhancer-source-stopped": "通道被主动停止：切源或关播的正常收尾",
+  "enhancer-egress-denied": "出网目标不在本机白名单：被出网护栏拒绝",
 });
 
 export function sourceStateLabel(state: string): string {
@@ -106,7 +152,7 @@ export function sourceStateLabel(state: string): string {
 }
 
 export function sourceReasonLabel(code: string): string {
-  return REASON_LABELS[code] ?? "";
+  return SOURCE_REASON_LABELS[code] ?? "";
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -257,8 +303,8 @@ export interface SourceModel {
   heldFields(): SourceField[];
   /** 最近几条改动结论（新→旧，最多 `OUTCOME_KEEP` 条） */
   outcomes(): SourceOutcome[];
-  /** 本通道读数说明：切到未接入通道后的停流预告 */
-  kindNotice(): string;
+  /** 本档当前位（DEC-105 的切换件与说明面板共读这一枚）：在途值优先于快照值 */
+  shownKind(): string;
   /** enhancer 两枚只开了一枚时的点名；两枚一致时为空串 */
   dualSwitchNotice(): string;
   /** 每帧到达后调一次：吸收 link.status 旁证与快照对齐（无定时器，REQ-8） */
@@ -327,10 +373,9 @@ export function createSourceModel(
     outcomes() {
       return outcomes.map((row) => ({ ...row }));
     },
-    kindNotice() {
+    shownKind() {
       const cfg = sourceConfigOf(collector);
-      const shown = outstanding.get(SOURCE_FIELDS.active)?.value ?? cfg.active;
-      return SOURCE_KIND_NOTICES[shown] ?? "";
+      return outstanding.get(SOURCE_FIELDS.active)?.value ?? cfg.active;
     },
     dualSwitchNotice() {
       const cfg = sourceConfigOf(collector);
@@ -446,6 +491,10 @@ export function configValueOf(field: SourceField, cfg: SourceConfigView): string
  * 控件值回写意图。`held` 里的字段跳过：`config.apply` 没有回执，快照在改动后不会立刻再来，
  * 若每次都按旧快照重刷控件，刚选的那一档会被静默退回上一档——那是把「已经发出去的改动」
  * 显示成「没生效」，比不回写更糟。对齐点由 `sync()` 的快照分支负责。
+ *
+ * **不含 `active`**（DEC-105）：通道切换件是三枚同组原生 radio，节点固定、不整段重画，
+ * 当前位由 `panels.ts` 按 `shownKind()` 逐枚写 `.checked`——那个值本身就以在途优先，
+ * 再套一层「跳过」反而会把在途档显示成未选。
  */
 export interface SourceControlPatch {
   field: SourceField;
@@ -459,9 +508,6 @@ export function sourceControlPatches(
 ): SourceControlPatch[] {
   if (!cfg.ready) return [];
   const out: SourceControlPatch[] = [];
-  if (!held.has(SOURCE_FIELDS.active)) {
-    out.push({ field: SOURCE_FIELDS.active, kind: "value", text: cfg.active });
-  }
   if (!held.has(SOURCE_FIELDS.seed)) {
     out.push({
       field: SOURCE_FIELDS.seed,
@@ -490,43 +536,107 @@ export function sourceControlPatches(
  * 渲染
  * ------------------------------------------------------------------ */
 
+/**
+ * 通道切换件（DEC-105）：三档并排成 tab 条，替掉原先那枚 `<select>` 下拉。
+ *
+ * 形制选择有三条路，取第三条的理由写在下面，改的人别顺手换回去：
+ *  - **按钮 + `aria-pressed`**（编辑器页 `.seg` 的现盘做法）：本层要整段重画才能换当前位，
+ *    重画会把焦点节点打掉，键盘用户按完一次就得从头 Tab；而且 `setAttribute` 不在
+ *    `OpsElement` 的最小形状里，测试假根也不支持（`ops-*.test.mjs` 五份假根都只有 `classList`）。
+ *  - **`role="tablist"` 真 tab**：APG 要求方向键 + roving tabindex，本层没有键盘接线，
+ *    标了 role 就是给读屏一个兑现不了的承诺，等于假保险。
+ *  - **本档：每档一枚原生 `radio`（同 `name`），外观画成 tab**——互斥与 `change` 由原生件给
+ *    （2026-12-27 在隔离实例 5399 上真点按验过：点「官方通道 open」后 stub 取消勾选、待对齐 +1）。
+ *    方向键是原生 radio group 的既有行为、本层没有拦键的 handler（`ops/` 目录 keydown 0 命中），
+ *    但内置浏览器两条按键通道都没把可信按键送进页面（挂在 `document` 捕获阶段的监听恒空），
+ *    **故只算「未拦截」而未实测**，别按「已验」引用（见 `docs/02` DEC-105 现读段）。
+ *    面板层只按 `shownKind()` 逐枚写 `.checked`（节点固定，不重画，焦点不动），
+ *    于是既拿到 tab 的观感与「一次点到位」，又不新造一条没接线的 ARIA。
+ */
+export const SOURCE_TAB_GROUP = "lh-ops-src-active";
+export const SOURCE_TABS_ANCHOR = "src-tabs";
+export const SOURCE_PANEL_ANCHOR = "src-panel";
+
+/**
+ * tab 条本体（三枚 label 包原生 radio）：挂载时写一次，之后只由 `paintSource` 逐枚写 `.checked`。
+ *
+ * 这里可以在 label 里再套 `<code>`：`change` 事件的 target 永远是那枚 input（浏览器把 label 上的
+ * 点按转成对控件的激活），所以不像按钮那样受「委托只认 event.target 自己带属性」的限制。
+ */
+export function renderSourceTabs(): string {
+  return SOURCE_KINDS.map((kind) =>
+    [
+      '  <label class="lh-src-tab">',
+      `    <input class="lh-ops-tab-i" type="radio" name="${SOURCE_TAB_GROUP}" value="${kind}" data-lh-ops-src="${SOURCE_FIELDS.active}" data-lh-ops-kind="${kind}" />`,
+      `    <span class="lh-src-tab-body" title="${escapeOpsText(SOURCE_KIND_SHORT[kind] ?? "")}"><span class="lh-src-tab-top"><b>${escapeOpsText(SOURCE_KIND_LABELS[kind] ?? "未知通道")}</b><code class="lh-ops-tab-k">${escapeOpsText(kind)}</code></span></span>`,
+      "  </label>",
+    ].join("\n"),
+  ).join("\n");
+}
+
+/**
+ * 选中档的说明面板：文本单源 `SOURCE_KIND_NOTICES`（原先挂在改动结论区那一行「通道说明」，
+ * DEC-105 起随当前档进面板，同一段话不在两处重复画）。通道名不在三档里时**不猜**，
+ * 按快照原样念出来并点名它不在档里。
+ */
+export function renderSourceChannelPanel(kind: string): string {
+  if (!isSourceKind(kind)) {
+    return (
+      '<p class="lh-src-hint"><b>通道说明</b><span>' +
+      (kind === ""
+        ? `${EMPTY_VALUE_PLACEHOLDER}（还没收到 session.snapshot，三档都没有当前位）`
+        : `<b>${escapeOpsText(kind)}</b> 不在三档通道里（契约 enum 只有 stub / open / enhancer），该档没有说明文本`) +
+      "</span></p>"
+    );
+  }
+  return (
+    '<p class="lh-src-hint"><b>通道说明</b><span>' +
+    escapeOpsText(SOURCE_KIND_NOTICES[kind] ?? "") +
+    "</span></p>" +
+    '<p class="lh-src-hint lh-src-hint--sub"><b>切换代价</b><span>切档会让网关<b>重启数据源</b>，本机层看得见的生效证据就是重启后那条 <code>link.status</code></span></p>'
+  );
+}
+
 /** 面板主体（四控件 + 三块读数容器）：挂载时写一次，之后只回写控件值与读数 */
 export function renderSourceShell(): string {
-  const options = SOURCE_KINDS.map(
-    (kind) =>
-      `      <option value="${kind}">${escapeOpsText(`${SOURCE_KIND_LABELS[kind]} ${kind}`)}</option>`,
-  ).join("\n");
   return [
-    '<div class="lh-ops-toolbar">',
-    '  <label class="lh-ops-lbl" for="lh-ops-src-active">当前通道</label>',
-    '  <select class="lh-ops-inp lh-ops-inp--select" id="lh-ops-src-active" data-lh-ops-src="active">',
-    options,
-    "  </select>",
-    '  <label class="lh-ops-lbl" for="lh-ops-src-seed">桩源种子</label>',
-    `  <input class="lh-ops-inp lh-ops-inp--num" id="lh-ops-src-seed" type="number" min="${String(SOURCE_SEED_MIN)}" max="${String(SOURCE_SEED_MAX)}" step="1" data-lh-ops-src="seed" />`,
-    '  <span class="lh-ops-spacer"></span>',
-    '  <span class="lh-ops-lbl" data-lh-ops-value="src-dirty">待对齐 0</span>',
-    "</div>",
-    '<div class="lh-ops-toolbar">',
-    '  <label class="lh-ops-lbl lh-ops-lbl--inline">',
-    '    <input class="lh-ops-inp" type="checkbox" data-lh-ops-src="enhancerEnabled" /> 允许非官方连接',
-    '    <span class="lh-ops-lbl">source.enhancer.enabled</span>',
-    "  </label>",
-    '  <label class="lh-ops-lbl lh-ops-lbl--inline">',
-    '    <input class="lh-ops-inp" type="checkbox" data-lh-ops-src="enhancerAckRisk" /> 已确认存续与合规风险',
-    '    <span class="lh-ops-lbl">source.enhancer.ackRisk</span>',
-    "  </label>",
-    "</div>",
-    '  <p class="lh-ops-note">',
-    "    这四项是<b>热改</b>：走 <b>config.apply</b> 只动运行态、<b>不写盘</b>，重启网关就回",
-    "    config.yaml 的种子值。逐键还原与落盘外显归 DEC-92 的参数配置页；下面凭据两格是<b>另一条写通道</b>（secrets.set），会真写本机文件。",
-    "  </p>",
-    '  <div class="lh-ops-read" data-lh-ops="src-effect"></div>',
-    '  <div class="lh-ops-read" data-lh-ops="src-link"></div>',
+    '<div class="lh-src-layout">',
+    '  <section class="lh-src-card">',
+    '    <header class="lh-src-head"><h3 class="lh-src-title" title="选弹幕来源。热改走 config.apply：只动运行态、不写盘。">直播连接</h3></header>',
+    `    <div class="lh-src-tabs" role="radiogroup" aria-label="当前通道" data-lh-ops="${SOURCE_TABS_ANCHOR}">`,
+    renderSourceTabs(),
+    "    </div>",
+    '    <details class="lh-src-more lh-src-panel-more"><summary>当前档说明与切换代价</summary>',
+    `      <div class="lh-src-panel lh-ops-tabpanel" data-lh-ops="${SOURCE_PANEL_ANCHOR}"></div>`,
+    "    </details>",
+    '    <div class="lh-src-form">',
+    '      <div class="lh-src-param" data-lh-ops-value="src-seed-box">',
+    '        <label class="lh-src-field" for="lh-ops-src-seed"><span class="lh-src-field-k">桩源种子 <em>仅 stub 通道生效</em></span>',
+    `          <input class="lh-ops-inp lh-ops-inp--num" id="lh-ops-src-seed" type="number" min="${String(SOURCE_SEED_MIN)}" max="${String(SOURCE_SEED_MAX)}" step="1" data-lh-ops-src="seed" />`,
+    "        </label>",
+    "      </div>",
+    '      <div class="lh-src-switches" data-lh-ops-value="src-switches">',
+    '        <label class="lh-src-switch"><input class="lh-ops-inp" type="checkbox" data-lh-ops-src="enhancerEnabled" /><span><b>允许非官方连接</b><em>source.enhancer.enabled</em></span></label>',
+    '        <label class="lh-src-switch"><input class="lh-ops-inp" type="checkbox" data-lh-ops-src="enhancerAckRisk" /><span><b>已确认存续与合规风险</b><em>source.enhancer.ackRisk</em></span></label>',
+    "      </div>",
+    '      <p class="lh-src-empty-note" data-lh-ops-value="src-no-param" hidden>官方通道无需额外参数。</p>',
+    "    </div>",
+    '    <div class="lh-ops-read lh-src-read" data-lh-ops="src-effect"></div>',
+    "  </section>",
+    '  <section class="lh-src-card">',
     credShell(),
-    '  <div class="lh-ops-read" data-lh-ops="src-cred"></div>',
-    '  <div class="lh-ops-read" data-lh-ops="src-check"></div>',
-    '  <div class="lh-ops-read" data-lh-ops="src-scope"></div>',
+    '    <div data-lh-ops="src-cred"></div>',
+    "  </section>",
+    '  <section class="lh-src-card">',
+    '    <header class="lh-src-head"><h3 class="lh-src-title" title="五道条件；不满足的项会说明缺什么，读不到的项标「未接入」。">连接自检</h3></header>',
+    '    <div data-lh-ops="src-check"></div>',
+    "  </section>",
+    '  <section class="lh-src-card">',
+    '    <header class="lh-src-head"><h3 class="lh-src-title" title="当前通道最近一次上报的链路状态。">链路读数</h3></header>',
+    '    <div data-lh-ops="src-link"></div>',
+    '    <details class="lh-src-more"><summary>数据口径与边界</summary><div class="lh-ops-read lh-src-read" data-lh-ops="src-scope"></div></details>',
+    "  </section>",
+    "</div>",
   ].join("\n");
 }
 
@@ -537,12 +647,11 @@ function linkRow(label: string, value: string): readonly [string, string] {
 /** 链路读数（只读）：出处说清楚是广播还是握手快照 */
 export function renderSourceLinkRead(link: LinkRead): string {
   if (link.from === "none") {
-    return readBlock([
-      linkRow(
-        "链路读数",
-        `${EMPTY_VALUE_PLACEHOLDER}（还没收到 link.status，也没有带 link 段的握手快照）`,
-      ),
-    ]);
+    return (
+      '<p class="lh-src-empty-note">' +
+      `${EMPTY_VALUE_PLACEHOLDER}（还没收到 link.status，也没有带 link 段的握手快照）` +
+      "</p>"
+    );
   }
   const originText =
     link.from === "link.status"
@@ -550,53 +659,77 @@ export function renderSourceLinkRead(link: LinkRead): string {
       : "session.snapshot 的 link 段（网关侧扩展，只本机层消费）";
   const stateLabel = sourceStateLabel(link.state);
   const reasonLabel = link.reasonCode === null ? "" : sourceReasonLabel(link.reasonCode);
-  return readBlock([
-    linkRow("读数出处", `<b>${escapeOpsText(originText)}</b>`),
-    linkRow(
-      "kind",
+  const tile = (k: string, v: string): string =>
+    `<div class="lh-src-tile"><em>${escapeOpsText(k)}</em><span class="lh-src-tile-v">${v}</span></div>`;
+  let tiles =
+    '<div class="lh-src-tiles">' +
+    tile(
+      "状态",
+      link.state === ""
+        ? EMPTY_VALUE_PLACEHOLDER
+        : `<b>${escapeOpsText(link.state)}</b>${stateLabel === "" ? "" : `（${escapeOpsText(stateLabel)}）`}${
+            link.degraded ? ' <small class="lh-src-tile-flag">降级</small>' : ""
+          }`,
+    ) +
+    tile(
+      "通道",
       link.kind === ""
         ? EMPTY_VALUE_PLACEHOLDER
         : `<b>${escapeOpsText(link.kind)}</b>（${escapeOpsText(SOURCE_KIND_LABELS[link.kind] ?? "未知通道")}）`,
-    ),
-    linkRow(
-      "state",
-      link.state === ""
-        ? EMPTY_VALUE_PLACEHOLDER
-        : `<b>${escapeOpsText(link.state)}</b>${stateLabel === "" ? "" : `（${escapeOpsText(stateLabel)}）`}`,
-    ),
-    linkRow("degraded", link.degraded ? "<b>true</b>" : "false"),
-    linkRow(
-      "reasonCode",
-      link.reasonCode === null
-        ? EMPTY_VALUE_PLACEHOLDER
-        : `<b>${escapeOpsText(link.reasonCode)}</b>${reasonLabel === "" ? "" : `（${escapeOpsText(reasonLabel)}）`}`,
-    ),
-    linkRow("sinceTs", link.sinceTs === null ? "帧里没有该字段" : clockSecondsText(link.sinceTs)),
-  ]);
+    );
+  if (link.reasonCode !== null) {
+    tiles += tile(
+      "理由码",
+      `<b>${escapeOpsText(link.reasonCode)}</b>${reasonLabel === "" ? "" : `（${escapeOpsText(reasonLabel)}）`}`,
+    );
+  }
+  tiles += "</div>";
+  const meta =
+    '<p class="lh-src-meta-line"><span>' +
+    escapeOpsText(originText) +
+    "</span><span>起始 " +
+    (link.sinceTs === null ? "帧里没有该字段" : clockSecondsText(link.sinceTs)) +
+    "</span></p>";
+  const summary =
+    '<p class="lh-src-line"><b>' +
+    escapeOpsText(link.state || EMPTY_VALUE_PLACEHOLDER) +
+    "</b>" +
+    (stateLabel === "" ? "" : `（${escapeOpsText(stateLabel)}）`) +
+    (link.degraded ? ' <small class="lh-src-tile-flag">降级</small>' : "") +
+    " · <b>" +
+    escapeOpsText(link.kind || EMPTY_VALUE_PLACEHOLDER) +
+    "</b>" +
+    (link.reasonCode === null ? "" : ` · ${escapeOpsText(link.reasonCode)}`) +
+    "</p>";
+  return (
+    summary +
+    '<details class="lh-src-more lh-src-link-more"><summary>链路明细</summary>' +
+    tiles +
+    meta +
+    "</details>"
+  );
 }
 
-/** 刚发出的改动：pending / 旁证 / 分歧，逐条外显（config.apply 无回执，所以这块必须存在） */
 export function renderSourceEffectRead(model: SourceModel, sendNotice: string): string {
   const rows: (readonly [string, string])[] = [];
   const held = model.heldPaths();
-  rows.push(
-    linkRow(
-      "待对齐",
-      held.length === 0
-        ? "0 项（无在途热改）"
-        : `<b>${String(held.length)}</b> 项：${escapeOpsText(held.join(" / "))}`,
-    ),
-  );
+  if (held.length > 0) {
+    rows.push(
+      linkRow("待对齐", `<b>${String(held.length)}</b> 项：${escapeOpsText(held.join(" / "))}`),
+    );
+  }
   const outcomes = model.outcomes();
   if (outcomes.length > 0) {
     const text = outcomes.map((row) => `${row.path}：${escapeOpsText(row.text)}`).join(" ／ ");
     rows.push(linkRow("改动结论", text));
   }
-  const kindNotice = model.kindNotice();
-  if (kindNotice !== "") rows.push(linkRow("通道说明", escapeOpsText(kindNotice)));
+  // 通道说明不在这里：DEC-105 起它随当前档画在切换件正下方的面板里（renderSourceChannelPanel），
+  // 同一段话不在两处重复。
   const dual = model.dualSwitchNotice();
   if (dual !== "") rows.push(linkRow("双开关", escapeOpsText(dual)));
   if (sendNotice !== "") rows.push(linkRow("操作结果", escapeOpsText(sendNotice)));
+  // 无在途、无结论时不画重复读数（没有待对齐的改动需要用户处理）
+  if (rows.length === 0) return "";
   return readBlock(rows);
 }
 
@@ -708,21 +841,22 @@ function credStateHtml(value: string): string {
 /** 凭据控件区（只画控件与说明；读数在 `src-cred`，五道自检在 `src-check`） */
 function credShell(): string {
   return [
-    '<div class="lh-ops-toolbar">',
-    '  <span class="lh-ops-lbl lh-ops-cred-title">直播间凭据</span>',
-    '  <label class="lh-ops-lbl" for="lh-ops-cred-room">房间号</label>',
-    `  <input class="lh-ops-inp lh-ops-inp--cred" id="lh-ops-cred-room" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="${String(ROOM_MAX_DIGITS)}" placeholder="只填数字" data-lh-ops-cred="room" />`,
-    '  <label class="lh-ops-lbl" for="lh-ops-cred-sessdata">SESSDATA</label>',
-    '  <input class="lh-ops-inp lh-ops-inp--cred" id="lh-ops-cred-sessdata" type="password" autocomplete="off" spellcheck="false" placeholder="留空则不改" data-lh-ops-cred="sessdata" />',
-    `  <button type="button" class="lh-ops-btn" data-lh-ops-act="${CRED_SEND_ACTION}">写入本机配置</button>`,
-    '  <span class="lh-ops-spacer"></span>',
-    '  <span class="lh-ops-lbl" data-lh-ops-value="cred-sent">未提交</span>',
-    "</div>",
-    '  <p class="lh-ops-note">',
-    "    <b>空着的那一格不改这一项</b>；按下后两格立即清空——值不回显、不进日志，回执只念键名与三态。",
-    "    <b>没有「主播身份码」那一格</b>：open 通道（T-3.2 / T-3.3）在本仓还没落码，<b>secrets.codes.*</b> 写进去没有消费者，画出来就是一格死值（DEC-95 §2.2 反对的那件事）。",
-    "    凭据写进的是<b>本机文件</b>，但要看到弹幕还差三步：① 把上面「当前通道」切到<b>非官方增强 enhancer</b>；② 同时打开<b>允许非官方连接</b>与<b>已确认存续与合规风险</b>（两枚缺一不连，REQ-19）；③ 房间号得是你自己直播间的房号，或你手上有的房号。",
-    "  </p>",
+    '    <header class="lh-src-head"><h3 class="lh-src-title lh-ops-cred-title" title="写入本机配置，重启网关后生效；回执只念键名与三态。">直播间凭据</h3><span class="lh-ops-lbl" data-lh-ops-value="cred-sent">未提交</span></header>',
+    '    <div class="lh-src-cred-form">',
+    '      <label class="lh-src-field" for="lh-ops-cred-room"><span class="lh-src-field-k">房间号</span>',
+    `        <input class="lh-ops-inp lh-ops-inp--cred" id="lh-ops-cred-room" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="${String(ROOM_MAX_DIGITS)}" placeholder="只填数字" data-lh-ops-cred="room" />`,
+    "      </label>",
+    '      <label class="lh-src-field lh-src-field--wide" for="lh-ops-cred-sessdata"><span class="lh-src-field-k">SESSDATA</span>',
+    '        <input class="lh-ops-inp lh-ops-inp--cred" id="lh-ops-cred-sessdata" type="password" autocomplete="off" spellcheck="false" placeholder="留空则不改" data-lh-ops-cred="sessdata" />',
+    "      </label>",
+    `      <button type="button" class="lh-ops-btn lh-ops-btn--primary lh-src-cred-btn" data-lh-ops-act="${CRED_SEND_ACTION}">写入本机配置</button>`,
+    "    </div>",
+    '    <details class="lh-src-more"><summary>写入规则与生效步骤</summary><div class="lh-src-more-body">',
+    "      <p><b>空着的那一格不改这一项</b>；按下后两格立即清空——值不回显、不进日志，回执只念键名与三态。</p>",
+    "      <p><b>没有单独的「主播身份码」那一格</b>：上面那格 SESSDATA 写的就是 <b>secrets.codes.*</b>（enhancer 拿它当登录态，2026-12-27 现网实测空值走匿名照常收流）；官方通道要的身份码真值仍在这同一格里，所以再画一格会把一处落点写成两处（DEC-95 §2.2 反对的那件事，DEC-100 点名这一格两职）。</p>",
+    "      <p>凭据写进的是<b>本机文件</b>，但要看到弹幕还差三步：① 把上面「当前通道」切到<b>非官方增强 enhancer</b>；② 同时打开<b>允许非官方连接</b>与<b>已确认存续与合规风险</b>（两枚缺一不连，REQ-19）；③ 房间号得是你自己直播间的房号，或你手上有的房号。</p>",
+    "      <p>凭据走<b>另一条写通道</b>（secrets.set），会真写本机文件；与上面四项热改（config.apply 不写盘）是两回事。</p>",
+    "    </div></details>",
   ].join("\n");
 }
 
@@ -757,64 +891,90 @@ function credIssuesText(issues: readonly { path: string; message: string }[] | u
  * 念的是**键名**与**三态**：`idRef` / `sessdataRef` 由网关生效配置给出，页面上要能核对「写去哪条」。
  */
 export function renderCredRead(view: SecretsView | null, notice: string): string {
-  const rows: (readonly [string, string])[] = [];
+  const meta: (readonly [string, string])[] = [];
+  let roomHtml = EMPTY_VALUE_PLACEHOLDER;
+  let sessHtml = EMPTY_VALUE_PLACEHOLDER;
+  let roomKey = "键名 —";
+  let sessKey = "键名 —";
   if (view === null) {
-    rows.push(
-      linkRow(
-        "回执",
-        `${EMPTY_VALUE_PLACEHOLDER}（还没收到 secrets.state：网关在握手与每次写入后单播这一帧；本页仍会把值写出去）`,
-      ),
-    );
-    rows.push(linkRow("房间号", EMPTY_VALUE_PLACEHOLDER));
-    rows.push(linkRow("SESSDATA", EMPTY_VALUE_PLACEHOLDER));
+    meta.push([
+      "回执",
+      `${EMPTY_VALUE_PLACEHOLDER}（还没收到 secrets.state：网关在握手与每次写入后单播这一帧；本页仍会把值写出去）`,
+    ]);
   } else {
-    rows.push(
-      linkRow(
-        "回执",
-        `secrets.state 单播 · 本机收到于 ${view.receivedTs === 0 ? EMPTY_VALUE_PLACEHOLDER : clockSecondsText(view.receivedTs)}`,
-      ),
-    );
-    rows.push(
-      linkRow(
-        "房间号键名",
-        view.idRef === ""
-          ? "回执没给 idRef（写去哪条无从核对）"
-          : `<b>${escapeOpsText(`secrets.rooms.${view.idRef}`)}</b>（引用名由网关生效配置给出，界面不填）`,
-      ),
-    );
-    rows.push(
-      linkRow(
-        "SESSDATA 键名",
-        view.sessdataRef === ""
-          ? "回执没给 codeRef（落点固定为 secrets.credentials.&lt;room.codeRef&gt;.sessdata）"
-          : `<b>${escapeOpsText(`secrets.credentials.${view.sessdataRef}.sessdata`)}</b>`,
-      ),
-    );
-    rows.push(linkRow("房间号", credStateHtml(view.room)));
-    rows.push(linkRow("SESSDATA", credStateHtml(view.sessdata)));
-    rows.push(
-      linkRow(
-        "生效",
-        view.reloadRequired
-          ? "<b>本次进程尚未用上这枚新值</b>：无 SIGHUP，要重启网关（DEC-95 §2.4）"
-          : "本进程已装载这枚值（无需重启）",
-      ),
-    );
+    meta.push([
+      "回执",
+      `secrets.state · 本机收到于 ${view.receivedTs === 0 ? EMPTY_VALUE_PLACEHOLDER : clockSecondsText(view.receivedTs)}`,
+    ]);
+    roomHtml = credStateHtml(view.room);
+    sessHtml = credStateHtml(view.sessdata);
+    roomKey =
+      view.idRef === ""
+        ? "回执没给 idRef"
+        : `<b>${escapeOpsText(`secrets.rooms.${view.idRef}`)}</b>`;
+    sessKey =
+      view.sessdataRef === ""
+        ? "回执没给 codeRef · secrets.codes.&lt;room.codeRef&gt;"
+        : `<b>${escapeOpsText(`secrets.codes.${view.sessdataRef}`)}</b>`;
+    meta.push([
+      "生效",
+      view.reloadRequired
+        ? "<b>本次进程尚未用上这枚新值</b>：无 SIGHUP，要重启网关（DEC-95 §2.4）"
+        : "本进程已装载这枚值（无需重启）",
+    ]);
     if (view.reasonCode !== undefined) {
       const label = credReasonLabel(view.reasonCode);
       const detail = credIssuesText(view.issues);
-      rows.push(
-        linkRow(
-          "上次写入",
-          `被拒：<b>${escapeOpsText(view.reasonCode)}</b>${label === "" ? "" : `（${escapeOpsText(label)}）`}${
-            detail === "" ? "" : `（字段级：${escapeOpsText(detail)}）`
-          }`,
-        ),
-      );
+      meta.push([
+        "上次写入",
+        `被拒：<b>${escapeOpsText(view.reasonCode)}</b>${label === "" ? "" : `（${escapeOpsText(label)}）`}${
+          detail === "" ? "" : `（字段级：${escapeOpsText(detail)}）`
+        }`,
+      ]);
     }
   }
-  if (notice !== "") rows.push(linkRow("操作结果", escapeOpsText(notice)));
-  return readBlock(rows);
+  if (notice !== "") meta.push(["操作结果", escapeOpsText(notice)]);
+  const roomTip =
+    view === null
+      ? ""
+      : view.idRef === ""
+        ? "回执没给 idRef，写去哪条无从核对"
+        : "引用名由网关生效配置给出，界面不填";
+  const sessTip =
+    view === null
+      ? ""
+      : view.sessdataRef === ""
+        ? "落点是 secrets.codes.<生效配置里的 room.codeRef>，回执没给引用名"
+        : "这一格现盘装 SESSDATA；契约语义是主播身份码";
+  const tiles =
+    '<div class="lh-src-tiles">' +
+    `<div class="lh-src-tile" title="${escapeOpsText(roomTip)}"><em>房间号</em><span class="lh-src-tile-v">${roomHtml}</span><small>${roomKey}</small></div>` +
+    `<div class="lh-src-tile" title="${escapeOpsText(sessTip)}"><em>SESSDATA</em><span class="lh-src-tile-v">${sessHtml}</span><small>${sessKey}</small></div>` +
+    "</div>";
+  const rows =
+    '<dl class="lh-src-meta">' +
+    meta.map(([k, v]) => `<dt>${escapeOpsText(k)}</dt><dd>${v}</dd>`).join("") +
+    "</dl>";
+  const short = (state: string): string => {
+    if (state === "missing") return "未填";
+    if (state === "placeholder") return "占位";
+    if (state.startsWith("set(")) return "已写入";
+    return "—";
+  };
+  const summary =
+    view === null
+      ? '<p class="lh-src-line">还没收到凭据回执</p>'
+      : `<p class="lh-src-line">房间号 <b>${short(view.room)}</b> · SESSDATA <b>${short(view.sessdata)}</b></p>`;
+  const noticeHtml =
+    notice === "" ? "" : `<p class="lh-src-cred-notice">${escapeOpsText(notice)}</p>`;
+  return (
+    noticeHtml +
+    summary +
+    '<details class="lh-src-more lh-src-cred-more"><summary>回执详情</summary>' +
+    tiles +
+    rows +
+    "</details>"
+  );
 }
 
 /* ------------------------------------------------------------------ *
@@ -973,7 +1133,12 @@ export function credCheckRows(
   return [c1, c2, c3, c4, c5];
 }
 
-/** 五道自检（只读）：一行一道，念「满足 / 不满足 / 未接入」+ 现读判据 */
+/**
+ * 五道自检（只读）：一行汇总 + 只展开「不满足」，其余五道全表收进折叠区。
+ *
+ * 默认视图只留「缺项：…」与当前要动手的那几道；五道结论、态色胶囊与依据仍在 DOM 内
+ * （折叠区里一行一道），不靠颜色单独传意，也不省掉任何一条现读依据。
+ */
 export function renderCredCheckRead(rows: readonly CredCheckRow[]): string {
   const bad = rows.filter((row) => row.tone === "bad").map((row) => row.id);
   const none = rows.filter((row) => row.tone === "none").map((row) => row.id);
@@ -981,13 +1146,29 @@ export function renderCredCheckRead(rows: readonly CredCheckRow[]): string {
     bad.length === 0 && none.length === 0
       ? "五道都满足——这条链在本机层看不到缺项"
       : `缺项：${[...bad.map((id) => `${id}（不满足）`), ...none.map((id) => `${id}（未接入）`)].join("、")}`;
-  return readBlock([
-    linkRow("还缺哪道", escapeOpsText(head)),
-    ...rows.map((row) =>
-      linkRow(
-        row.id,
-        `<b class="lh-ops-check--${row.tone}">${escapeOpsText(VERDICT_TEXTS[row.tone])}</b> ${escapeOpsText(row.title)}：${escapeOpsText(row.detail)}`,
-      ),
-    ),
-  ]);
+  const items = rows
+    .filter((row) => row.tone === "bad")
+    .map(
+      (row) =>
+        `<li class="lh-src-check" title="${escapeOpsText(row.detail)}">` +
+        `<span class="lh-src-check-id">${escapeOpsText(row.id)}</span>` +
+        `<div class="lh-src-check-body"><b class="lh-src-check-title">${escapeOpsText(row.title)}</b>` +
+        `<p class="lh-src-check-detail">${escapeOpsText(row.detail)}</p></div>` +
+        `<b class="lh-ops-check--${row.tone}">${escapeOpsText(VERDICT_TEXTS[row.tone])}</b>` +
+        "</li>",
+    )
+    .join("");
+  const details = rows
+    .map(
+      (row) =>
+        `<li><span class="lh-src-check-id">${escapeOpsText(row.id)}</span>` +
+        `<b class="lh-src-check-title">${escapeOpsText(row.title)}</b>` +
+        `<b class="lh-ops-check--${row.tone}">${escapeOpsText(VERDICT_TEXTS[row.tone])}</b>` +
+        `<span class="lh-src-check-reason">${escapeOpsText(row.detail)}</span></li>`,
+    )
+    .join("");
+  const more =
+    '<details class="lh-src-more lh-src-check-more"><summary>全部判据</summary>' +
+    `<ul class="lh-src-check-reasons">${details}</ul></details>`;
+  return `<p class="lh-src-check-head">${escapeOpsText(head)}</p>${items === "" ? "" : `<ul class="lh-src-checks">${items}</ul>`}${more}`;
 }

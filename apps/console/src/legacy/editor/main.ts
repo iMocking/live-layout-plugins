@@ -138,6 +138,7 @@ const BG_LABELS: Readonly<Record<ThemeBackgroundKind, string>> = {
   plain: "纯色",
   gradient: "渐变",
   image: "图片",
+  none: "透明",
 };
 const REGION_LABELS: Readonly<Record<ThemeRegionKey, string>> = {
   banner: "欢迎横幅",
@@ -1046,7 +1047,7 @@ export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
         ).join("");
         html =
           poolStrip() +
-          '<div class="group-label"><h3>底景</h3><span>整屏底景类型（cyber 主视窗镂空处不画底景）</span></div>' +
+          '<div class="group-label"><h3>底景</h3><span>整屏底景类型（cyber 主视窗镂空处不画底景；「透明」档整层不画，只留边框描线与槽位面板）</span></div>' +
           '<div class="row" data-path="background.kind">' +
           '<div class="row-head"><span class="row-name"><i class="mdot" aria-hidden="true"></i>背景类型</span><code class="row-path">background.kind</code></div>' +
           `<div class="row-ctl"><div class="seg" role="group" aria-label="背景类型">${kinds}</div></div>` +
@@ -1293,6 +1294,14 @@ export function mountEditor(options: EditorMountOptions = {}): EditorHandle {
       showNotice(
         "info",
         "已切到图片档但还没选背景图：预览按底色回落（--lh-theme-bg-image: none），选择文件后生效",
+      );
+    }
+    if (kind === "none") {
+      showNotice(
+        "info",
+        hadImage
+          ? "已切到透明档：整屏底景不画，已上传的背景图保留但不再绘制（切回图片档即复用）"
+          : "已切到透明档：整屏底景不画，只留边框描线与槽位面板；面板发灰时到「透明度」组调 alpha.*",
       );
     }
   }

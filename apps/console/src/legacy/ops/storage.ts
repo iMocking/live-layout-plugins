@@ -86,11 +86,14 @@ function issuesText(issues: readonly { path: string; message: string }[] | undef
 /** 面板主体（工具条 + 读数容器）：挂载时写一次，之后只换读数与按钮文案 */
 export function renderStorageShell(): string {
   return [
-    '<div class="lh-ops-toolbar">',
-    '  <button type="button" class="lh-ops-btn" data-lh-ops-act="storage-toggle">等待状态</button>',
-    '  <span class="lh-ops-lbl">只写本机配置，不热启停数据库</span>',
-    "</div>",
-    '  <div class="lh-ops-read" data-lh-ops="storage-read"></div>',
+    '<section class="lh-src-card">',
+    '  <header class="lh-src-head"><div><h3 class="lh-src-title">落库开关与运行态</h3><p class="lh-src-sub">只写本机配置，不热启停数据库；修改后需重启网关。</p></div></header>',
+    '  <div class="lh-ops-toolbar">',
+    '    <button type="button" class="lh-ops-btn" data-lh-ops-act="storage-toggle">等待状态</button>',
+    '    <span class="lh-ops-lbl">只写本机配置，不热启停数据库</span>',
+    "  </div>",
+    '  <div class="lh-ops-read lh-src-read" data-lh-ops="storage-read"></div>',
+    "</section>",
   ].join("\n");
 }
 

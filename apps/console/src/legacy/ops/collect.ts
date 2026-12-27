@@ -136,8 +136,8 @@ export interface SecretsView {
  * `reasonCode` + 内层 `status{kind,state,sinceTs,lastEventTs}`，DEC-94）。
  *
  * 为什么这份内存态要留它而不是只计数：`config.apply` **没有回执帧也没有广播**
- * （`internal/hub/inbound.go:166-203` 只动计数），而改 `source.active` / `source.seed` 会让
- * 网关重启数据源（`internal/transport/server.go:593`）→ 源发布状态 → 这条广播到达。于是它是
+ * （`internal/hub/inbound.go:176-213` 只动计数），而改 `source.active` / `source.seed` 会让
+ * 网关重启数据源（`internal/transport/server.go:616-623`）→ 源发布状态 → 这条广播到达。于是它是
  * 「通道切换真生效」在本机层唯一看得见的证据；不留，数据源页就只能显示乐观回显。
  */
 export interface LinkStatusView {

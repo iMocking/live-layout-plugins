@@ -142,6 +142,8 @@ const { OPS_RUNDOWN_LIMITS, createRundownModel, renderRundownRows, renderRundown
   rundownMod;
 const { OPS_ANCHORS, dirtyChipPatch, syncDirtyChip } = domMod;
 const { PANEL_ANCHORS, RUNDOWN_SAVE_TYPE, mountOpsPanels } = panelsMod;
+import { SOURCE_KINDS } from "@soforge/live-layout-shared";
+
 const { SOURCE_FIELD_LIST, CRED_FIELD_LIST, renderSourceShell } = sourcesMod;
 
 /* ------------------------------------------------------------------ *
@@ -376,7 +378,12 @@ test("锚点表与壳字面对得上：顶栏两枚 chip、四块挂载点、面
     shell;
   // 函数形制的锚（一枚选择器喂一族控件）要按各自那族展开：srcField 吃热改四枚、
   // credField 吃凭据两枚（DEC-95 卡 A）。漏展开等于漏检——选择器写错时这里不响就没人响。
-  const FUNCTION_ANCHOR_KEYS = { srcField: SOURCE_FIELD_LIST, credField: CRED_FIELD_LIST };
+  // srcTab 吃通道三档（DEC-105 的 tab 条）：与另两族同样必须逐档展开，否则写错 kind 没人响。
+  const FUNCTION_ANCHOR_KEYS = {
+    srcField: SOURCE_FIELD_LIST,
+    credField: CRED_FIELD_LIST,
+    srcTab: SOURCE_KINDS,
+  };
   const anchors = Object.entries(PANEL_ANCHORS).flatMap(([name, sel]) => {
     const keys = FUNCTION_ANCHOR_KEYS[name];
     return keys === undefined
