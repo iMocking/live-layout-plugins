@@ -120,6 +120,27 @@ export interface GatewayServerOptions {
 
 export type StartFailureCode = "bind-rejected" | "port-in-use" | "listen-failed";
 
+/** `reloadConfigFromDisk()` 成功重读时的结果（`changed` 只给契约路径名，不给值 —— REQ-34） */
+export interface ConfigReloadResult {
+  ok: true;
+  changed: string[];
+  restartSource: boolean;
+  /** 收到补发快照的连接数（`session.snapshot`，主题变了再补一条 `theme.state`） */
+  clientsNotified: number;
+  detail: string;
+}
+
+/** 在盘配置不可用时的结果：旧的生效值 / 名单 / 主题 / 底稿全部原样保留 */
+export interface UnavailableReloadResult {
+  ok: false;
+  reasonCode: "invalid";
+  changed: [];
+  restartSource: false;
+  clientsNotified: 0;
+  detail: string;
+  issues: ConfigIssue[];
+}
+
 export type GatewayStartResult =
   | { ok: true; server: GatewayServer }
   | { ok: false; code: StartFailureCode; reason: string; host: string; port: number };
@@ -189,7 +210,8 @@ export async function startGateway(
   options: GatewayServerOptions = {},
 ): Promise<GatewayStartResult> {
   const paths = options.paths ?? gatewayPaths();
-  const bootstrap = options.bootstrap ?? loadBootstrap(paths);
+  // `let` 而非 `const`：`reloadConfigFromDisk()` 会让它跟着在盘文件换值（DEC-108 补充轮）
+  let bootstrap: Bootstrap = options.bootstrap ?? loadBootstrap(paths);
   const now = options.now ?? (() => Date.now());
   const logger = options.logger ?? new GatewayLogger({ now });
 
@@ -380,6 +402,154 @@ export async function startGateway(
   }
 
   /* ---------------- 入站 API（config.apply / action.pin / rundown.save / filter.append） ---------------- */
+
+  /**
+   * `theme.state` 的下行载荷。形制与 `hub.ts` 握手补发那一处一致（`rev` + `theme`，
+   * `config` 只在有值时给），免得同一帧在两条通路上有两种键集合。
+   */
+  function themeStatePayload(): Record<string, unknown> {
+    const payload: Record<string, unknown> = { rev: themeState.rev, theme: themeState.theme };
+    if (themeState.config !== undefined) payload.config = themeState.config;
+    return payload;
+  }
+
+  /**
+   * **从盘重读整份配置并让它生效**——只给 Node 并行开发载体用（DEC-108 补充轮，交付面没有这条通路）。
+   *
+   * 成因：`config.apply` 只改运行期有效值、不写盘（`docs/03` 未落码项），而排障时人手改的是
+   * `config/config.local.yaml`；Go 载体上这一步必须重启进程（`internal/transport/server.go:178`
+   * 只在启动时装载一次，2026-12-27 的「配了房号仍无弹幕」就绕在这条上）。本函数把「重读」做成
+   * 一次**不重启进程**的动作，让改文件→看效果的循环变成秒级。
+   *
+   * 它**不引入新判据**，全部复用现役路径：装载与校验走 `loadBootstrap()`（与启动期同一个函数、
+   * 同一张校验表），名单重读走 `adoptConfigDoc(…, true)` + `loadFilterList()`，重放数据源走
+   * `restartSource()`，重启谓词与 `applyPatch()` 的 `restartSource` 同集合（`source.active` /
+   * `source.seed` / `thresholds.giftCoin`，再加 enhancer 两枚许可位——见 `applyConfig` 的
+   * `enhancerTouched`）。三条不变量：
+   *   1. **失败整份不动**：在盘配置不可用（YAML 坏 / 校验表拒）时旧的 effective、名单、主题、
+   *      底稿一个都不改，只回 `{ ok: false }` + 定位——脏文件不该把在跑的会话带进未定义态；
+   *   2. **`--seed` / `--source` 旗标仍压过盘**：起进程时显式给的调试旗标不被一次文件改动顶掉，
+   *      否则「我明明写了 `--seed 7`」的读数会随保存悄悄变味（这条与启动期 `effectiveFromConfig`
+   *      之后的两次覆盖同序）；
+   *   3. **不回显正文**（REQ-34 / REQ-21）：`changed` 只给契约路径名，`detail` 只给装载说明，
+   *      名单条数与昵称、`secrets` 真值都不进返回值与日志。
+   *
+   * 已知不覆盖的面（按现状登记，不做 silently）：`transport.*` 改端口 / 绑定要重启进程才生效
+   * （监听套接字已建），`persist.*` 同理；这两条在 Go 侧也是重启才生效。
+   */
+  async function reloadConfigFromDisk(
+    reason = "file",
+  ): Promise<ConfigReloadResult | UnavailableReloadResult> {
+    const boot = loadBootstrap(paths);
+    if (!boot.config) {
+      // 与 applyConfig 的 filter.reload 腿同形制：装载失败整帧拒，旧生效值原样留着
+      logger.warn("config", "配置重读被拒绝：在盘配置不可用", {
+        state: boot.state,
+        fields: boot.issues.map((i) => i.path).join(","),
+      });
+      return {
+        ok: false,
+        reasonCode: "invalid",
+        changed: [],
+        restartSource: false,
+        clientsNotified: 0,
+        detail: boot.message,
+        issues: boot.issues,
+      };
+    }
+
+    const next = effectiveFromConfig(boot.config);
+    if (options.seed !== undefined) next.seed = options.seed;
+    if (options.source !== undefined) next.active = options.source;
+
+    const changed: string[] = [];
+    const diff = (path: string, before: unknown, after: unknown): void => {
+      if (before !== after) changed.push(path);
+    };
+    diff("source.active", effective.active, next.active);
+    diff("source.seed", effective.seed, next.seed);
+    diff("thresholds.giftCoin", effective.giftCoin, next.giftCoin);
+    diff("audio.volume", effective.volume, next.volume);
+    diff("audio.enabled", effective.audioEnabled, next.audioEnabled);
+    diff("feed.maxItems", effective.maxItems, next.maxItems);
+    diff("feed.opsBuffer", effective.opsBuffer, next.opsBuffer);
+    diff("source.enhancer.enabled", effective.enhancer.enabled, next.enhancer.enabled);
+    diff("source.enhancer.ackRisk", effective.enhancer.ackRisk, next.enhancer.ackRisk);
+    diff("filter.rules", effective.filterRules, next.filterRules);
+    // 主题只比归一化后的投影：`theme` 段没动时不该把 rev 推前（rev 是界面上的「换过一次主题」计数）
+    const themeChanged =
+      JSON.stringify(boot.config.theme ?? null) !== JSON.stringify(configDoc?.theme ?? null);
+
+    if (changed.length === 0 && !themeChanged) {
+      // 自己写盘也会触发文件监视，这条臂保证「自己写的」不会变成一次可见的重载
+      logger.debug("config", "配置重读无差异", { reason });
+      return {
+        ok: true,
+        changed: [],
+        restartSource: false,
+        clientsNotified: 0,
+        detail: "在盘配置与生效值一致，未改动",
+      };
+    }
+
+    const previous = effective;
+    const wasEnhancerChannel = registry.kind === "enhancer";
+    bootstrap = boot; // `/status.bootstrap` 与源上下文里的 roomRef / codeRef 随这次重读换值
+    effective = next;
+    adoptConfigDoc(boot.config as unknown as Record<string, unknown>, true);
+    registry.setGiftCoin(effective.giftCoin);
+    registry.setEnhancer(effective.enhancer.enabled);
+    if (themeChanged) {
+      themeState = {
+        rev: themeState.rev + 1,
+        theme: resolveTheme(boot.config.theme),
+        config: boot.config.theme ? toThemeConfig(boot.config.theme) : { ...DEFAULT_THEME_CONFIG },
+      };
+    }
+
+    const restart =
+      changed.includes("source.active") ||
+      changed.includes("source.seed") ||
+      changed.includes("thresholds.giftCoin") ||
+      (wasEnhancerChannel &&
+        (previous.enhancer.enabled !== effective.enhancer.enabled ||
+          previous.enhancer.ackRisk !== effective.enhancer.ackRisk));
+    if (restart) await restartSource(`配置盘重读（${reason}）`);
+
+    // 补发快照：ops 页的「权威对齐」档位认的就是下一次 `session.snapshot`（DEC-94），
+    // 不补发则界面要等客户端重连才对齐——那正是热更调试最费时间的部分。
+    let notified = 0;
+    for (const { hubClient } of clients.values()) {
+      if (hubClient.closed) continue;
+      const snapshotSeq = hubClient.seq + 1;
+      hub.sendDirect(
+        hubClient,
+        "session.snapshot",
+        hub.snapshotPayloadFor(hubClient.id, snapshotSeq),
+        snapshotSeq,
+      );
+      if (themeChanged) {
+        hub.sendDirect(hubClient, "theme.state", themeStatePayload(), hubClient.seq + 1);
+      }
+      notified += 1;
+    }
+
+    logger.info("config", "配置已从盘重读并生效", {
+      fields: changed.join(","),
+      themeRev: themeState.rev,
+      restartSource: restart,
+      clientsNotified: notified,
+      active: effective.active,
+      filterRules: filter.terms.length,
+    });
+    return {
+      ok: true,
+      changed,
+      restartSource: restart,
+      clientsNotified: notified,
+      detail: changed.length > 0 ? changed.join(",") : "仅主题段变化",
+    };
+  }
 
   const inboundApi: InboundApi = {
     async applyConfig(patch: GatewayConfigPatch) {
@@ -1081,6 +1251,7 @@ export async function startGateway(
     connections: () => clients.size,
     beat,
     restartSource: (reason: string) => restartSource(reason),
+    reloadConfigFromDisk: (reason?: string) => reloadConfigFromDisk(reason ?? "file"),
     inbound: (clientId: number, raw: string) => hub.handleInbound(clientId, raw, inboundApi),
     close: async () => {
       if (closed) return;
@@ -1124,6 +1295,8 @@ export interface GatewayServer {
   /** 手动推一次心跳（测试不挂计时器也能验证超时逻辑） */
   beat(): void;
   restartSource(reason: string): Promise<void>;
+  /** 开发载体的配置热通路（DEC-108 补充轮）：从盘重读并生效，失败整份不动 */
+  reloadConfigFromDisk(reason?: string): Promise<ConfigReloadResult | UnavailableReloadResult>;
   inbound(clientId: number, raw: string): Promise<InboundOutcome>;
   close(): Promise<void>;
 }

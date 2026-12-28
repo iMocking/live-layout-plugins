@@ -11,6 +11,7 @@
  */
 import { ENVELOPE_VERSION, METRIC_KEYS, SLOT_NAMES } from "@soforge/live-layout-shared/server";
 import { loadBootstrap, redactedStatus } from "./bootstrap.js";
+import { watchConfigFiles } from "./config-watch.js";
 import { gatewayPaths } from "./paths.js";
 import { LOG_EXPORT_PATH, startGateway, type GatewayServer } from "./server.js";
 
@@ -23,6 +24,8 @@ export interface ServeFlags {
   source?: "stub" | "open" | "enhancer";
   paceScale?: number;
   json: boolean;
+  /** 开发载体专用：改 `config/*.yaml` 不重启进程就生效（DEC-108 补充轮） */
+  reloadConfig: boolean;
 }
 
 function parseNumber(value: string | undefined): number | undefined {
@@ -49,6 +52,7 @@ export function parseServeFlags(argv: string[]): ServeFlags {
     })(),
     paceScale: parseNumber(after(argv, "--pace")),
     json: argv.includes("--json"),
+    reloadConfig: argv.includes("--reload-config"),
   };
 }
 
@@ -129,11 +133,51 @@ export async function runServe(argv: string[] = process.argv.slice(2)): Promise<
     for (const line of serveBanner(server)) process.stdout.write(`${line}\n`);
   }
 
+  /**
+   * 配置热通路（`--reload-config`，开发载体专用）：改 `config/*.yaml` 后走
+   * `server.reloadConfigFromDisk()` —— 进程不退、WS 连接不断、事件缓冲不清空，
+   * 只把生效值 / 名单 / 主题换成盘上的版本，并给在连客户端补发快照。
+   * 交付面没有这个旗标（Go 侧仍是「改文件要重启」），差异按 DEC-108 登记。
+   */
+  let stopConfigWatch: (() => void) | null = null;
+  if (flags.reloadConfig) {
+    stopConfigWatch = watchConfigFiles(
+      paths.configDir,
+      () => {
+        void server
+          .reloadConfigFromDisk("file-watch")
+          .then((outcome) => {
+            if (!outcome.ok) {
+              process.stdout.write(
+                `config │ 重读被拒绝（${outcome.reasonCode}）：${outcome.detail}\n`,
+              );
+              return;
+            }
+            if (outcome.changed.length === 0) return; // 自己写盘也会触发，无差异时保持安静
+            process.stdout.write(
+              `config │ 已热改：${outcome.changed.join(", ")}${
+                outcome.restartSource ? " · 数据源已重放" : ""
+              } · ${outcome.clientsNotified} 条连接已补发快照\n`,
+            );
+          })
+          .catch((error: unknown) => {
+            // reloadConfigFromDisk 内部不抛；走到这里说明是我自己的 bug，也不能带走进程
+            process.stdout.write(`config │ 重读异常（已忽略）：${(error as Error).message}\n`);
+          });
+      },
+      {},
+    );
+    process.stdout.write(
+      `  config: 已监视 ${paths.configDir}（改 config.yaml / config.local.yaml 立即生效，不重启进程）\n`,
+    );
+  }
+
   await new Promise<void>((resolveDone) => {
     let finishing = false;
     const finish = (): void => {
       if (finishing) return;
       finishing = true;
+      stopConfigWatch?.();
       void server.close().then(() => resolveDone());
     };
     process.on("SIGINT", finish);
