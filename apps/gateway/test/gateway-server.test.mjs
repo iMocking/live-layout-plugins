@@ -627,14 +627,18 @@ test("脏补丁：越界值、未知键、坏 filter 形状都只被拒绝，配
 });
 
 /**
- * REQ-46 / AC-A-53 —— 越界名单路径在**真通路**上也被拒（不是只在单元层成立）。
+ * REQ-46 / AC-A-53 —— 历史登记（**本节的两条形制都随 DEC-85 退役**，留下只说明判据来历）：
+ * 退役前名单是一个路径输入，越界路径要在**真通路**上也被拒（不是只在单元层成立）——
+ * 当时的生产调用点写的是 `applyPatch(effective, patch)`，没传 `configDir`，所以热改侧走的是
+ * 限域函数的**词法退化口径**（含 `..` 段一律拒、绝对路径无从判定落点也拒）；realpath 那一层
+ * 由装载侧 `loadFilterList(…, { configDir })` 兜住。`..` 开头**过得了契约声明**
+ * （`PATH_PATTERN` 的字符类含 `.` 与 `/`），只有落点层拦得住；Windows 盘符与反斜杠形式则由
+ * 形状层先拦下。
  *
- * 生产调用点 `apps/gateway/src/server.ts:297` 是 `applyPatch(effective, patch)`，没传
- * `configDir`，所以热改侧走的是限域函数的**词法退化口径**（含 `..` 段一律拒、绝对路径无从
- * 判定落点也拒）；realpath 那一层由装载侧 `loadFilterList(…, { configDir })` 兜住。
- * 两条形制在这里各测一次：`..` 开头**过得了契约声明**（`PATH_PATTERN` 的字符类含 `.` 与 `/`），
- * 只有新加的落点层拦得住；Windows 盘符与反斜杠形式则由形状层先拦下（本用例一并记下，
- * 免得读表的人以为三条反例走的是同一条代码路）。
+ * 现役形制：名单正文内联进 `config/config.local.yaml` 的 `filter.rules`，读取路径这个输入面
+ * 不存在了；`applyPatch` 与 `validatePatch` 仍收 `configDir` 形参，但它**不参与任何判定**，
+ * 保留只为与 Go `runtimecfg.ValidatePatch` 的调用面对齐（见
+ * `apps/gateway/src/domain/config/runtime-config.ts` 里那两句注释）。
  */
 /**
  * 名单热改面（DEC-85 内联形制 / DEC-108 两侧同改）
@@ -1026,7 +1030,7 @@ test("横幅的 ws 行只有一个 /ws 尾段，且与 /status、`/` 索引页�
  * `config.apply` 帧级拒 + 计数进 `/status`**，不在握手/升级阶段打死连接（那条被驳回，
  * 因为它会连带改动 REQ-23 的三档视图与 `MAX_UNDECLARED_CONNECTIONS` 预算语义）。
  *
- * 白名单成员一律从 `loopback.ts` 的符号取，测试里不抄字面量 —— 抄了就意味着这条用例
+ * 白名单成员一律从 `domain/policy/loopback.ts` 的符号取，测试里不抄字面量 —— 抄了就意味着这条用例
  * 会在名单增员时假红，而真正该红的是行为。
  * ------------------------------------------------------------------ */
 
@@ -1087,7 +1091,7 @@ test("跨源 Origin 的 config.apply 被帧级拒：计数进 /status、配置�
   assert.equal(rejected.hub.counters.configRejected, 0, "来源拒串进了形状拒的计数");
   assert.equal(rejected.hub.lastError.code, "config-origin");
   // 这条锁的是「**被拒的来源可达状态端点**」（外显形制），不是「原文必须逐字进状态」：
-  // 该值出 `hub.ts` 前已过 `scrubText`，只是这枚 Origin 不含敏感形态、清洗后原样保留。
+  // 该值出 `application/session/hub.ts` 前已过 `scrubText`，只是这枚 Origin 不含敏感形态、清洗后原样保留。
   // 将来若要给它加掩码（例如统一只留 host），改这一条断言即可，别把它当成不可动的契约。
   assert.equal(rejected.hub.lastError.detail, FOREIGN);
   // 帧级 ≠ 策略违规：连接留着、还在收帧，视图占用也没被记成本机视图

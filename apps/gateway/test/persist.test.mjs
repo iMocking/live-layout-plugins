@@ -1,5 +1,5 @@
 /**
- * DEC-51 第一棒 —— 网关的**第一条写盘通道**（apps/gateway/src/persist.ts）
+ * DEC-51 第一棒 —— 网关的**第一条写盘通道**（apps/gateway/src/infrastructure/persistence/persist.ts，DEC-109 前在 src 根）
  *
  * 改前 `apps/gateway/src` 里 `writeFile` 命中 0：网关只读盘。本棒把当日计划与不上屏名单
  * 接上磁盘，于是 T-2b.2 定的四条纪律第一次有了被测对象，本文件逐条锁死：

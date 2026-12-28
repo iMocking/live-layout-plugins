@@ -26,8 +26,6 @@ import {
   type OverlayConfig,
   type SourceKind,
 } from "@soforge/live-layout-shared/server";
-import { readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 export interface FilterPatch {
   /**
@@ -347,7 +345,7 @@ export { SOURCE_KINDS };
 
 /**
  * 单条规则的正文上限（**唯一来源**）：装载侧把超长的行记为 `parseErrors` 并跳过，
- * `filter.append` 的入站闸门读同一个数（`persist.ts` 的 `PERSIST_LIMITS`）——
+ * `filter.append` 的入站闸门读同一个数（`infrastructure/persistence/persist.ts` 的 `PERSIST_LIMITS`）——
  * 两处各写一份会让「写得进去但装载时被静默丢掉」这种半死状态成为可能（DEC-51）。
  */
 export const FILTER_RULE_MAX_CHARS = 120;

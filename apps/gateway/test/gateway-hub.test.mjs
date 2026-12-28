@@ -26,7 +26,7 @@ import {
 
 const NOW = 2_000_000;
 const effective = effectiveFromConfig(undefined, "config/filter.local.txt");
-/** 假 Hub 用的「实际监听」端口/主机：来源名单按这两个值算，与 server.ts 同一装配函数 */
+/** 假 Hub 用的「实际监听」端口/主机：来源名单按这两个值算，与装配层同一取值函数 */
 const HUB_PORT = 5310;
 const HUB_HOST = "127.0.0.1";
 
@@ -48,7 +48,7 @@ function fakeHub({ unwired = false } = {}) {
       reasonCode: "stub-link-up",
     }),
     getSourceMetrics: () => ({ likeTotal: 7 }),
-    // 与 server.ts 注入的是**同一个装配函数**：判定面与 /status 外显面同源，测试不自己拼名单
+    // 与 `interfaces/gateway/gateway.ts` 注入的是**同一个来源函数**：判定面与 /status 外显面同源
     getConfigOrigins: () => configWriteOrigins(HUB_PORT, HUB_HOST),
   };
   if (unwired) delete options.getConfigOrigins;

@@ -9,7 +9,7 @@
  * 覆盖 docs/03 T-0.4 验收方法里此前**没有任何测试覆盖**的一条：
  *   「删除真实配置后网关返回『未配置』状态而非退出」（AC-A-03 / AC-A-32 同源）。
  *
- * 这里守的是 apps/gateway/src/bootstrap.ts 写在文件头的**文档化不变量**：
+ * 这里守的是 apps/gateway/src/infrastructure/config/bootstrap.ts 写在文件头的**文档化不变量**：
  *   任何 IO 失败（缺文件 / 不可读 / YAML 畸形 / 字段非法）都被吸收成状态对象，
  *   **不抛异常、不调用 process.exit**，因为状态端点与 WS 服务要复用返回值。
  * 所以每个用例都做两件同样的事：
@@ -33,7 +33,7 @@ import {
   isPlaceholderValue,
 } from "@soforge/live-layout-shared/server";
 import { gatewayPaths, loadBootstrap, redactedStatus } from "../../../dist/gateway-node/index.js";
-import { readYamlFile } from "../../../dist/gateway-node/paths.js";
+import { readYamlFile } from "../../../dist/gateway-node/infrastructure/config/paths.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GATEWAY_ROOT = resolve(HERE, "..");
@@ -239,8 +239,8 @@ test("本机覆盖 YAML 语法错误：invalid，并指名本机覆盖那一侧"
  * `yaml` 包的 `prettifyError`（node_modules/yaml/dist/errors.js:22-57）会把**出错那行的原文**
  * 连同 `^` 指示符拼进 `error.message`，指针落在行首时还要多带上一行；而本机凭据与内联名单
  * 就住在同一份 `config.local.yaml` 里（DEC-85 / DEC-95 / DEC-100）。于是运维手滑敲一个 tab
- * 缩进，房间号那行就跟着 `Bootstrap.message` 进 `/status`（server.ts 的 config 块）——
- * 退役前的名单是独立 `.txt`，这条泄漏面还不存在，DEC-85 内联之后它才成为问题。
+ * 缩进，房间号那行就跟着 `Bootstrap.message` 进 `/status` 的 config 块
+ * （`interfaces/http/http-face.ts`）——退役前的名单是独立 `.txt`，这条泄漏面还不存在，DEC-85 内联之后它才成为问题。
  * Go 侧 `yaml.v3` 的文案本来只有 `yaml: line N: …`，不带源码摘录，两侧按同一形制对齐。
  */
 test("本机覆盖的 YAML 语法错误只给码与行列，不回显出错行原文（secrets 同文件）", () => {

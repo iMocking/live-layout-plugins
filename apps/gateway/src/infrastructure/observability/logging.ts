@@ -9,7 +9,7 @@
  * 否则「日志不落密钥」会变成「日志在内存里落密钥」。
  * 不接任何远端上报（DEC-26：不做 analytics、不做崩溃上报）。
  */
-import { redactRecord, findLeaks, type LeakHit } from "./redact.js";
+import { redactRecord, findLeaks, type LeakHit } from "../../domain/support/redact.js";
 import { DEFAULT_GIFT_COIN } from "@soforge/live-layout-shared/server";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";

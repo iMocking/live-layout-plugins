@@ -293,7 +293,7 @@ test("浏览器产物里没有仓库扫描规则表 / 配置校验器 / 密钥�
  *
  * 补的正是上面那条禁集判据读不到的那一维：它按**具名 token** 扫产物，形制值一句都咬不住——往
  * `dist/live` 注一枚七位数字或一串 32 字符的随机串，本文件其余判据全绿、`node scripts/lint.mjs`
- * 10 条检查也全过。成因不在 lint 的谓词，而在扫描面：`scripts/lib/repo.mjs` 的 `isBuildOutput`
+ * 全量检查也全过（条数随批次变，汇总行由脚本自数）。成因不在 lint 的谓词，而在扫描面：`scripts/lib/repo.mjs` 的 `isBuildOutput`
  * 把 `dist/` 整片排除在规则面外（那是防「规则扫到自己被内联进产物」的自污染，不是给产物开的口子），
  * 于是即便 `room-id-literal` / `secret-shaped-literal` 声明了 `dist` 档，仓库级 lint 也跑不到产物；
  * `high-entropy-token` 连 `dist` 档都没声明。而 docs/04 的 AC-A-01 方法行写的是「对全仓（含

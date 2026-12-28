@@ -10,10 +10,11 @@
  * 拒绝非环回绑定发生在 `listen()` 之前（DEC-18 / AC-A-23）。
  */
 import { ENVELOPE_VERSION, METRIC_KEYS, SLOT_NAMES } from "@soforge/live-layout-shared/server";
-import { loadBootstrap, redactedStatus } from "./bootstrap.js";
-import { watchConfigFiles } from "./config-watch.js";
-import { gatewayPaths } from "./paths.js";
-import { LOG_EXPORT_PATH, startGateway, type GatewayServer } from "./server.js";
+import { loadBootstrap, redactedStatus } from "./infrastructure/config/bootstrap.js";
+import { watchConfigFiles } from "./infrastructure/config/config-watch.js";
+import { gatewayPaths } from "./infrastructure/config/paths.js";
+import { LOG_EXPORT_PATH } from "./interfaces/http/routes.js";
+import { startGateway, type GatewayServer } from "./interfaces/gateway/gateway.js";
 
 export interface ServeFlags {
   host?: string;
@@ -82,7 +83,7 @@ export function runStatusCli(argv: string[] = process.argv.slice(2)): number {
 /**
  * 启动横幅的文本行。抽成纯函数是为了让测试能拿**真** handle 对它下断言（起进程要占端口）。
  *
- * ws 那一格只能直接取 `server.bound.wsUrl`：`server.ts` 给的 `bound.wsUrl` **已含** `WS_PATH`，
+ * ws 那一格只能直接取 `server.bound.wsUrl`：装配层给的 `bound.wsUrl` **已含** `WS_PATH`，
  * 这里再拼一次就成了 `ws://127.0.0.1:5310/ws/ws` —— 用户照横幅抄地址填浏览器源必然连不上。
  * 同一份地址在本进程里另有两处出口（`/status` 的 `bind.wsUrl` 不带路径、`/` 索引页那行带路径），
  * 拼法差异由 `test/gateway-server.test.mjs` 的同源断言锁着。

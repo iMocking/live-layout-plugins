@@ -20,7 +20,7 @@ import {
   type RoomResolution,
   type SecretsDocument,
 } from "@soforge/live-layout-shared/server";
-import { deepMerge } from "./runtime-config.js";
+import { deepMerge } from "../../domain/config/runtime-config.js";
 import { gatewayPaths, readYamlFile, type GatewayPaths } from "./paths.js";
 
 export type BootstrapState =

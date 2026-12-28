@@ -24,6 +24,7 @@ import {
   readText,
 } from "./lib/repo.mjs";
 import { scanRepo } from "./lib/scan.mjs";
+import { gatewayLayerFindings, gatewayMapFindings } from "./lib/gateway-layers.mjs";
 
 const MAX_EXAMPLES = 6;
 
@@ -51,6 +52,8 @@ function printFindings(lines, ruleId, findings) {
 function main() {
   const lines = [];
   let failed = 0;
+  /** 检查条数**自己数**（规则表 + 本文件里手写的几块），不写死常量——写死的数会随批次过期 */
+  let checks = SCAN_RULES.length;
   const { findings, scanned, excluded, skippedLocal } = scanRepo();
 
   lines.push("仓库扫描 scripts/lint.mjs");
@@ -80,6 +83,7 @@ function main() {
   }
 
   const colorHits = colorFindings();
+  checks += 1;
   if (colorHits.length === 0) {
     lines.push(
       `  [PASS] color-single-source — 色值字面量只出现在 ${COLOR_LITERAL_ALLOW.join(" 与 ")}（REQ-4）`,
@@ -93,10 +97,64 @@ function main() {
     );
   }
 
+  /*
+   * Node 并行开发载体的分层闸门（DEC-109）。规则与「刻意没管的面」写在 scripts/lib/
+   * gateway-layers.mjs 的文件头——那里也写明了为什么允许 application 直接引
+   * infrastructure 的门面（载体不为此引 port 抽象）。
+   */
+  const layers = gatewayLayerFindings();
+  checks += 1;
+  if (layers.failures.length === 0) {
+    lines.push(
+      `  [PASS] gateway-ddd-layers — 网关四层目录形制、依赖方向、内层无 IO、无循环（${layers.files} 件、${layers.edges} 条本地依赖边）`,
+    );
+  } else {
+    failed += 1;
+    lines.push(`  [FAIL] gateway-ddd-layers — 分层违规 ${layers.failures.length} 处（DEC-109）`);
+    for (const failure of layers.failures.slice(0, MAX_EXAMPLES)) {
+      lines.push(`         ${failure}`);
+    }
+    if (layers.failures.length > MAX_EXAMPLES) {
+      lines.push(
+        `         …另有 ${layers.failures.length - MAX_EXAMPLES} 处（同规则 gateway-ddd-layers）`,
+      );
+    }
+    lines.push(
+      "         下一步：把文件搬回允许的层，或按 docs/02 DEC-109 的矩阵改依赖方向；不要把闸门放宽。",
+    );
+  }
+
+  /*
+   * DEC-109 的 TS ↔ Go 对账表承重检查：表里写明的路径要与磁盘与件数同时对得上，否则
+   * 「按表去 Go 侧同改」这条纪律会因为表过期而静默失效。判据三条写在 gateway-layers.mjs
+   * 的 `gatewayMapFindings` 文件头。
+   */
+  const map = gatewayMapFindings();
+  checks += 1;
+  if (map.failures.length === 0) {
+    lines.push(
+      `  [PASS] gateway-ddd-map — DEC-109 对账表的 TS 路径与件数对得上现盘（${map.rows} 行 / ${map.files} 件）`,
+    );
+  } else {
+    failed += 1;
+    lines.push(`  [FAIL] gateway-ddd-map — 对账表与现盘脱节 ${map.failures.length} 处（DEC-109）`);
+    for (const failure of map.failures.slice(0, MAX_EXAMPLES)) {
+      lines.push(`         ${failure}`);
+    }
+    if (map.failures.length > MAX_EXAMPLES) {
+      lines.push(
+        `         …另有 ${map.failures.length - MAX_EXAMPLES} 处（同规则 gateway-ddd-map）`,
+      );
+    }
+    lines.push(
+      "         下一步：按现盘补/删 docs/02 DEC-109 表里的行；改代码结构就要同批改表，不要删表让闸门变绿。",
+    );
+  }
+
   lines.push("");
   if (failed === 0) {
     console.log(lines.join("\n"));
-    console.log(`结果：全部通过（${SCAN_RULES.length + 1} 条检查）`);
+    console.log(`结果：全部通过（${checks} 条检查）`);
     return 0;
   }
   console.log(lines.join("\n"));

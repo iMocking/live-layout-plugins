@@ -1,15 +1,31 @@
-export * from "./paths.js";
-export * from "./bootstrap.js";
-export * from "./rng.js";
-export * from "./timeline.js";
-export * from "./metrics-view.js";
-export * from "./stub-source.js";
-export * from "./redact.js";
-export * from "./logging.js";
-export * from "./loopback.js";
-export * from "./runtime-config.js";
-export * from "./persist.js";
-export * from "./sources.js";
-export * from "./hub.js";
-export * from "./config-watch.js";
-export * from "./server.js";
+/**
+ * 网关对外门面（DDD 分层批）
+ *
+ * 四层的目录形制与允许方向见 `docs/02-技术方案.md` 的 DEC-109，机检在 `scripts/lint.mjs`。
+ * 这枚 barrel 是 `apps/gateway/test/*.test.mjs` 的**唯一**导入点（`dist/gateway-node/index.js`），
+ * 所以搬目录不改用例的导入形制；顺序仍按「内层 → 外层」，与原 15 枚的声明序对应。
+ */
+/* domain —— 无 IO、无适配器 */
+export * from "./domain/event/rng.js";
+export * from "./domain/event/timeline.js";
+export * from "./domain/event/metrics-view.js";
+export * from "./domain/config/runtime-config.js";
+export * from "./domain/policy/loopback.js";
+export * from "./domain/support/redact.js";
+/* application —— 用例与会话 */
+export * from "./application/session/hub.js";
+export * from "./application/source/sources.js";
+export * from "./application/gateway/gateway-state.js";
+export * from "./application/gateway/gateway-services.js";
+/* infrastructure —— 装载、写盘、日志、桩源 */
+export * from "./infrastructure/config/paths.js";
+export * from "./infrastructure/config/bootstrap.js";
+export * from "./infrastructure/config/config-watch.js";
+export * from "./infrastructure/observability/logging.js";
+export * from "./infrastructure/persistence/persist.js";
+export * from "./infrastructure/source/stub-source.js";
+/* interfaces —— 路由字面量与两个门面、装配层 */
+export * from "./interfaces/http/routes.js";
+export * from "./interfaces/http/http-face.js";
+export * from "./interfaces/ws/ws-face.js";
+export * from "./interfaces/gateway/gateway.js";

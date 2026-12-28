@@ -14,7 +14,7 @@
  *    移动，是为了让「副本已写成、改名前崩溃」这一窗口里目标仍可读。副本名保留 `.local.bak`
  *    词尾是为了命中 `.gitignore` 已有的那条规则（今天零命中），从而**不必新增忽略规则**。
  * 4. **失败是状态，不是异常**：本文件的函数一律返回带 `reasonCode` 的结果，永不抛（与
- *    `bootstrap.ts` / `hub.ts` 同一条不变量，REQ-27）。被拒时不碰目标文件，于是 `/status`
+ *    `infrastructure/config/bootstrap.ts` / `application/session/hub.ts` 同一条不变量，REQ-27）。被拒时不碰目标文件，于是 `/status`
  *    的既有读数逐字段不变（DEC-51 第 5 项）。
  *
  * 载荷文本（清单条目、名单行）**绝不进 `detail`**：detail 会经 `hub.noteError` 落到
@@ -38,8 +38,8 @@ import {
   isRundownTime,
 } from "@soforge/live-layout-shared/server";
 import { Document, Scalar, YAMLMap, parseDocument } from "yaml";
-import { FILTER_RULE_MAX_CHARS } from "./runtime-config.js";
-import { yamlErrorBrief } from "./paths.js";
+import { FILTER_RULE_MAX_CHARS } from "../../domain/config/runtime-config.js";
+import { yamlErrorBrief } from "../config/paths.js";
 
 /** 下行 `rundown.state` 去掉原因码就是磁盘真相 */
 export type RundownDoc = Omit<RundownStatePayload, "reasonCode">;
@@ -56,7 +56,7 @@ export type RundownDoc = Omit<RundownStatePayload, "reasonCode">;
  *   - `rundownMaxBytes = 64 * 1024`：`200 条 × (3 × 200 字符 × 3 字节)` 的上界是 360 KB，
  *     但真实条目远小于此；64 KB 让「超限」先由条目数与单字段长度两条更具体的码拦下，
  *     这一条只兜「整数万条」那种把网关内存吃掉的形状。
- *   - `filterLineMaxChars`：取 `runtime-config.ts` 的 `FILTER_RULE_MAX_CHARS`（装载侧同一条
+ *   - `filterLineMaxChars`：取 `domain/config/runtime-config.ts` 的 `FILTER_RULE_MAX_CHARS`（装载侧同一条
  *     规则）。写得进去却被装载侧静默跳过的行，比写不进去更难排障。
  *   - `filterRulesMaxBytes = 256 * 1024`：与网关单帧上限 `DEFAULT_MAX_PAYLOAD` 同量级；
  *     名单再大，逐行匹配发生在每条弹幕的渲染路径上，代价先于「装不下」出现。

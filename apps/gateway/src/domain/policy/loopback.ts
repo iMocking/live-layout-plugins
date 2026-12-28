@@ -12,8 +12,8 @@
  * 明确拒绝：`0.0.0.0`、`::`（全网卡）、任何局域网/公网地址、以及 `localhost`
  * 这种「取决于 hosts 文件」的名字 —— 直播现场要的是可复现的绑定，不是 DNS 运气。
  *
- * 这里的判定是纯函数，能被单测直接证伪；`server.ts` 在真正 `listen()` 之前调用它，
- * 并在每个入站连接上再检查一次 `socket.remoteAddress`（纵深防御）。
+ * 这里的判定是纯函数，能被单测直接证伪；`interfaces/gateway/gateway.ts` 在真正 `listen()`
+ * 之前调用它，并由帧面在每个入站连接上再检查一次 `socket.remoteAddress`（纵深防御）。
  */
 import { DEFAULT_PORTS, devServerUrl, LOOPBACK_HOST } from "@soforge/live-layout-shared/server";
 
@@ -68,7 +68,7 @@ export function isValidBindPort(port: number): boolean {
 
 /**
  * 判定一个绑定请求。失败时给出**为什么不行 + 应该填什么**，不抛异常。
- * （「未配置」与「配错了」都必须是可读状态，见 bootstrap.ts 的同名不变量。）
+ * （「未配置」与「配错了」都必须是可读状态，见 infrastructure/config/bootstrap.ts 的同名不变量。）
  */
 export function evaluateBind(target: BindTarget): BindDecision {
   if (!isLoopbackHost(target.host)) {
@@ -131,7 +131,7 @@ export const LOOPBACK_ONLY_NOTE =
  * 另一个页面」。浏览器发起 WebSocket 握手时**一定**带 `Origin`（且页面无法伪造），所以
  * 同机任意网页原本都能往网关打热改补丁。本名单把写权限收窄到本机自己的页面来源。
  *
- * 判定发生在**帧级**（`hub.ts` 的 `config.apply` 分支），不在握手/升级阶段打死连接 ——
+ * 判定发生在**帧级**（`application/session/hub.ts` 的 `config.apply` 分支），不在握手/升级阶段打死连接 ——
  * 「握手期直拒」会把 REQ-23 的三档视图与 `MAX_UNDECLARED_CONNECTIONS` 那套既有判据一起
  * 改动，用户 2026-12-15 已驳回该备选（docs/04 AC-A-54 记着两条被驳的形制）。
  *
@@ -148,7 +148,7 @@ export const CONFIG_WRITE_ORIGINS: readonly string[] = Object.freeze([
 ]);
 
 /**
- * 网关自己托管的那页面（`/` 索引页与探针，见 `server.ts` 的 HTTP 段）与实际服务端口同源，
+ * 网关自己托管的那页面（`/` 索引页与探针，见 `interfaces/http/http-face.ts`）与实际服务端口同源，
  * 所以按端口算而不是写死默认值 —— `--port` / `--loose-port` 换了落点，名单要跟着走。
  *
  * `host` 允许是**绑定形制**（`::1` 或 `[::1]`）：`isLoopbackHost()` 先剥括号才判定，

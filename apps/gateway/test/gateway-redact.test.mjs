@@ -263,7 +263,7 @@ test("被拒来源写进状态端点的 detail 已过清洗：且顺序必须是
   assert.equal(
     scrubThenCut.includes(token.slice(0, 20)),
     false,
-    "hub.ts 采用的顺序（先脱敏再截断）仍留原值前缀",
+    "hub（application/session）采用的顺序（先脱敏再截断）仍留原值前缀",
   );
   assert.equal(isClean(scrubThenCut), true);
 });

@@ -22,8 +22,18 @@ import {
   type SourceContext,
   type Unsubscribe,
 } from "@soforge/live-layout-shared/server";
-import { buildStubTimeline, type StubStep, type StubTimeline, timelineEvents } from "./timeline.js";
-import { createMetricsState, metricsView, reduceEvent, type MetricsState } from "./metrics-view.js";
+import {
+  buildStubTimeline,
+  type StubStep,
+  type StubTimeline,
+  timelineEvents,
+} from "../../domain/event/timeline.js";
+import {
+  createMetricsState,
+  metricsView,
+  reduceEvent,
+  type MetricsState,
+} from "../../domain/event/metrics-view.js";
 import { DEFAULT_GIFT_COIN } from "@soforge/live-layout-shared/server";
 
 /** 定时器抽象：测试用 ManualScheduler，运行期用真实定时器（不引任何依赖） */
@@ -225,8 +235,9 @@ export class StubSource implements RoomEventSource {
     if (this.runningFlag) await this.stop();
     this.ctx = ctx;
     // ctx.enhancer 由契约保证必存（packages/shared/src/source.ts 的 SourceContext.enhancer，
-    // 双开关是 REQ-19 / DEC-11 的形状；生产侧唯一组装点是 server.ts 里 attachSource() 的
-    // `const context: SourceContext`，它从 effective.enhancer 逐字段填，不存在缺字段这条路径）。
+    // 双开关是 REQ-19 / DEC-11 的形状；生产侧唯一组装点是 `attachSource()`（拆层后在
+    // `application/gateway/gateway-services.ts`）里那句 `const context: SourceContext`，
+    // 它从 effective.enhancer 逐字段填，不存在缺字段这条路径。
     // 这里不再写 `=== true`：那层比较把一个类型为 boolean 的字段当成「可能缺字段」来兜底，
     // 等于在实现里私设一条契约外的宽松口径（缺字段应当当场报错，而不是静默按关闭跑）。
     this.enhancerEnabled = ctx.enhancer.enabled;

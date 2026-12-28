@@ -119,7 +119,8 @@ export type YamlReadResult =
  * 原文**连同 `^` 指示符拼进 `error.message`：先是 `Missing closing "quote at line 6, column 1:`，
  * 紧跟一个空行、该行原文、再一行 `^`。这份文件正是 `config/config.local.yaml` —— 凭据与内联名单都住在里面
  * （DEC-85 / DEC-95 / DEC-100），而它的 `detail` 有两条外显路径：启动期经 `Bootstrap.message`
- * 进 `/status`（server.ts 的 config 块），运行期经 `hub.lastError.detail` 进同一端点。
+ * 进 `/status`（`interfaces/http/http-face.ts` 的 config 块），运行期经 `hub.lastError.detail`
+ * 进同一端点。
  * 直接把 message 当理由，等于让一次手滑的引号把本机凭据广播给环回端口的读端。
  *
  * 因此只取两件与正文无关的东西：`code`（解析器自枚举，如 `MISSING_CHAR`）与行列定位。

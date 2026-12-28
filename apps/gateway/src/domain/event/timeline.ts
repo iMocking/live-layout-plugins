@@ -2,8 +2,8 @@
  * 桩源时间线（docs/02 §4.3 / T-1.1 / REQ-25 / REQ-10 / REQ-11 / DEC-7）
  *
  * **这是纯函数**：给定 `(seed, giftCoin)` 就得到一个完全确定的步骤数组。
- * 时钟、调度、socket 都不在这里（那些在 stub-source.ts / server.ts），
- * 因为「同种子两次运行逐条一致」这条验收必须在没有定时器的地方判定。
+ * 时钟、调度、socket 都不在这里（那些在 `infrastructure/source/stub-source.ts` 与
+ * `interfaces/` 的两个门面），因为「同种子两次运行逐条一致」这条验收必须在没有定时器的地方判定。
  *
  * 时间线形状（§4.3 原文顺序，一步不增不减）：
  *   LIVE_START → 若干普通弹幕 → 上舰 → 边界值礼物（阈值-1 / 阈值 / 阈值+1）
@@ -431,7 +431,7 @@ export function timelineDigest(timeline: StubTimeline): string {
 /**
  * 阈值判定（REQ-11）：实现已上收到 `packages/shared/src/events.ts`，因为观众可见层要按同一条
  * 式子筛事件流条目（T-1.5），两份 `coinValue * count` 迟早漂。本文件按原名具名再导出，
- * 网关侧既有引用（`metrics-view.ts` / `stub-source.ts` / 用例）不必改说明符。
+ * 网关侧既有引用（`domain/event/metrics-view.ts` / `infrastructure/source/stub-source.ts` / 用例）不必改说明符。
  * 桩时间线保证 count=1 的边界值礼物在两种口径下结论一致，见测试
  * `边界值礼物在两种阈值口径下判定一致`。
  */

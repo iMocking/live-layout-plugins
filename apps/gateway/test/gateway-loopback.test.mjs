@@ -299,7 +299,7 @@ test("状态端点在环回上可读、内容自证 loopbackOnly；非 GET 一�
  * 来源白名单里的 IPv6 写法（REQ-47 / AC-A-54 的可达链条）
  *
  * `evaluateBind()` 认 `[::1]` 这种带括号的绑定形制（`:90` 把它列进允许清单），且
- * **原样带出** host（不按 `address()` 校正）；`server.ts` 又把 `served.host` 喂给
+ * **原样带出** host（不按 `address()` 校正）；装配层又把 `ctx.served.host` 喂给
  * `gatewayConfigOrigin()` 算网关自托管源。所以括号形制一定会流到拼源那一步 ——
  * 那里若再包一次括号，产出的 `http://[[::1]]:5310` 任何浏览器都发不出，
  * 同源页面的 `config.apply` 被自己写的名单全拒，而 `/status` 显示的还是那枚畸形成员。

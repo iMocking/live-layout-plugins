@@ -1,5 +1,5 @@
 /**
- * 配置盘重读与文件监视（`server.reloadConfigFromDisk()` + `config-watch.ts`）
+ * 配置盘重读与文件监视（`application/gateway/gateway-services.ts` 的 `reloadConfigFromDisk()` + `infrastructure/config/config-watch.ts`；DEC-109 前两者都在 `server.ts` / src 根）
  *
  * 锁的是 DEC-108 补充轮那条「改 YAML 不重启进程」的通路：开发载体上人手改
  * `config/config.local.yaml` 要秒级生效（2026-12-27 的排障就绕在「改完必须重启网关」上），
@@ -340,7 +340,7 @@ test("盘重读：thresholds.giftCoin 走数据源重放，与 applyPatch 同一
   assert.match(replay, /配置盘重读（file-watch）/);
 });
 
-/* ---------------- config-watch.ts：什么时候该重读 ---------------- */
+/* ------- infrastructure/config/config-watch.ts：什么时候该重读 ------- */
 
 function scratchDir() {
   const dir = mkdtempSync(join(tmpdir(), "llp-cfg-watch-"));

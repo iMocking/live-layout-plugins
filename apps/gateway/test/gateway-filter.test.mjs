@@ -39,7 +39,8 @@ const NICK_B = "乙昵称";
 const SECRET_TERM = "观众昵称绝不外显";
 
 /**
- * 复刻网关 `/status` 与 `filter.append` 回执里的 filter 块（`server.ts` 三处内联同一形状）。
+ * 复刻网关 `/status` 与 `filter.append` 回执里的 filter 块（三处内联同一形状，拆层后落在
+ * `interfaces/http/http-face.ts` 一处、`application/gateway/gateway-services.ts` 两处）。
  * 只用于把「六键固定、名单原文与文件路径都不列」钉住——Go 侧 `statusFilterView` 同做法。
  */
 const filterStatusView = (loaded) => ({

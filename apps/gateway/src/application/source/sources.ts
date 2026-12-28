@@ -16,7 +16,11 @@ import type {
   Unsubscribe,
 } from "@soforge/live-layout-shared/server";
 import { emptyMetricMap } from "@soforge/live-layout-shared/server";
-import { StubSource, realScheduler, type Scheduler } from "./stub-source.js";
+import {
+  StubSource,
+  realScheduler,
+  type Scheduler,
+} from "../../infrastructure/source/stub-source.js";
 
 export interface SourceBuildOptions {
   giftCoin: number;

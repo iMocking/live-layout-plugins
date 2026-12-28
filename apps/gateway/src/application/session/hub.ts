@@ -15,8 +15,8 @@
  *     方向不符一律静默忽略并计入状态。
  *   - **配置写入还要过来源门槛**（REQ-47 / AC-A-54）：`config.apply` 这一条腿在派发给入站
  *     API 之前先看连接带的 `Origin`；不在本机白名单就整帧拒 + 计数，**连接照旧保留**
- *     （白名单与判定都在 `loopback.ts`，名单经**必填**的 `HubOptions.getConfigOrigins` 注入，
- *     这里只负责在帧级用它；被拒来源的 detail 过 `redact.ts` 的 `scrubText` 才进状态端点）。
+ *     （白名单与判定都在 `domain/policy/loopback.ts`，名单经**必填**的 `HubOptions.getConfigOrigins` 注入，
+ *     这里只负责在帧级用它；被拒来源的 detail 过 `domain/support/redact.ts` 的 `scrubText` 才进状态端点）。
  *     同一条门槛也管 DEC-51 新增的两枚上行写帧（`rundown.save` / `filter.append`），但计数
  *     按帧种分列，见 `HubCounters`。
  *   - **清单文本不进广播**（DEC-51 第 2 项，硬判据）：`rundown.state` 只走 `sendDirect`
@@ -37,12 +37,16 @@ import {
   type Normalized,
   type ViewKind,
 } from "@soforge/live-layout-shared/server";
-import { GatewayLogger, silentLogger } from "./logging.js";
-import { configWriteAllowed } from "./loopback.js";
-import { type RundownDoc } from "./persist.js";
-import { scrubText } from "./redact.js";
-import { candidateRefId } from "./timeline.js";
-import { effectiveView, type EffectiveRuntime, type GatewayConfigPatch } from "./runtime-config.js";
+import { GatewayLogger, silentLogger } from "../../infrastructure/observability/logging.js";
+import { configWriteAllowed } from "../../domain/policy/loopback.js";
+import { type RundownDoc } from "../../infrastructure/persistence/persist.js";
+import { scrubText } from "../../domain/support/redact.js";
+import { candidateRefId } from "../../domain/event/timeline.js";
+import {
+  effectiveView,
+  type EffectiveRuntime,
+  type GatewayConfigPatch,
+} from "../../domain/config/runtime-config.js";
 
 export const HUB_RING_CAPACITY = 500;
 /** 每个视图只保留最新一条连接（DEC-21：本地 WS overlay / ops 各 1，最多 2） */
@@ -170,7 +174,7 @@ export interface HubOptions {
    *
    * **必填**（不是可选 + 静态兜底）：兜底那份 `CONFIG_WRITE_ORIGINS` 少一员「网关自托管源」，
    * 忘接线的入口会静默拿到更小的名单，失败只表现为计数、读不出原因。装配只认
-   * `loopback.ts` 的 `configWriteOrigins(port, host)` —— 判定面与 `/status` 外显面同源。
+   * `domain/policy/loopback.ts` 的 `configWriteOrigins(port, host)` —— 判定面与 `/status` 外显面同源。
    * 非 TS 调用方漏接线时，`handleInbound` 走 `config-origin-unwired` 整帧拒（见调用点）。
    */
   getConfigOrigins: () => readonly string[];
@@ -208,7 +212,7 @@ export interface InboundApi {
   pin(refId: string): InboundPinResult;
   /** 现读在盘清单（磁盘是唯一真相；ops 握手时用它单播一条 `rundown.state`） */
   rundownDoc(): InboundRundownResult;
-  /** 整表替换 + `rev` 冲突判定 + 原子写盘（路径不进载荷，见 persist.ts） */
+  /** 整表替换 + `rev` 冲突判定 + 原子写盘（路径不进载荷，见 infrastructure/persistence/persist.ts） */
   saveRundown(rev: unknown, items: unknown): InboundRundownResult;
   /** 往当前生效的名单文件追加一行，随后重读名单（载荷里没有路径参数） */
   appendFilterLine(line: unknown): InboundAppendResult;
@@ -273,7 +277,7 @@ export class Hub {
   private readonly ring: RingEntry[] = [];
   private readonly candidates = new Map<string, RingEntry>();
   /**
-   * 候选编号：**跨 chat.cmd / chat.raw 合并计数**，与 `timeline.ts` 的 `candidateRefId()`
+   * 候选编号：**跨 chat.cmd / chat.raw 合并计数**，与 `domain/event/timeline.ts` 的 `candidateRefId()`
    * 同一口径（T-2.5 的候选列表把两种来源混在一列里展示）。分成每类各数一遍会让
    * 桩里编排好的 `pin.ask.refId` 与 Hub 现场生成的 id 对不上号。
    */
@@ -718,7 +722,7 @@ export class Hub {
 
   /**
    * 四条写帧共用的**帧级**来源门槛（REQ-47 / AC-A-54 的复用面）：判定与名单装配都取自
-   * `loopback.ts`，缺 `Origin` 头仍按放行（本机脚本面，DEC-37 更新段定的边界不改）。
+   * `domain/policy/loopback.ts`，缺 `Origin` 头仍按放行（本机脚本面，DEC-37 更新段定的边界不改）。
    * 拒绝只计本帧种的 origin 计数（DEC-51 第 4 项：并进 `configRejectedOrigin` 会让
    * 「配置改不动」与「清单存不下来」在状态端点上读成同一件事），并且**不动连接** ——
    * 握手期直拒会连带改掉 REQ-23 的三档视图与未声明连接预算，那正是被驳回的形制。
