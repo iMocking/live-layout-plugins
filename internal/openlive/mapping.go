@@ -14,6 +14,8 @@
 package openlive
 
 import (
+	"strings"
+
 	"github.com/iMocking/live-layout-plugins/internal/contract"
 )
 
@@ -131,6 +133,12 @@ type feed struct {
 	dupes     int
 	// control 是被认出来但**不该上屏**的包数（INTERACTION_END / VERIFY 一类）。
 	control int
+	// likeTotal 是自持的点赞累计流水（DEC-113 第 7 处：官方下发的 `like_count` 是
+	// **2 秒窗口的增量**，而契约 `metric.like.total` 是累计位——TS 侧 mapper 那行
+	// `next.likeTotal = event.total` 是赋值，喂增量会把累计数打回去）。
+	// 随 feed 实例存活 ⇒ 重连或切源会重置外显累计数，两侧同代价（写在这里而不是 metrics 层，
+	// 是因为 metrics 层拿不到「这枚数是增量还是绝对数」这一层信息）。
+	likeTotal float64
 }
 
 func newFeed(cap int) *feed { return &feed{dedup: newDedupRing(cap)} }
@@ -190,17 +198,53 @@ func actorID(openID string) (string, bool) {
 	return "bilibili:open:" + openID, true
 }
 
+// nestedActorSource 是 GUARD 那路的身份下钻（DEC-113 第 3 处）：官方把上舰者的身份放在
+// `data.user_info` 一层里，顶层 `open_id` / `uname` / `uface` 三枚**都不存在**
+// （一手出处 blivedm `models/open_live.py:316-322`）。顶层有 open_id 时原样返回，
+// 不做二次下钻——其余四路（DM / GIFT / SC / ROOM_ENTER）的身份就在顶层。
+// 与 Node 侧 `domain/source/openlive-mapping.ts` 的 `nestedActorSource` 同形制。
+func nestedActorSource(d *contract.Object) *contract.Object {
+	if v := d.Get("user_info"); v != nil && v.IsObjectLike() {
+		return v.ObjOrEmpty()
+	}
+	return d
+}
+
+// guardMonths 取「上舰时长（月）」（DEC-113 第 4 处）。
+//
+// 上游把优先级写死了：`guard_unit` 是单位词，**正常为「月」**；出现别的单位（天/年）时
+// `guard_num` 就不是月数，直接除会算错档位，所以那一支只认显式的 `month` / `months` 键
+// （取不到就不写 months 键）。`guard_unit` 缺席按「月」处理——现网形制如此，
+// 但这一支仍未证到（见 DEC-113 未证 ②）。
+// 与 Node 侧 `guardMonths` 同形制：都只做整数截断，不换算。
+func guardMonths(d *contract.Object) (float64, bool) {
+	unit, _ := d.Get("guard_unit").Text()
+	unit = strings.TrimSpace(unit)
+	if unit != "" && !strings.Contains(unit, "月") {
+		return numberField(d, "month", "months")
+	}
+	return numberField(d, "guard_num", "num", "month")
+}
+
 // actorOf 从 data 取公共身份四件套（键序 = ParseActor 的输出序：openId, uid, nickname, face）。
 // hasUID=false 时不写 uid 键（契约侧 Actor.uid 是可选位，写 0 会变成「有 uid 且为 0」的假账）。
+//
+// 头像按 **`uface` 在前**取（DEC-113 第 2 处：上游 `open_live.py:30` 声明 / `:69` 取用的都是
+// `uface`，`face` 只是回落位）——早先这里只有 `face`，于是现网每条弹幕都带得上身份却带不上头像。
+// 顶层 `open_id` 缺席时下钻 `user_info`（GUARD 形制），下钻之后的三枚键同源一起取。
 func (f *feed) actorOf(d *contract.Object) (*contract.Object, bool) {
-	raw, _ := d.Get("open_id").Text()
+	src := d
+	if raw, _ := d.Get("open_id").Text(); raw == "" {
+		src = nestedActorSource(d)
+	}
+	raw, _ := src.Get("open_id").Text()
 	key, ok := actorID(raw)
 	if !ok {
 		return nil, false
 	}
-	uid, hasUID := d.Get("uid").Number()
-	nickname, _ := d.Get("uname").Text()
-	face, _ := d.Get("face").Text()
+	uid, hasUID := src.Get("uid").Number()
+	nickname, _ := src.Get("uname").Text()
+	face, _ := textField(src, "uface", "face")
 	obj := contract.ObjectOf("openId", key)
 	if hasUID && uid > 0 {
 		obj.Set("uid", contract.Num(uid))
@@ -216,8 +260,10 @@ func (f *feed) actorOf(d *contract.Object) (*contract.Object, bool) {
 
 // danmu 处理 LIVE_OPEN_PLATFORM_DM。
 //
-// 正文键按 `text` 取；官方文档另有把内容放在 `content` 的接口族（未在本通道证到），
-// 因此留第二档但**顺序不能反**：先 text 后 content。
+// 正文键按 **`msg` 在前**取（DEC-113 第 1 处：上游 `open_live.py:72` 读的就是 `msg`；
+// 现网已证一条真弹幕的正文只在 `msg`，早先这里读 `text` / `content` 两枚上游从没用过的键名，
+// 于是链路健康而 `events` 恒 0）。`text` / `content` 留作回落位——官方另有把内容放在
+// `content` 的接口族，本通道未证到，所以顺序是 msg → text → content，**不能反**。
 // origin 恒 "open"（REQ-16 的两值之一，且这条链路的合规标记就是它）。
 func (f *feed) danmu(d *contract.Object) (*contract.Object, string) {
 	if f.dedup.add(idText(d, "msg_id", "id")) {
@@ -230,7 +276,7 @@ func (f *feed) danmu(d *contract.Object) (*contract.Object, string) {
 		f.malformed++
 		return nil, noteBad
 	}
-	text, ok := textField(d, "text", "content")
+	text, ok := textField(d, "msg", "text", "content")
 	if !ok {
 		f.malformed++
 		return nil, noteBad
@@ -245,7 +291,8 @@ func (f *feed) danmu(d *contract.Object) (*contract.Object, string) {
 
 // gift 处理 LIVE_OPEN_PLATFORM_SEND_GIFT。
 //
-// coinValue 取 `gift_price`（官方文档口径「礼物价格」）；单位**未做真机联调证实**，
+// 金额按 **`price` 在前**取（DEC-113 第 5 处：上游 `open_live.py:244` 读的是 `price`，
+// 早先这里把 `gift_price` 放在第一档）。单位**未做真机联调证实**，
 // 因此只透传不换算——在这里除以 100 等于把没证到的东西当成事实写进契约，
 // 而 REQ-13 的达标判定直接吃它。count 取 `gift_num`，缺省按 1（连击分片会省掉这一枚）。
 func (f *feed) gift(d *contract.Object) (*contract.Object, string) {
@@ -254,7 +301,7 @@ func (f *feed) gift(d *contract.Object) (*contract.Object, string) {
 		f.malformed++
 		return nil, noteBad
 	}
-	coin, hasCoin := numberField(d, "gift_price", "price", "coin_value")
+	coin, hasCoin := numberField(d, "price", "gift_price", "coin_value")
 	if !hasCoin {
 		f.malformed++
 		return nil, noteBad
@@ -298,7 +345,7 @@ func (f *feed) guard(d *contract.Object) (*contract.Object, string) {
 		"actor", contract.ObjectValue(actor),
 		"tier", contract.Str(tier),
 	)
-	if months, ok := numberField(d, "num", "month"); ok && months > 0 {
+	if months, ok := guardMonths(d); ok && months > 0 {
 		ev.Set("months", contract.Num(months))
 	}
 	// 官方 GUARD 不带留言；留这一枚可选位是为「同一个人上舰时带了备注」的形制变化，
@@ -323,9 +370,14 @@ func guardTier(level float64) string {
 	}
 }
 
-// superChat 处理 LIVE_OPEN_PLATFORM_SUPER_CHAT（amount 取 price，单位同上：透传不换算）。
+// superChat 处理 LIVE_OPEN_PLATFORM_SUPER_CHAT。
+//
+// 金额按 **`rmb` 在前**取（DEC-113 第 6 处：上游 `open_live.py:381` 读的是 `rmb`，单位是**元**；
+// 早先这里把 `price` 放第一档，而 `price` 在礼物那路是金瓜子——两路混用一个键名会把量纲读错）。
+// 与礼物同样只透传不换算：`event.sc.amount`（元）与 `event.gift.coinValue`（金瓜子）
+// 因此不是同一量纲，合并展示要另立换算裁决（DEC-113 未证 ③）。
 func (f *feed) superChat(d *contract.Object) (*contract.Object, string) {
-	amount, ok := numberField(d, "price", "amount")
+	amount, ok := numberField(d, "rmb", "price", "amount")
 	if !ok {
 		f.malformed++
 		return nil, noteBad
@@ -350,16 +402,31 @@ func (f *feed) superChat(d *contract.Object) (*contract.Object, string) {
 
 // like 处理 LIVE_OPEN_PLATFORM_LIKE → metric.like（契约只要 total，且它是**累计**语义）。
 //
-// 官方给的是 `total_count`（本场累计点赞数），而桩源那路发的是增量口径的 total：
-// 这里按「透传服务端给的累计数」处理，不做差分——差分要维护上一次读数，
-// 而重连后那条基线就不可信了（宁可显示平台自己的累计数）。
+// 官方下发的是 **`like_count`——对单个用户最近 2 秒的点赞次数聚合，即增量**
+// （一手出处 `open_live.py:440-441` 声明 / `:462` 取用），而早先这里把旧键 `total_count`
+// 放在第一档当累计数读（DEC-113 第 7 处）。两条读法：
+//   - `like_count` / `delta` 在 → 绝对值进自持流水 `feed.likeTotal`（负数与小数按 0 计，
+//     不让一条畸形包把累计数打回去），外显那枚是**流水**而不是增量；
+//   - 只有旧键（`total_count` / `count` / `total`）在 → 按绝对数采纳 `max(流水, 该值)`：
+//     重连后平台侧更大的累计数应当采纳，更小的一律视为陈旧读数。
+//
+// 增量还是绝对数**本批仍未在现网证到**（两侧同一防御性设计，见 DEC-113 未证 ②）。
 func (f *feed) like(d *contract.Object) (*contract.Object, string) {
+	if delta, ok := numberField(d, "like_count", "delta"); ok {
+		if inc := float64(int64(delta)); inc > 0 {
+			f.likeTotal += inc
+		}
+		return contract.ObjectOf("t", "metric.like", "total", contract.Num(f.likeTotal)), noteMapped
+	}
 	total, ok := numberField(d, "total_count", "count", "total")
 	if !ok {
 		f.malformed++
 		return nil, noteBad
 	}
-	return contract.ObjectOf("t", "metric.like", "total", contract.Num(total)), noteMapped
+	if value := float64(int64(total)); value > f.likeTotal {
+		f.likeTotal = value
+	}
+	return contract.ObjectOf("t", "metric.like", "total", contract.Num(f.likeTotal)), noteMapped
 }
 
 // enter 处理 LIVE_OPEN_PLATFORM_LIVE_ROOM_ENTER → enter.note（不上屏，REQ-10）。

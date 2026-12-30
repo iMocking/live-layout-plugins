@@ -288,6 +288,166 @@ func TestLikeTakesCumulativeTotal(t *testing.T) {
 	}
 }
 
+/* ------------------------------------------------------------------ *
+ * 1b. DEC-113 的七处线上键位（一手形制 = blivedm `models/open_live.py`）
+ *
+ * 上面那批旧臂在「两档回落」里都能过——夹具本来就没放真键，所以它们只锁得住回落顺序、
+ * 锁不住主键位。而现网那轮「链路健康而 `events` 恒 0」的成因恰恰是主键位读错，
+ * 因此这一组把「只有真键的包」与「真键和回落位同时在场时的优先级」各钉一次。
+ * ------------------------------------------------------------------ */
+
+// TestDanmuReadsMsgKey 锁第 1 处：现网正文只在 `msg`（`open_live.py:72` 取用的就是它）。
+func TestDanmuReadsMsgKey(t *testing.T) {
+	f := newFeed(0)
+	ev := mustMap(t, f, `{"cmd":"LIVE_OPEN_PLATFORM_DM","data":{"open_id":"o-21","msg":"真包形制"}}`)
+	if got := ev.Get("text").StringOr(""); got != "真包形制" {
+		t.Errorf("只有 msg 的 DM 应映射成功：text = %q, want 真包形制", got)
+	}
+	// msg 与两枚回落位同时在场 → msg 优先（顺序反了就读成回落值）
+	order := newFeed(0)
+	ev2 := mustMap(t, order, `{"cmd":"LIVE_OPEN_PLATFORM_DM","data":{
+		"open_id":"o-22","msg":"甲","text":"乙","content":"丙"}}`)
+	if got := ev2.Get("text").StringOr(""); got != "甲" {
+		t.Errorf("msg 优先没生效：text = %q, want 甲", got)
+	}
+	// msg 是空串时按缺省处理、退回 text（textField 的口径：空串算缺省）
+	empty := newFeed(0)
+	ev3 := mustMap(t, empty, `{"cmd":"LIVE_OPEN_PLATFORM_DM","data":{"open_id":"o-23","msg":"","text":"乙"}}`)
+	if got := ev3.Get("text").StringOr(""); got != "乙" {
+		t.Errorf("空 msg 应退回 text：text = %q, want 乙", got)
+	}
+}
+
+// TestActorUsesUfaceAndDrillsUserInfo 锁第 2、3 处：头像 `uface` 在前（`:30` 声明 / `:69` 取用），
+// 而 GUARD 的身份整组在 `data.user_info` 里（`:316-322`），顶层那三枚**都不存在**——
+// 改前这种包在 Go 侧一律判 malformed，等于上舰事件全丢。
+func TestActorUsesUfaceAndDrillsUserInfo(t *testing.T) {
+	f := newFeed(0)
+	ev := mustMap(t, f, `{"cmd":"LIVE_OPEN_PLATFORM_DM","data":{
+		"open_id":"o-24","msg":"头像档","uname":"甲","uface":"https://x/u.jpg","face":"https://x/f.jpg"}}`)
+	if got := actorOf(ev).Get("face").StringOr(""); got != "https://x/u.jpg" {
+		t.Errorf("uface 优先没生效：face = %q", got)
+	}
+	only := newFeed(0)
+	ev2 := mustMap(t, only, `{"cmd":"LIVE_OPEN_PLATFORM_DM","data":{
+		"open_id":"o-25","msg":"回落档","face":"https://x/f.jpg"}}`)
+	if got := actorOf(ev2).Get("face").StringOr(""); got != "https://x/f.jpg" {
+		t.Errorf("uface 缺席时应回落 face：face = %q", got)
+	}
+	g := newFeed(0)
+	ev3 := mustMap(t, g, `{"cmd":"LIVE_OPEN_PLATFORM_GUARD","data":{
+		"guard_level":3,"guard_num":1,"guard_unit":"月",
+		"user_info":{"open_id":"o-26","uid":1234,"uname":"乙","uface":"https://x/n.jpg"}}}`)
+	actor := actorOf(ev3)
+	if got := actor.Get("openId").StringOr(""); got != "bilibili:open:o-26" {
+		t.Errorf("下钻 user_info 没生效：openId = %q", got)
+	}
+	if got := actor.Get("nickname").StringOr(""); got != "乙" {
+		t.Errorf("nickname = %q, want 乙", got)
+	}
+	if got := actor.Get("face").StringOr(""); got != "https://x/n.jpg" {
+		t.Errorf("face = %q, want 下钻后的 uface", got)
+	}
+	if got := num(t, actor.Get("uid"), "actor.uid"); got != 1234 {
+		t.Errorf("uid = %v, want 1234", got)
+	}
+	// 顶层 open_id 在时**不**下钻：两枚来源同时在场以顶层为准（否则同一个人会出现两个身份键）
+	top := newFeed(0)
+	ev4 := mustMap(t, top, `{"cmd":"LIVE_OPEN_PLATFORM_GUARD","data":{
+		"open_id":"o-27","guard_level":3,"user_info":{"open_id":"o-28"}}}`)
+	if got := actorOf(ev4).Get("openId").StringOr(""); got != "bilibili:open:o-27" {
+		t.Errorf("顶层 open_id 应优先于 user_info：openId = %q", got)
+	}
+}
+
+// TestGuardMonthsHonorsUnit 锁第 4 处：`guard_unit` 非「月」时**无视** `guard_num`
+// （上游字段说明把这条优先级写死了：「正常单位为“月”，如为其他内容，无视 guard_num」），
+// 那一支只认显式的 month / months——把「*3天」当成月数会直接画错档位时长。
+func TestGuardMonthsHonorsUnit(t *testing.T) {
+	month := newFeed(0)
+	ev := mustMap(t, month, `{"cmd":"LIVE_OPEN_PLATFORM_GUARD","data":{
+		"open_id":"o-29","guard_level":3,"guard_num":7,"guard_unit":"月"}}`)
+	if got := num(t, ev.Get("months"), "months"); got != 7 {
+		t.Errorf("单位「月」时 months = %v, want 取 guard_num 7", got)
+	}
+	day := newFeed(0)
+	ev2 := mustMap(t, day, `{"cmd":"LIVE_OPEN_PLATFORM_GUARD","data":{
+		"open_id":"o-30","guard_level":3,"guard_num":7,"guard_unit":"*3天"}}`)
+	if ev2.Get("months").Kind != contract.KindMissing {
+		t.Errorf("单位非「月」时不该写 months: %v", ev2.Get("months"))
+	}
+	explicit := newFeed(0)
+	ev3 := mustMap(t, explicit, `{"cmd":"LIVE_OPEN_PLATFORM_GUARD","data":{
+		"open_id":"o-31","guard_level":3,"guard_num":7,"guard_unit":"*3天","month":2}}`)
+	if got := num(t, ev3.Get("months"), "months"); got != 2 {
+		t.Errorf("非月单位时只认显式 month：months = %v, want 2", got)
+	}
+	// guard_unit 缺席按「月」处理——这一支现网未证到（DEC-113 未证 ②），先按上游声明钉住
+	absent := newFeed(0)
+	ev4 := mustMap(t, absent, `{"cmd":"LIVE_OPEN_PLATFORM_GUARD","data":{
+		"open_id":"o-32","guard_level":3,"guard_num":3}}`)
+	if got := num(t, ev4.Get("months"), "months"); got != 3 {
+		t.Errorf("缺 guard_unit 时 months = %v, want 3", got)
+	}
+}
+
+// TestGiftAndSuperChatPrimaryKeys 锁第 5、6 处：礼物 `price`（`:244`）与 SC `rmb`（`:381`）在前。
+// 两路都只透传不换算，所以读错键不只是数值错，还会把**元**读成**金瓜子**（量纲差 1000 倍）。
+func TestGiftAndSuperChatPrimaryKeys(t *testing.T) {
+	g := newFeed(0)
+	ev := mustMap(t, g, `{"cmd":"LIVE_OPEN_PLATFORM_SEND_GIFT","data":{
+		"open_id":"o-33","gift_name":"小电视","price":100,"gift_price":200,"gift_num":1}}`)
+	if got := num(t, ev.Get("coinValue"), "coinValue"); got != 100 {
+		t.Errorf("礼物 price 优先没生效：coinValue = %v, want 100", got)
+	}
+	only := newFeed(0)
+	ev2 := mustMap(t, only, `{"cmd":"LIVE_OPEN_PLATFORM_SEND_GIFT","data":{
+		"open_id":"o-34","gift_name":"小花","price":2000}}`)
+	if got := num(t, ev2.Get("coinValue"), "coinValue"); got != 2000 {
+		t.Errorf("只有 price 的礼物包应映射成功：coinValue = %v", got)
+	}
+	sc := newFeed(0)
+	ev3 := mustMap(t, sc, `{"cmd":"LIVE_OPEN_PLATFORM_SUPER_CHAT","data":{
+		"open_id":"o-35","rmb":68,"price":3000,"message":"打榜"}}`)
+	if got := num(t, ev3.Get("amount"), "amount"); got != 68 {
+		t.Errorf("SC 的 rmb 优先没生效：amount = %v, want 68（单位是元）", got)
+	}
+	scOnly := newFeed(0)
+	ev4 := mustMap(t, scOnly, `{"cmd":"LIVE_OPEN_PLATFORM_SUPER_CHAT","data":{
+		"open_id":"o-36","rmb":30,"message":"x"}}`)
+	if got := num(t, ev4.Get("amount"), "amount"); got != 30 {
+		t.Errorf("只有 rmb 的 SC 包应映射成功：amount = %v", got)
+	}
+}
+
+// TestLikeAccumulatesDeltas 锁第 7 处：`like_count` 是**对单个用户最近 2 秒的点赞次数聚合**
+// （`:440-441` 声明 / `:462` 取用），即增量；把它当累计数外显会把点赞数打回窗口大小。
+func TestLikeAccumulatesDeltas(t *testing.T) {
+	f := newFeed(0)
+	ev := mustMap(t, f, `{"cmd":"LIVE_OPEN_PLATFORM_LIKE","data":{"like_count":5}}`)
+	if got := num(t, ev.Get("total"), "total"); got != 5 {
+		t.Errorf("首条增量：total = %v, want 5", got)
+	}
+	ev2 := mustMap(t, f, `{"cmd":"LIVE_OPEN_PLATFORM_LIKE","data":{"like_count":7}}`)
+	if got := num(t, ev2.Get("total"), "total"); got != 12 {
+		t.Errorf("第二条增量应进同一条流水：total = %v, want 12", got)
+	}
+	ev3 := mustMap(t, f, `{"cmd":"LIVE_OPEN_PLATFORM_LIKE","data":{"total_count":3}}`)
+	if got := num(t, ev3.Get("total"), "total"); got != 12 {
+		t.Errorf("比流水小的绝对数按陈旧读数处理：total = %v, want 12", got)
+	}
+	ev4 := mustMap(t, f, `{"cmd":"LIVE_OPEN_PLATFORM_LIKE","data":{"total_count":30}}`)
+	if got := num(t, ev4.Get("total"), "total"); got != 30 {
+		t.Errorf("更大的绝对数应被采纳：total = %v, want 30", got)
+	}
+	// 窗口里 0 个赞：流水不动，但事件照发（不是 malformed）
+	before := f.likeTotal
+	ev5 := mustMap(t, f, `{"cmd":"LIVE_OPEN_PLATFORM_LIKE","data":{"like_count":0}}`)
+	if got := num(t, ev5.Get("total"), "total"); got != before {
+		t.Errorf("like_count 0 不该改动流水：total = %v, want %v", got, before)
+	}
+}
+
 // TestRoomEnterMapsToNonOnScreenNote 锁 REQ-10 的那条归类：进场提示**不上屏**，
 // 所以它是 enter.note 而不是 chat.raw——落到 chat.raw 就等于把干扰项推给观众。
 func TestRoomEnterMapsToNonOnScreenNote(t *testing.T) {
