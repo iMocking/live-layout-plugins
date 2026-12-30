@@ -30,6 +30,7 @@ import { loadFilterList } from "../../domain/config/runtime-config.js";
 import type { EffectiveRuntime, FilterLoadResult } from "../../domain/config/runtime-config.js";
 import { configWriteOrigins } from "../../domain/policy/loopback.js";
 import type { Bootstrap } from "../../infrastructure/config/bootstrap.js";
+import { openliveCredential } from "../../infrastructure/config/openlive-credentials.js";
 import { GatewayLogger } from "../../infrastructure/observability/logging.js";
 import type { GatewayPaths } from "../../infrastructure/config/paths.js";
 import type { Scheduler } from "../../infrastructure/source/stub-source.js";
@@ -264,6 +265,15 @@ export function createGatewayContext(input: GatewayContextInput): GatewayContext
     scheduler,
     paceScale: options.paceScale,
     note: (role, fields) => logger.debug("source.stub", `时间线步骤 ${role}`, fields),
+    // 官方通道（DEC-110）：凭据读的是 `Bootstrap.secrets`（`loadBootstrap` 从 `config.local.yaml`
+    // 的 secrets 段摘出来的那份，仅进程内部使用）。写成 thunk 是为了让每次 `start()` 现取一次，
+    // 但**它捕获的是装配期那一份盒子**：`reloadConfigFromDisk()` 会把 `ctx.bootstrap` 换成新对象
+    // （房号引用、通道、阈值随之生效），这枚 thunk 却仍指旧的——`SourceRegistry` 也在装配期构造
+    // 一次，换源不会换它带的 opts。所以手改凭据后仍要重启网关，与 Go 树那条「只 LoadBootstrap
+    // 一次」的既有不变量同档表现，只是成因不同（Go 是没有重读，本侧是有重读但覆盖不到这里）。
+    openCredentials: () => openliveCredential(bootstrap.secrets),
+    openLog: (level, msg, fields) => logger.log(level, "source.open", msg, fields),
+    now,
   });
   ctx.hub = new Hub({
     now,

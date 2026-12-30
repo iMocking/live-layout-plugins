@@ -146,6 +146,13 @@ export interface StubEmission {
 export class StubSource implements RoomEventSource {
   readonly kind = "stub" as const;
   readonly available = true;
+  /**
+   * `/status` 念的实现名。自 DEC-110 起由**源自报**而不是由接线方按型别猜：
+   * Go 侧用 `source.ImplNamed` 接口达成同一效果（`internal/source/sources.go` 的
+   * `Built()` 与 `internal/transport/server.go` 的 `implementationOf` 都按型别分支回落到
+   * 这三个名字），移植到 TS 就落成同名字段。取值与那两处逐字相同。
+   */
+  readonly implementation = "StubSource";
 
   private ctx: SourceContext | null = null;
   private timeline: StubTimeline | null = null;

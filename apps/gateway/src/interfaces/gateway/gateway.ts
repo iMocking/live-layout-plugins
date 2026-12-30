@@ -244,7 +244,15 @@ export async function startGateway(
     logger.warn("bind", "实际端口与请求端口不一致", { requested: bound.port, actual: realPort });
   }
 
-  if (options.autoStartSource !== false) await attachSource(ctx, currentSource(ctx));
+  if (options.autoStartSource !== false) {
+    // 首挂载就按在盘配置选通道（对位 Go `internal/transport/server.go:325-334`，
+    // 那条修正在 DEC-96 §10.5 E4）：此前 `SourceRegistry.currentKind` 恒为 `stub`，
+    // `--source open` 与 `source.active` 都要等一次 `restartSource` 才生效——表现是
+    // 「状态面三项全绿、界面显示链接成功，观众可见层一条弹幕都没有」，而 `kind=stub`
+    // 是唯一的自证。刻意不走 `restartSource()`：首挂载没有旧源可收尾，也不该多一条重启日志。
+    await ctx.registry.use(effective.active);
+    await attachSource(ctx, currentSource(ctx));
+  }
 
   logger.info("gateway", "网关已监听", {
     host: bound.host,

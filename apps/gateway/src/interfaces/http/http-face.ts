@@ -33,7 +33,6 @@ import {
 import { auditLines } from "../../domain/support/redact.js";
 import { redactedStatus } from "../../infrastructure/config/bootstrap.js";
 import { readRundownDoc } from "../../infrastructure/persistence/persist.js";
-import { StubSource } from "../../infrastructure/source/stub-source.js";
 import { LOG_EXPORT_PATH, STATUS_PATH, STATUS_STREAM_PATH, WS_PATH } from "./routes.js";
 
 /** 状态端点的载荷（AC-A-26 / AC-A-28 的可观测面） */
@@ -114,7 +113,7 @@ export function statusPayload(ctx: GatewayContext): StatusPayload {
     source: {
       kind: source.kind,
       available: source.available,
-      implementation: source instanceof StubSource ? "StubSource" : "UnavailableSource",
+      implementation: source.implementation,
       built: ctx.registry.built(),
       link: source.lastStatus(),
       metrics: source.snapshot(),

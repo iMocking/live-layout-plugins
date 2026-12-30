@@ -516,7 +516,9 @@ test("真 socket：config.apply 的音量 / 阈值 / 名单 / enhancer / 换源�
     "开关只改快照口径：不得重放时间线、不得制造新事件（REQ-19 的代价面）",
   );
 
-  // 换源：open 通道在本机没有凭据 → UnavailableSource，且不影响传输面
+  // 换源：open 通道在本机没有凭据 → 真实现自报「未配置」，且不影响传输面（DEC-110 起
+  // 这一档由 OpenPlatformSource 自己念，不再是注册表的占位源；理由码从 source-not-ready
+  // 变成 open-cred-unconfigured，运营面据此才能分流「缺密钥」与「缺 app_id」）
   rec.send({
     v: ENVELOPE_VERSION,
     seq: 6,
@@ -527,17 +529,17 @@ test("真 socket：config.apply 的音量 / 阈值 / 名单 / enhancer / 换源�
   });
   const switched = await waitStatus(
     port,
-    (b) => (b.source.implementation === "UnavailableSource" ? b.source : null),
-    "切到 open 后由不可用源接管",
+    (b) => (b.source.implementation === "OpenPlatformSource" ? b.source : null),
+    "切到 open 后由真实现接管（缺凭据 → unconfigured）",
   );
   assert.equal(switched.kind, "open");
   assert.equal(switched.available, false);
   assert.equal(switched.link.state, "unconfigured");
   assert.equal(switched.link.degraded, false);
-  assert.equal(switched.link.reasonCode, "source-not-ready");
+  assert.equal(switched.link.reasonCode, "open-cred-unconfigured");
   assert.equal(rec.closed, null, "换源不得把运维页面踢下线");
 
-  // 同一枚 UnavailableSource 会被缓存复用：切回 stub 时它先被 stop（状态改写成
+  // 同一枚实例会被缓存复用：切回 stub 时它先被 stop（状态改写成
   // disconnected/degraded），再次切到 open 时 start 必须发新鲜的未配置态，不能把 stop 残态带回来
   rec.send({
     v: ENVELOPE_VERSION,
@@ -563,17 +565,52 @@ test("真 socket：config.apply 的音量 / 阈值 / 名单 / enhancer / 换源�
   const reSwitched = await waitStatus(
     port,
     (b) =>
-      b.source.implementation === "UnavailableSource" && b.source.link.state === "unconfigured"
+      b.source.implementation === "OpenPlatformSource" && b.source.link.state === "unconfigured"
         ? b.source
         : null,
     "再次切到 open 后状态回到未配置（不带 stop 残态）",
   );
   assert.equal(reSwitched.kind, "open");
   assert.equal(reSwitched.link.state, "unconfigured");
-  assert.equal(reSwitched.link.degraded, false, "重新启动的不可用源带着 stop 时的 degraded 残态");
-  assert.equal(reSwitched.link.reasonCode, "source-not-ready");
+  assert.equal(reSwitched.link.degraded, false, "重新启动的通道带着 stop 时的 degraded 残态");
+  assert.equal(reSwitched.link.reasonCode, "open-cred-unconfigured");
   assert.equal(reSwitched.link.sinceTs, 1700000000000);
   assert.equal(rec.closed, null, "再次换源仍不得把运维页面踢下线");
+});
+
+test("首挂载按在盘配置选通道：source.active=open 不需要先收一帧 config.apply（DEC-110）", async () => {
+  // 这条臂锁的是装配层那处修正：`SourceRegistry.currentKind` 初值是 `stub`，若首挂载直接
+  // `currentSource(ctx)`，则 `source.active: open` 与 `--source open` 都要等一次 restartSource
+  // 才生效——状态面 `kind=stub` 是「三项配置全绿却一条弹幕都没有」的唯一自证。
+  // Go 侧同处早已修过（`internal/transport/server.go:325-334`，DEC-96 §10.5 E4）。
+  const { port } = await boot({
+    autoStartSource: true,
+    // 校验表对 `source` 块是逐键必填（`source.seed` / `source.enhancer` 缺一项就整份 invalid），
+    // 所以这里克隆示例配置只换 `active` 一枚，不给臂留一份注定被判无效的配置。
+    baseConfig: {
+      ...exampleConfigObject(),
+      source: { ...exampleConfigObject().source, active: "open" },
+    },
+  });
+  const opened = await waitStatus(
+    port,
+    (b) => (b.source.kind === "open" ? b.source : null),
+    "首挂载即由官方通道接管（无入站帧）",
+  );
+  assert.equal(opened.implementation, "OpenPlatformSource");
+  // 临时仓库根里没有 secrets 文件 → 真实现自报「未配置」，且不发一次网络请求（T-3.6 的门）
+  assert.equal(opened.available, false, "缺凭据时 available 是状态而不是错误");
+  assert.equal(opened.link.state, "unconfigured");
+  assert.equal(opened.link.reasonCode, "open-cred-unconfigured");
+
+  // 控制臂：不写 `source.active` 时首挂载仍是 stub——修正不得把默认值一起改掉
+  const { port: defaultPort } = await boot({ autoStartSource: true });
+  const defaulted = await waitStatus(
+    defaultPort,
+    (b) => (b.source.implementation === "StubSource" ? b.source : null),
+    "缺省仍是 stub 通道",
+  );
+  assert.equal(defaulted.kind, "stub");
 });
 
 test("脏补丁：越界值、未知键、坏 filter 形状都只被拒绝，配置不动、连接保留", async () => {

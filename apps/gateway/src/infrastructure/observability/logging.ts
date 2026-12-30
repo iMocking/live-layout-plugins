@@ -28,6 +28,14 @@ export type LogLayer =
   | "transport.ws"
   | "transport.http"
   | "source.stub"
+  /**
+   * 官方通道（Node 载体移植，DEC-110）。层名由**接线方**决定而不是源内部自定，
+   * 与 Go 侧 `internal/transport/openlive.go` 把 `"openlive"` 传给 `log.Debug` 同形制；
+   * 这里改用 `source.*` 前缀是为了让日志检索面上「数据源三通道」成一个族。
+   * 注意：契约件的 12 枚层名表（`scripts/lib/contract-pack.mjs` 的 `LOG_LAYERS`，
+   * 由 Go 侧 pack_test 钉住）**不含**本层，也不该为此重生成（DEC-108 ③）。
+   */
+  | "source.open"
   | "hub"
   | "pin"
   /** 当日计划的读写（DEC-51；只报条数 / rev / 原因码，条目正文不进日志） */
