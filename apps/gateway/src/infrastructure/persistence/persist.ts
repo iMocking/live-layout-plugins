@@ -491,33 +491,9 @@ export function stageLocalYamlPatch(
   value: unknown,
   opts: { literal?: boolean; headComment?: string } = {},
 ): LocalYamlStage {
-  let doc: Document;
-  let created = false;
-  try {
-    if (existsSync(file)) {
-      const parsed = parseDocument(readFileSync(file, "utf8"), { keepSourceTokens: false });
-      if (parsed.errors.length > 0) {
-        // 只给 code + 行列，不给 message 原文：后者带的是**出错那行的正文**（见 yamlErrorBrief）。
-        return {
-          ok: false,
-          reasonCode: "read-failed",
-          detail: yamlErrorBrief(parsed.errors[0]),
-        };
-      }
-      doc = parsed;
-      // 空文件 / 纯注释文件解析成 contents === null：补一个空映射再写目标键。
-      // 必须是**带 schema 的** YAMLMap：`Collection.setIn` 只在 `node === undefined && this.schema`
-      // 时才替中间层造映射（node_modules/yaml/dist/nodes/Collection.js:141），裸 new 出来的
-      // 空 map 没有 schema，`["filter","rules"]` 这种两级路径会抛「Expected YAML collection at filter」。
-      if (doc.contents === null) doc.contents = new YAMLMap(doc.schema);
-    } else {
-      doc = new Document(undefined);
-      doc.contents = new YAMLMap(doc.schema);
-      created = true;
-    }
-  } catch (error) {
-    return { ok: false, reasonCode: "read-failed", detail: errShort(error) };
-  }
+  const loaded = loadLocalYamlDoc(file);
+  if (!loaded.loaded) return { ok: false, reasonCode: loaded.reasonCode, detail: loaded.detail };
+  const { doc, created } = loaded;
   if (!(doc.contents instanceof YAMLMap)) {
     return { ok: false, reasonCode: "read-failed", detail: "根节点不是映射" };
   }
@@ -529,9 +505,63 @@ export function stageLocalYamlPatch(
   } catch (error) {
     return { ok: false, reasonCode: "write-failed", detail: errShort(error) };
   }
+  return finishLocalYamlStage(doc, created, opts.headComment);
+}
+
+/**
+ * 读并解析本机覆盖层，给三条就地改写通道共用（单键 / 多键 / 凭据三张表）。
+ *
+ * 空文件 / 纯注释文件解析成 `contents === null`：补一个空映射再写目标键。
+ * 必须是**带 schema 的** YAMLMap：`Collection.setIn` 只在 `node === undefined && this.schema`
+ * 时才替中间层造映射（node_modules/yaml/dist/nodes/Collection.js:141），裸 new 出来的
+ * 空 map 没有 schema，`["filter","rules"]` 这种两级路径会抛「Expected YAML collection at filter」。
+ */
+/**
+ * 读盘结果。判别位刻意叫 `loaded` 而不复用 `ok`：`LocalYamlStage` 的成功分支也带 `ok: true`，
+ * 两条并成 union 后 `if (!loaded.ok)` narrow 不掉「暂存成功」那一支，调用方就拿不到 `doc`。
+ */
+type LocalYamlLoad =
+  | { loaded: true; doc: Document; created: boolean }
+  | { loaded: false; reasonCode: FilterAppendRefusal; detail: string };
+
+function loadLocalYamlDoc(file: string): LocalYamlLoad {
+  try {
+    let doc: Document;
+    let created = false;
+    if (existsSync(file)) {
+      const parsed = parseDocument(readFileSync(file, "utf8"), { keepSourceTokens: false });
+      if (parsed.errors.length > 0) {
+        // 只给 code + 行列，不给 message 原文：后者带的是**出错那行的正文**（见 yamlErrorBrief）。
+        return {
+          loaded: false,
+          reasonCode: "read-failed",
+          detail: yamlErrorBrief(parsed.errors[0]),
+        };
+      }
+      doc = parsed;
+      created = false;
+    } else {
+      doc = new Document(undefined);
+      created = true;
+    }
+    // 空文件 / 纯注释文件解析成 `contents === null`：补一个空映射再写目标键（经 `doc: Document`
+    // 这个宽类型赋值，`parseDocument` 的 `Document.Parsed` 会拒收未参数化的 YAMLMap）。
+    if (doc.contents === null || doc.contents === undefined) doc.contents = new YAMLMap(doc.schema);
+    return { loaded: true, doc, created };
+  } catch (error) {
+    return { loaded: false, reasonCode: "read-failed", detail: errShort(error) };
+  }
+}
+
+/** 序列化 + 新建文档的文件头注释 + 「改写后仍能解成映射」的回读自检（两条通道共用出口） */
+function finishLocalYamlStage(
+  doc: Document,
+  created: boolean,
+  headComment?: string,
+): LocalYamlStage {
   let text = String(doc.toString());
-  if (created && opts.headComment) {
-    text = "# " + opts.headComment + "\n" + text;
+  if (created && headComment) {
+    text = "# " + headComment + "\n" + text;
   }
   const parsedBack = doc.toJS();
   if (typeof parsedBack !== "object" || parsedBack === null || Array.isArray(parsedBack)) {
@@ -553,4 +583,196 @@ export function setLocalYamlPath(
   return wrote.ok
     ? { ok: true, bytes: wrote.bytes, backup: wrote.backup, created: staged.created }
     : { ok: false, reasonCode: wrote.reasonCode, detail: wrote.detail };
+}
+
+/* ---------------- 多键就地改写与本机凭据段（DEC-88 / DEC-95 卡 A 的 Node 对位） ---------------- */
+
+/** 一处改写：`path` 是键路径（末段是写入的键），`value` 是新值 */
+export interface LocalYamlEdit {
+  path: (string | number)[];
+  value: unknown;
+  /** 值编成字面块标量（`|`）：名单正文一类恒以换行收尾的内容 */
+  literal?: boolean;
+}
+
+/**
+ * 取（或按 Go `yamlChildMapping` 的形制造出）某条前缀路径下的映射节点。
+ *
+ * 与 `stageLocalYamlPatch` 的关键差别在这里：**中间层已存在但不是映射时，本函数就地把它升级成
+ * 空映射并保留注释位**，而单键通道走 `doc.setIn` 因而会抛 `write-failed`。这不是随手放宽——
+ * Go 侧两条通道本来就不对称（`setYAMLFilterRules` 对非映射的 `filter` 报错「filter 必须是映射」，
+ * `yamlChildMapping` 则注释「值本身必须丢弃：留着 `secrets: <一句话>` 这种写法时无法只改一个子键」），
+ * 本函数服务的是后者。值必须丢弃而不是转成子键：一份 `secrets: 我的密钥` 里没有任何可保留的结构。
+ */
+function ensureYamlMapping(doc: Document, path: (string | number)[]): YAMLMap | null {
+  if (!(doc.contents instanceof YAMLMap)) return null;
+  let node: YAMLMap = doc.contents;
+  for (const key of path) {
+    const child = node.get(key, true);
+    if (child instanceof YAMLMap) {
+      node = child;
+      continue;
+    }
+    const made = new YAMLMap(doc.schema);
+    if (child instanceof Scalar) {
+      made.commentBefore = child.commentBefore;
+      made.comment = child.comment;
+    }
+    node.set(key, made);
+    node = made;
+  }
+  return node;
+}
+
+/** 在一个映射上写一枚标量，沿用旧值的注释位（Go `yamlSetScalar` 同形制） */
+function setYamlScalar(map: YAMLMap, key: string, value: unknown, literal = false): void {
+  const prev = map.get(key, true);
+  const next = literal && typeof value === "string" ? literalScalar(value) : null;
+  const node = next ?? new Scalar(value as string);
+  if (prev instanceof Scalar) carryComments(prev, node);
+  map.set(key, node);
+}
+
+/**
+ * 给某枚**键节点**挂行前注释（Go 是把 HeadComment 写在 key node 上，不是 value node）。
+ *
+ * 键可能是一枚裸 JS 字符串：`YAMLMap.set()` 只把**值**转成节点，键保持原样，因此
+ * 程序化新建的那份文档（`created === true` 这条腿）里键不是 `Scalar`，而注释只能挂在节点上——
+ * 直接 `instanceof Scalar` 匹配会让 Go 有、本载体该有这两行说明静默消失（首轮就是这样）。
+ * 这里把裸键提上来，已解析的文档（键本就是 `Scalar`）走同一条路径不变。
+ *
+ * 另有一处形制差：Go 的 `yaml.v3` 在写注释时，若文本不以 `#` 开头就补 `#` **+ 空格**
+ * （`emitterc.go:2001`），而 JS 的 `yaml` 包把 `commentBefore` 原样接在 `#` 后面。少补这枚空格，
+ * 产出的本机层会比 Go 少一个空格（注释文本本身逐字相同，但两侧文件不再逐字节可比）。
+ */
+function setYamlKeyComment(map: YAMLMap, key: string, text: string): void {
+  const keyText = (node: unknown): string =>
+    node instanceof Scalar ? String(node.value) : String(node);
+  const entry = map.items.find((item) => keyText(item.key) === key);
+  if (!entry) return;
+  const node = entry.key instanceof Scalar ? entry.key : new Scalar(key);
+  entry.key = node;
+  if (!node.commentBefore) node.commentBefore = text.startsWith("#") ? text.slice(1) : ` ${text}`;
+}
+
+/**
+ * 一次改写完本层的多枚键（`storage.save` 走这一条：只改 `persist.enabled`）。
+ *
+ * 与 `stageLocalYamlPatch` 同样**不落盘**：返回「待写文本 + 改写后的解析值」，调用方据此先把
+ * 模板与本机层的合并结果送去校验，通过再写。
+ */
+export function stageLocalYamlEdits(
+  file: string,
+  edits: readonly LocalYamlEdit[],
+  opts: { headComment?: string } = {},
+): LocalYamlStage {
+  if (edits.length === 0) {
+    // 空改写集不是「无事可做」而是调用方接线错了：真按 no-op 返回会写出一份内容不变、
+    // 但换行符与键序都可能变的本机层（`doc.toString()` 恒输出 LF）。
+    return { ok: false, reasonCode: "write-failed", detail: "改写集为空" };
+  }
+  const loaded = loadLocalYamlDoc(file);
+  if (!loaded.loaded) return { ok: false, reasonCode: loaded.reasonCode, detail: loaded.detail };
+  const { doc, created } = loaded;
+  if (!(doc.contents instanceof YAMLMap)) {
+    return { ok: false, reasonCode: "read-failed", detail: "根节点不是映射" };
+  }
+  try {
+    for (const edit of edits) {
+      const trail = edit.path.slice(0, -1);
+      const leaf = edit.path[edit.path.length - 1];
+      if (leaf === undefined)
+        return { ok: false, reasonCode: "write-failed", detail: "键路径为空" };
+      const map = ensureYamlMapping(doc, trail);
+      if (!map) return { ok: false, reasonCode: "write-failed", detail: "根节点不是映射" };
+      setYamlScalar(map, String(leaf), edit.value, edit.literal === true);
+    }
+  } catch (error) {
+    return { ok: false, reasonCode: "write-failed", detail: errShort(error) };
+  }
+  return finishLocalYamlStage(doc, created, opts.headComment);
+}
+
+/** `secrets.set` 要写的三枚引用名（都取自在盘生效配置，载荷里没有） */
+export interface SecretsYamlRefs {
+  idRef: string;
+  codeRef: string;
+  credRef: string;
+}
+
+/** `secrets.set` 的三枚待写值；空串 = 这一枚不动（Go 的 `setYAMLSecrets` 同口径） */
+export interface SecretsYamlValues {
+  room: string;
+  sessdata: string;
+  authCode: string;
+}
+
+/** 新建本机层时给三枚键的说明注释，逐字对齐 Go `newLocalConfigDocForSecrets` */
+const SECRETS_CREATED_COMMENTS = {
+  root:
+    "config/config.local.yaml — 本机覆盖写（已被 .gitignore 忽略）；secrets.set 只改 secrets.rooms / " +
+    "secrets.codes / secrets.credentials 下被引用的那几键，其余覆盖与注释保留",
+  rooms: "secrets.set 写入（DEC-95 卡 A）：真值只留本机，此文件被 .gitignore 忽略",
+  credentials:
+    "官方通道身份码由运营面写入（REQ-26）；access_key / access_secret / appId 仍手填本文件",
+} as const;
+
+/**
+ * 只改 / 追加 `secrets.rooms.<idRef>`、`secrets.codes.<codeRef>`、`secrets.credentials.<credRef>.authCode`
+ * 三键，其余覆盖键、键序与注释保留（Go `setYAMLSecrets` + `newLocalConfigDocForSecrets` 的 Node 对位）。
+ *
+ * 三枚值分落三张表是**刻意的不同格**：`codes.<codeRef>` 今天装的是观众态 SESSDATA，把身份码也写进
+ * 那一格会让官方通道拿 SESSDATA 去打线上（DEC-100 的落点更正）。同样刻意的是**只写被引用到的那几枚键**：
+ * 本机层绝不写整份 secrets 表，否则入库模板新增的引用名会被本机层钉死。
+ */
+export function stageLocalYamlSecrets(
+  file: string,
+  refs: SecretsYamlRefs,
+  values: SecretsYamlValues,
+): LocalYamlStage {
+  const edits: LocalYamlEdit[] = [];
+  if (values.room !== "")
+    edits.push({ path: ["secrets", "rooms", refs.idRef], value: values.room });
+  if (values.sessdata !== "") {
+    edits.push({ path: ["secrets", "codes", refs.codeRef], value: values.sessdata });
+  }
+  if (values.authCode !== "") {
+    edits.push({
+      path: ["secrets", "credentials", refs.credRef, "authCode"],
+      value: values.authCode,
+    });
+  }
+  if (edits.length === 0) {
+    return { ok: false, reasonCode: "write-failed", detail: "没有要写的凭据键" };
+  }
+  const loaded = loadLocalYamlDoc(file);
+  if (!loaded.loaded) return { ok: false, reasonCode: loaded.reasonCode, detail: loaded.detail };
+  const { doc, created } = loaded;
+  if (!(doc.contents instanceof YAMLMap)) {
+    return { ok: false, reasonCode: "read-failed", detail: "根节点不是映射" };
+  }
+  try {
+    for (const edit of edits) {
+      const trail = edit.path.slice(0, -1);
+      const leaf = edit.path[edit.path.length - 1];
+      if (leaf === undefined)
+        return { ok: false, reasonCode: "write-failed", detail: "键路径为空" };
+      const map = ensureYamlMapping(doc, trail);
+      if (!map) return { ok: false, reasonCode: "write-failed", detail: "根节点不是映射" };
+      setYamlScalar(map, String(leaf), edit.value);
+    }
+    if (created) {
+      // 注释只在新建文档上补：Go 的新建路径与就地改路径是两处构造，就地改那条不动别人的注释位
+      const secrets = doc.contents.get("secrets", true);
+      if (secrets instanceof YAMLMap) {
+        if (values.room !== "") setYamlKeyComment(secrets, "rooms", SECRETS_CREATED_COMMENTS.rooms);
+        if (values.authCode !== "") {
+          setYamlKeyComment(secrets, "credentials", SECRETS_CREATED_COMMENTS.credentials);
+        }
+      }
+    }
+  } catch (error) {
+    return { ok: false, reasonCode: "write-failed", detail: errShort(error) };
+  }
+  return finishLocalYamlStage(doc, created, created ? SECRETS_CREATED_COMMENTS.root : undefined);
 }

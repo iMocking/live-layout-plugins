@@ -12,16 +12,19 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { connect } from "node:net";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { LOOPBACK_HOST } from "@soforge/live-layout-shared/server";
 import {
+  CONFIG_WRITE_ORIGINS,
   GatewayLogger,
   STATUS_PATH,
   LOG_EXPORT_PATH,
   WS_PATH,
   bindFromGatewayUrl,
+  configWriteAllowed,
   configWriteOrigins,
   evaluateBind,
   gatewayConfigOrigin,
@@ -337,4 +340,69 @@ test("gatewayConfigOrigin 对同一地址的带括号与不带括号写法产出
     `白名单里混进了二次包裹的源：${origins.join(" | ")}`,
   );
   assert.ok(origins.includes(expected), "自托管源没按浏览器实际会发的那串算");
+});
+
+/* ------------------------------------------------------------------ *
+ * DEC-112：来源白名单的成员与判定向量**直接读契约件**比对，测试里不再抄第三份清单
+ *
+ * 为什么必须这样钉：`transport.origin` 那段（`staticOrigins` / `evaluatedAgainst` / `vectors`
+ * / `sameOriginInvariant`）本来就是两侧共用的判据复制品，用例再抄一份静态数组就成了第三个
+ * 来源——而抄的那份恰恰会停在本载体回捞时的样子：只有 live 一枚。DEC-86 把 console 迁到下一枚
+ * 端口时改的是 Go 与契约件，本载体的静态名单没跟着动，于是配置台页（Origin = console 的 Vite 源）
+ * 在 Node 网关上**六条写帧一条都发不动**，症状长得像「页面坏了」而不是「名单缺一员」。
+ * 本批是一次真进程实测撞出来的：从 console 源发 `storage.save` ⇒ `storageRejectedOrigin` +1、
+ * `lastError.code` = `storage-origin`、盘一个字节不动，而按契约件那个来源应当写得进。
+ * ------------------------------------------------------------------ */
+
+const CONTRACT_ORIGIN = JSON.parse(
+  readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "contract", "gateway-v1.json"),
+    "utf8",
+  ),
+).transport.origin;
+
+test("静态名单 = 契约件 `transport.origin.staticOrigins`（枚数与序都对得上；缺的那枚就是配置台）", () => {
+  assert.deepEqual(
+    [...CONFIG_WRITE_ORIGINS],
+    CONTRACT_ORIGIN.staticOrigins,
+    `静态名单与契约件不同源：代码 ${JSON.stringify(CONFIG_WRITE_ORIGINS)} / 契约 ${JSON.stringify(
+      CONTRACT_ORIGIN.staticOrigins,
+    )}`,
+  );
+});
+
+test("契约件 `transport.origin.vectors` 的每一条判定向量都在本载体复现（含无 Origin 放行与同源现算）", () => {
+  const { port, host } = CONTRACT_ORIGIN.evaluatedAgainst;
+  const origins = configWriteOrigins(port, host);
+  for (const vector of CONTRACT_ORIGIN.vectors) {
+    assert.equal(
+      configWriteAllowed(vector.origin, origins),
+      vector.expect,
+      `向量失效：origin=${JSON.stringify(vector.origin)} 期望 ${vector.expect}（${vector.why}）；名单 ${origins.join(" | ")}`,
+    );
+  }
+  // 装配面自证：整份名单比静态兜底只多一枚自托管源，且这枚**不来自**契约件的字面复制
+  assert.equal(
+    origins.length,
+    CONTRACT_ORIGIN.staticOrigins.length + 1,
+    `名单枚数不是「静态成员 + 现算同源」：${origins.join(" | ")}`,
+  );
+  assert.equal(
+    configWriteAllowed(`http://${host}:${port}`, CONFIG_WRITE_ORIGINS),
+    false,
+    "静态兜底名单本不该含自托管源（含了就是判定面与装配面抄了同一份）",
+  );
+});
+
+test("同源不变量按契约件 `sameOriginInvariant` 逐条走：带括号与裸写算出同一个源，名单里无畸形成员", () => {
+  const { port } = CONTRACT_ORIGIN.evaluatedAgainst;
+  for (const row of CONTRACT_ORIGIN.sameOriginInvariant) {
+    const expected = row.expectTemplate.replace("{port}", String(port));
+    assert.equal(gatewayConfigOrigin(port, row.host), expected, `模板拼装失效：${row.host}`);
+    assert.equal(
+      gatewayConfigOrigin(port, row.host),
+      gatewayConfigOrigin(port, row.expectSameAs),
+      `同一地址的两种写法不同源：${row.host} vs ${row.expectSameAs}`,
+    );
+  }
 });

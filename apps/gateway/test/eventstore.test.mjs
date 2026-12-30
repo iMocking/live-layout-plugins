@@ -311,6 +311,184 @@ test("driver-unknown / postgres 三态：dsn-missing、dsn-placeholder、open-fa
 });
 
 /* ------------------------------------------------------------------ *
+ * DEC-112 驱动档位（用户裁决原句：「sqlite 始终作为 pg 的下位替代。除非用户手动在
+ * 配置中切换为 pg。」）—— 这一节钉的是**档位**，不是原因码：
+ *
+ *  - 默认档 = sqlite，且「DSN 已配好」这种环境事实不构成切换理由（切换只能来自 `persist.driver`）；
+ *  - postgres 的任何失败都停在 `driver: "postgres"`，绝不改成 sqlite、也不在失败后
+ *    另开一条 sqlite 通路（本机 `node:sqlite` 恒可用，所以「顺手回落」在这侧是零成本的
+ *    实现诱惑 —— 正因如此它必须被断死，而不是靠约定）；
+ *  - 反过来 sqlite 档也不许「检测到可用 PG 就升档」。
+ *
+ * 与上一件的分工要说清：`driver-unknown / postgres 三态` 钉的是每枚原因码有名，
+ * 本件钉的是**档位不换**，因此这里重复跑同一批配置形制（不是重复断言）。
+ * 注入的 `openPostgres` 句柄用 `node:sqlite` 顶上：它证明的是「postgres 这条腿真的
+ * 走了注入句柄、没去碰 sqlite 文件」，**不**证明任何 PG 方言行为（本仓无 PG 实例，
+ * 该欠账记在 DEC-112 未证段）。
+ * ------------------------------------------------------------------ */
+
+const PG_DSN = "postgres://lint-user@127.0.0.1:5432/lint-db";
+const pgSecrets = () => ({ databases: { events: { dsn: PG_DSN } } });
+
+test("DEC-112 ①：出厂默认档是 sqlite；配了 DSN 也不会自动切到 postgres", () => {
+  assert.equal(defaultPersistConfig().driver, "sqlite", "默认档即下位替代（裁决前半句）");
+  assert.equal(PERSIST_DRIVERS.includes("sqlite"), true);
+  const dir = tempRoot();
+  const built = [];
+  const store = openStore(
+    // driver 留在默认（sqlite），dsnRef / DSN 都齐备：这是「环境里有 PG」的形状
+    enabled({ dsnRef: "events" }),
+    pgSecrets(),
+    dir,
+    { now, withoutWorker: true, openPostgres: (dsn) => built.push(dsn) && null },
+  );
+  const status = store.status();
+  assert.equal(status.driver, "sqlite", "有 DSN 就升档 = 用环境事实顶掉用户配置");
+  assert.equal(status.state, "ready");
+  assert.deepEqual(built, [], "sqlite 档不许触碰 PG 建库位（无自动升档）");
+  assert.equal(existsSync(join(dir, SQLITE_FILE_NAME)), true);
+  store.close();
+});
+
+test("DEC-112 ②：postgres 的四条失败腿都停在 postgres 档，失败后也不另开 sqlite 通路", () => {
+  const cases = [
+    { driver: "mysql", dsnRef: "", secrets: null, reason: "driver-unknown" },
+    { driver: "postgres", dsnRef: "", secrets: null, reason: "dsn-missing" },
+    {
+      driver: "postgres",
+      dsnRef: "events",
+      secrets: { databases: { events: { dsn: "<postgres DSN>" } } },
+      reason: "dsn-placeholder",
+    },
+    {
+      driver: "postgres",
+      dsnRef: "events",
+      // 真 DSN、但没有建库位：这一支最像「运行期才发现连不上」，也最容易被写成回落
+      secrets: pgSecrets(),
+      reason: "open-failed",
+    },
+  ];
+  for (const item of cases) {
+    const dir = tempRoot();
+    const store = openStore(
+      enabled({ driver: item.driver, dsnRef: item.dsnRef }),
+      item.secrets,
+      dir,
+      { now, withoutWorker: true },
+    );
+    const status = store.status();
+    assert.equal(
+      status.driver,
+      item.driver === "mysql" ? "mysql" : "postgres",
+      `${item.reason} 之后档位必须还是**配置里那一枚**（裁决后半句的反面：自动换档）`,
+    );
+    assert.notEqual(status.driver, "sqlite", item.reason);
+    // 失败后再写一轮：回落最常见的形状不是改状态，而是「写入时另开一条 sqlite 通路」
+    store.enqueue(envelope(1, "chat.raw", { actor: { openId: "o-1" }, text: "档位探针" }));
+    store.flushPending();
+    assert.equal(store.written, 0, item.reason);
+    assert.equal(store.dropped, 0, `${item.reason} 是不可用，不是背压（§5.7 的 dropped 口径）`);
+    assert.equal(existsSync(join(dir, SQLITE_FILE_NAME)), false, item.reason);
+    assert.equal(store.isOpen, false, item.reason);
+    store.close();
+  }
+});
+
+test("DEC-112 ③：postgres 腿全程用注入句柄——迁移、会话行、事件行都在 PG 侧，sqlite 文件一个都不造", () => {
+  const root = tempRoot();
+  const dir = join(root, "data");
+  const pgFile = join(root, "pg-shaped.db");
+  const seen = [];
+  const store = openStore(enabled({ driver: "postgres", dsnRef: "events" }), pgSecrets(), dir, {
+    now,
+    withoutWorker: true,
+    sourceKind: "open",
+    openPostgres: (dsn) => {
+      seen.push(dsn);
+      return new DatabaseSync(pgFile);
+    },
+  });
+  assert.deepEqual(seen, [PG_DSN], "建库位吃到的必须是**解析后的 DSN**，不是引用名");
+  const status = store.status();
+  assert.equal(status.driver, "postgres");
+  assert.equal(status.state, "ready");
+  assert.equal(status.schemaVersion, 1);
+  assert.equal(
+    existsSync(join(dir, SQLITE_FILE_NAME)),
+    false,
+    "postgres 档造出了 sqlite 文件 = 双写",
+  );
+  assert.equal(
+    existsSync(dir),
+    false,
+    "postgres 档不该建 sqlite 的数据目录（mkdir 只在 sqlite 腿）",
+  );
+
+  // 结构与会话行都落在注入句柄上。表 / 索引名单与上面「建表形制」那条逐字相同：
+  // 两条腿共用同一份 `defaultMigrations`，所以 PG 句柄上的结构面**必须**与 sqlite 腿同形，
+  // 否则收口批换回 Go + 真 PG 时，迁移脚本对不上现盘结构。
+  const probe = new DatabaseSync(pgFile);
+  try {
+    const names = probe
+      .prepare(
+        "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      )
+      .all()
+      .map((r) => `${r.type}:${r.name}`);
+    assert.deepEqual(names, [
+      "index:idx_events_actor",
+      "index:idx_events_ts",
+      "index:idx_events_type_ts",
+      "index:uq_events_session_seq",
+      "table:events",
+      "table:schema_migrations",
+      "table:sessions",
+    ]);
+    assert.equal(
+      probe.prepare("SELECT id, source FROM sessions").all()[0].source,
+      "open",
+      "sessions.source 取的是注入的 sourceKind",
+    );
+    store.enqueue(envelope(1, "chat.raw", { actor: { openId: "o-1" }, text: "PG 档探针" }));
+    store.flushPending();
+    assert.equal(store.written, 1);
+    assert.equal(probe.prepare("SELECT COUNT(*) AS n FROM events").all()[0].n, 1);
+    store.close();
+    assert.equal(
+      probe.prepare("SELECT ended_at FROM sessions").all()[0].ended_at,
+      BASE_TS,
+      "close 的收尾写在 PG 句柄上（同一份连接，不是另开文件）",
+    );
+  } finally {
+    // Windows 上没关的句柄会把临时目录扣住（本文件头的收尾纪律）
+    probe.close();
+  }
+});
+
+test("DEC-112 ④：迁移在 PG 句柄上失败也只报 postgres/open，不回炉 sqlite", () => {
+  const root = tempRoot();
+  const dir = join(root, "data");
+  const seen = [];
+  const store = openStore(enabled({ driver: "postgres", dsnRef: "events" }), pgSecrets(), dir, {
+    now,
+    withoutWorker: true,
+    openPostgres: (dsn) => {
+      seen.push(dsn);
+      return new DatabaseSync(join(root, "broken.db"));
+    },
+    // 迁移表换成「第一版就抛」的那一枚：失败点在建库之后、写状态之前
+    migrations: [{ version: 1, up: () => assert.fail("注入：迁移在 PG 句柄上失败") }],
+  });
+  const status = store.status();
+  assert.equal(status.driver, "postgres", "迁移失败也不是换档的理由");
+  assert.equal(status.state, "unavailable");
+  assert.equal(status.reasonCode, "migrate-failed");
+  assert.equal(seen.length, 1, "只建一次库；再建一次就是「先 PG 后 sqlite」的换档形状");
+  assert.equal(existsSync(join(dir, SQLITE_FILE_NAME)), false);
+  store.close();
+});
+
+/* ------------------------------------------------------------------ *
  * 闸门顺序与计数（§5.7）
  * ------------------------------------------------------------------ */
 

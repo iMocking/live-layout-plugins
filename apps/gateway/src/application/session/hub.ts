@@ -54,8 +54,14 @@ export const MAX_CONNECTIONS_PER_VIEW = 1;
 /** 未声明 hello 的连接上限（探针、测试、刚握手到一半的页面） */
 export const MAX_UNDECLARED_CONNECTIONS = 2;
 
-/** 过来源门槛的四枚上行写帧（帧种同时决定日志层名与原因码前缀，一处对齐） */
-type WriteFrameKind = "config" | "rundown" | "filter" | "theme";
+/**
+ * 过来源门槛的六枚上行写帧（帧种同时决定日志层名与原因码前缀，一处对齐）。
+ *
+ * `storage` / `secrets` 两枚是本轮补上的最后两条写通道（DEC-88 / DEC-95 卡 A 的 Node 对位，DEC-112）：
+ * 它们与其余四枚共用同一条帧级门槛（REQ-47），因此也共用「被来源拒时不发下行帧」这条硬边界——
+ * 一份未过门槛的连接拿到 `secrets.state`，等于把本机凭据的脱敏指纹（长度）送给外部页面。
+ */
+type WriteFrameKind = "config" | "rundown" | "filter" | "theme" | "storage" | "secrets";
 
 /**
  * 帧种 → 被来源拒时走哪条计数。各帧种**分列**而不是共用 `configRejectedOrigin`（DEC-51 第 4 项）：
@@ -66,6 +72,8 @@ const ORIGIN_COUNTERS = {
   rundown: "rundownRejectedOrigin",
   filter: "filterRejectedOrigin",
   theme: "themeRejectedOrigin",
+  storage: "storageRejectedOrigin",
+  secrets: "secretsRejectedOrigin",
 } as const satisfies Record<WriteFrameKind, keyof HubCounters>;
 
 /** 拒绝文案里的帧种名（日志与状态面都只到这里为止，载荷正文一律不进） */
@@ -74,7 +82,12 @@ const FRAME_LABEL: Record<WriteFrameKind, string> = {
   rundown: "清单",
   filter: "名单",
   theme: "主题",
+  storage: "落库",
+  secrets: "凭据",
 };
+
+/** 握手补发 `storage.state` / `secrets.state` 的视图集（对位 Go `inbound.go:738` 的 `ops || editor`） */
+const LOCAL_STATE_VIEWS: readonly string[] = ["ops", "editor"];
 
 export interface HubClient {
   readonly id: number;
@@ -147,6 +160,25 @@ export interface HubCounters {
   themeRejected: number;
   themeRejectedOrigin: number;
   themeStatesSent: number;
+  /**
+   * 落库开关写盘（DEC-88 / DEC-112）：`storageSaved` 只在覆盖层落盘成功后 +1；被拒分两列
+   * （载荷非法 / 合并校验不过 vs 来源不在白名单）。`storageStatesSent` = 发出去的 `storage.state`
+   * 帧数，握手补发与单播回执都计——它与 `storageSaved` 不等，因为一次被拒也要回一份当前状态。
+   */
+  storageSaved: number;
+  storageRejected: number;
+  storageRejectedOrigin: number;
+  storageStatesSent: number;
+  /**
+   * 本机凭据写盘（DEC-95 卡 A / DEC-112）：四条腿与 storage 同形制。这一对的差别只在
+   * 「写成功即重装载」（房间号与 SESSDATA 读不到就是无弹幕，不能等重启），因此
+   * `secretsSaved` 与「源已用上新值」之间还隔着一次重拨，判据在 `secrets.state` 的
+   * `reloadRequired` 位上（false 才是「本进程已经在用盘上值」）。
+   */
+  secretsSaved: number;
+  secretsRejected: number;
+  secretsRejectedOrigin: number;
+  secretsStatesSent: number;
   pinsApplied: number;
   pinsUnknownRef: number;
   heartbeatsSent: number;
@@ -220,7 +252,57 @@ export interface InboundApi {
   themeState?(): InboundThemeState;
   /** 主题校验 → 落盘 → 返回新状态；成功由 Hub 广播，失败由 Hub 单播回执 */
   saveTheme?(theme: unknown): InboundThemeResult;
+  /** 落库开关的当前状态（配置目标值 + 运行期快照）；未接线时握手与回执都静默跳过 */
+  storageState?(): InboundStorageState;
+  /** 载荷校验 → 只改 `persist.enabled` 落盘 → 返回新状态；**不热启停存储**（DEC-88） */
+  saveStorage?(payload: unknown): InboundStorageResult;
+  /** 本机凭据的脱敏视图（十键，无原文）；未接线时握手与回执都静默跳过 */
+  secretsState?(): InboundSecretsState;
+  /** 载荷校验 → 只改被引用的那几枚 secrets 键落盘 → 重装载 → 返回脱敏视图（DEC-95 卡 A） */
+  saveSecrets?(payload: unknown): Promise<InboundSecretsResult>;
 }
+
+/**
+ * `storage.state` 的状态投影（对位 Go `inboundAPI.StorageState`）。
+ * `storage` 是 `/status.storage` 的同形制十键快照，由用例层直接给对象，Hub 只逐键搬。
+ */
+export interface InboundStorageState {
+  /** 配置面 `persist.enabled` 的目标值（不是「库里已写入」） */
+  enabled: boolean;
+  storage: unknown;
+  /** 恒为 true：写配置不热启停存储，重启网关才生效（DEC-88） */
+  restartRequired: boolean;
+}
+
+export type InboundStorageResult =
+  | { ok: true; state: InboundStorageState }
+  | { ok: false; reasonCode: string; issues?: { path: string; message?: string }[] };
+
+/** `secrets.state` 的脱敏投影（对位 Go `inboundAPI.SecretsState`）：**没有一枚字段是原文** */
+export interface InboundSecretsState {
+  idRef: string;
+  sessdataRef: string;
+  room: string;
+  sessdata: string;
+  credentialRef: string;
+  accessKey: string;
+  accessSecret: string;
+  authCode: string;
+  /** app_id 是数字，只出三态（`maskSecret` 对非串恒念 placeholder，拿它报 app_id 会把「填对了」显示成「没填」） */
+  appId: string;
+  /** 盘上值与本进程已装载的值不一致（手改文件而未重启时为 true，DEC-95 §2.4） */
+  reloadRequired: boolean;
+}
+
+export type InboundSecretsResult =
+  | { ok: true; state: InboundSecretsState }
+  /**
+   * 写盘**已成功**、但本进程重装载失败（对位 Go `SaveSecrets` 返回 `ok: reloaded` 的那一支）。
+   * 回执仍带当前脱敏状态且**不带 reasonCode** —— 「盘上是新值、进程里还是旧值」这一事实由
+   * `state.reloadRequired` 表达，不是一个新的拒绝码（DEC-95 §2.4）。
+   */
+  | { ok: false; reloadFailed: true; state: InboundSecretsState }
+  | { ok: false; reasonCode: string; issues?: { path: string; message?: string }[] };
 
 export type InboundOutcome =
   | { kind: "hello"; view: ViewKind | null; v: number | null }
@@ -229,6 +311,8 @@ export type InboundOutcome =
   | { kind: "rundown"; ok: boolean; reasonCode?: string }
   | { kind: "filter-append"; ok: boolean; reasonCode?: string }
   | { kind: "theme"; ok: boolean; reasonCode?: string }
+  | { kind: "storage"; ok: boolean; reasonCode?: string }
+  | { kind: "secrets"; ok: boolean; reasonCode?: string }
   | { kind: "pin"; ok: boolean }
   | { kind: "ignored"; reason: string }
   | { kind: "malformed"; reason: string };
@@ -263,6 +347,14 @@ function zeroCounters(): HubCounters {
     themeRejected: 0,
     themeRejectedOrigin: 0,
     themeStatesSent: 0,
+    storageSaved: 0,
+    storageRejected: 0,
+    storageRejectedOrigin: 0,
+    storageStatesSent: 0,
+    secretsSaved: 0,
+    secretsRejected: 0,
+    secretsRejectedOrigin: 0,
+    secretsStatesSent: 0,
     pinsApplied: 0,
     pinsUnknownRef: 0,
     heartbeatsSent: 0,
@@ -556,7 +648,7 @@ export class Hub {
     if (envelope.type === "session.hello") return this.applyHello(client, envelope, api);
 
     if (envelope.type === "config.apply") {
-      // 来源门槛见 admitWriteOrigin（四条写帧共用同一条判定，计数按帧种分列）
+      // 来源门槛见 admitWriteOrigin（六条写帧共用同一条判定，计数按帧种分列）
       if (!this.admitWriteOrigin(client, "config")) return { kind: "config", ok: false };
       const patch = (envelope.payload as { patch?: GatewayConfigPatch }).patch ?? {};
       const result = await api.applyConfig(patch);
@@ -695,6 +787,102 @@ export class Hub {
       return { kind: "theme", ok: false, reasonCode: result.reasonCode };
     }
 
+    /* ---------------- 本机数据面写帧（DEC-88 / DEC-95 卡 A，Node 侧对位见 DEC-112） ---------------- */
+
+    if (envelope.type === "storage.save") {
+      // 来源门槛先于载荷校验；被拒时不发下行帧（与 rundown / theme 同一条硬边界）
+      if (!this.admitWriteOrigin(client, "storage")) {
+        return { kind: "storage", ok: false, reasonCode: "origin" };
+      }
+      if (typeof api.saveStorage !== "function") {
+        this.counters.storageRejected += 1;
+        this.noteError(
+          "storage-api-missing",
+          "入站 API 未接 saveStorage：数据落库写盘通道没有接线",
+        );
+        this.log.warn("storage", "落库开关保存被忽略：写盘通道未接线", { clientId });
+        return { kind: "storage", ok: false, reasonCode: "api-missing" };
+      }
+      const result = api.saveStorage(envelope.payload);
+      if (result.ok) {
+        this.counters.storageSaved += 1;
+        this.log.info("storage", "落库开关已写入配置（重启生效）", {
+          clientId,
+          enabled: result.state.enabled,
+          restartRequired: result.state.restartRequired,
+        });
+        // 成功也走**单播**而不是广播：`storage.storage` 段是运行期落库快照（含库文件路径与
+        // 逐类 dropped 数），它是本机运维读数，观众可见层连接没有理由看到它（REQ-10 的上屏
+        // 许可名单本来就收不住控制帧，但把本机层状态送给 overlay 连接仍是无谓的暴露面）。
+        this.pushStorageState(client, result.state);
+        return { kind: "storage", ok: true };
+      }
+      this.counters.storageRejected += 1;
+      const paths = (result.issues ?? []).map((i) => i.path).join(",");
+      this.noteError(`storage-${result.reasonCode}`, paths || result.reasonCode);
+      this.log.warn("storage", "落库开关保存被拒绝", {
+        clientId,
+        reasonCode: result.reasonCode,
+        fields: paths,
+      });
+      // 来源已过门槛：被拒也要把**当前**状态推回去，界面据此回到盘上真值而不是猜
+      if (typeof api.storageState === "function") {
+        this.pushStorageState(client, api.storageState(), result.reasonCode, result.issues);
+      }
+      return { kind: "storage", ok: false, reasonCode: result.reasonCode };
+    }
+
+    if (envelope.type === "secrets.set") {
+      if (!this.admitWriteOrigin(client, "secrets")) {
+        return { kind: "secrets", ok: false, reasonCode: "origin" };
+      }
+      if (typeof api.saveSecrets !== "function") {
+        this.counters.secretsRejected += 1;
+        this.noteError(
+          "secrets-api-missing",
+          "入站 API 未接 saveSecrets：本机凭据写盘通道没有接线",
+        );
+        this.log.warn("secrets", "凭据保存被忽略：写盘通道未接线", { clientId });
+        return { kind: "secrets", ok: false, reasonCode: "api-missing" };
+      }
+      const result = await api.saveSecrets(envelope.payload);
+      if (result.ok) {
+        this.counters.secretsSaved += 1;
+        // 日志只念脱敏位（REQ-34：这一层是会进可导出事件流的），载荷原文一律不上线
+        this.log.info("secrets", "本机凭据已写入覆盖文件并重装载", {
+          clientId,
+          room: result.state.room,
+          sessdata: result.state.sessdata,
+          credentialRef: result.state.credentialRef,
+          authCode: result.state.authCode,
+          reloadRequired: result.state.reloadRequired,
+        });
+        this.pushSecretsState(client, result.state);
+        return { kind: "secrets", ok: true };
+      }
+      this.counters.secretsRejected += 1;
+      if ("reloadFailed" in result) {
+        // 盘已写、进程没吃下新值：Go 在这一支给的回执**没有 reasonCode**（一致性由
+        // `reloadRequired` 表达），照抄；但 `lastError` 不能收一条码为空的记录 ——
+        // 「secrets-」这种条目在状态端点上既排不出因也数不清量，这里给独立 code。
+        this.noteError("secrets-reload-failed", "凭据已写入覆盖文件但本进程重装载失败，需重启网关");
+        this.log.warn("secrets", "凭据已写盘但重装载失败，回执不带拒绝码", { clientId });
+        this.pushSecretsState(client, result.state);
+        return { kind: "secrets", ok: false, reasonCode: "reload-failed" };
+      }
+      const paths = (result.issues ?? []).map((i) => i.path).join(",");
+      this.noteError(`secrets-${result.reasonCode}`, paths || result.reasonCode);
+      this.log.warn("secrets", "凭据保存被拒绝", {
+        clientId,
+        reasonCode: result.reasonCode,
+        fields: paths,
+      });
+      if (typeof api.secretsState === "function") {
+        this.pushSecretsState(client, api.secretsState(), result.reasonCode, result.issues);
+      }
+      return { kind: "secrets", ok: false, reasonCode: result.reasonCode };
+    }
+
     if (envelope.type === "action.pin") {
       const refId = String((envelope.payload as { refId?: unknown }).refId ?? "");
       const pinned = api.pin(refId);
@@ -721,7 +909,9 @@ export class Hub {
   }
 
   /**
-   * 四条写帧共用的**帧级**来源门槛（REQ-47 / AC-A-54 的复用面）：判定与名单装配都取自
+   * 六条写帧（`config.apply` / `rundown.save` / `filter.append` / `theme.save` /
+   * `storage.save` / `secrets.set`）共用的**帧级**来源门槛（REQ-47 / AC-A-54 的复用面）：
+   * 判定与名单装配都取自
    * `domain/policy/loopback.ts`，缺 `Origin` 头仍按放行（本机脚本面，DEC-37 更新段定的边界不改）。
    * 拒绝只计本帧种的 origin 计数（DEC-51 第 4 项：并进 `configRejectedOrigin` 会让
    * 「配置改不动」与「清单存不下来」在状态端点上读成同一件事），并且**不动连接** ——
@@ -776,6 +966,59 @@ export class Hub {
     this.sendDirect(client, "rundown.state", payload, client.seq + 1);
   }
 
+  /**
+   * 单播一条 `storage.state`。载荷由 `storagePayloadFrom` 逐键投影，因此用例层即便多带了
+   * 字段也不会漏到线上（与 `secretsPayloadFrom` 同一条「先列出的才上线」纪律）。
+   */
+  private pushStorageState(
+    client: HubClient,
+    state: InboundStorageState,
+    reasonCode?: string,
+    issues?: { path: string; message?: string }[],
+  ): void {
+    this.counters.storageStatesSent += 1;
+    this.sendDirect(
+      client,
+      "storage.state",
+      storagePayloadFrom(state, reasonCode, issues),
+      client.seq + 1,
+    );
+  }
+
+  /** 单播一条脱敏后的 `secrets.state`（握手补发与写盘回执共用这一条腿） */
+  private pushSecretsState(
+    client: HubClient,
+    state: InboundSecretsState,
+    reasonCode?: string,
+    issues?: { path: string; message?: string }[],
+  ): void {
+    this.counters.secretsStatesSent += 1;
+    this.sendDirect(
+      client,
+      "secrets.state",
+      secretsPayloadFrom(state, reasonCode, issues),
+      client.seq + 1,
+    );
+  }
+
+  /**
+   * 握手补发本机数据面两帧（`storage.state` / `secrets.state`），只对 ops / editor 视图。
+   *
+   * 载荷由 `storagePayloadFrom` / `secretsPayloadFrom` 逐键白名单投影 —— 观众可见层
+   * （overlay / preview）即便被伪造声明也拿不到这一帧，且用例层将来多塞原文键也不会漏到线上。
+   * api 未接对应方法时静默跳过、不记 lastError（与 rundown / theme 的握手腿同口径：
+   * 握手已成功，一次能力缺口不该顶掉真正待排障的那条记录）。
+   */
+  private pushLocalDataFaces(client: HubClient, view: ViewKind | null, api: InboundApi): void {
+    if (view === null || !LOCAL_STATE_VIEWS.includes(view)) return;
+    if (typeof api.storageState === "function") {
+      this.pushStorageState(client, api.storageState());
+    }
+    if (typeof api.secretsState === "function") {
+      this.pushSecretsState(client, api.secretsState());
+    }
+  }
+
   private applyHello(client: HubClient, envelope: Envelope, api: InboundApi): InboundOutcome {
     const payload = envelope.payload as { view?: unknown; v?: unknown };
     const view = (VIEW_KINDS as readonly string[]).includes(String(payload.view))
@@ -828,6 +1071,8 @@ export class Hub {
       const current = api.rundownDoc();
       this.pushRundownState(client, current.doc, current.ok ? undefined : current.reasonCode);
     }
+    // 落库与凭据两帧只给本机操作面视图（ops / editor）；判定与投影都在 `pushLocalDataFaces`。
+    this.pushLocalDataFaces(client, view, api);
     this.log.info("transport.ws", "握手完成并补发快照", {
       clientId: client.id,
       view: view ?? "unannounced",
@@ -890,4 +1135,57 @@ export class Hub {
   candidateIds(): string[] {
     return [...this.candidates.keys()];
   }
+}
+
+/**
+ * 把用例层的落库状态搬成 `storage.state` 载荷（Go `storagePayloadFrom` 的对位）。
+ *
+ * 逐键白名单投影而不是整体转发：用例层将来多带一枚字段（比如库文件绝对路径的兄弟键）时，
+ * 默认行为必须是「界面上看不见」而不是「漏到线上」——可发现的失效远好于不可发现的失效。
+ */
+function storagePayloadFrom(
+  state: InboundStorageState | undefined,
+  reasonCode?: string,
+  issues?: { path: string; message?: string }[],
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  if (state) {
+    payload.enabled = state.enabled;
+    payload.storage = state.storage;
+    payload.restartRequired = state.restartRequired;
+  }
+  if (reasonCode) payload.reasonCode = reasonCode;
+  if (issues) payload.issues = issues.map((i) => ({ path: i.path, message: i.message ?? "" }));
+  return payload;
+}
+
+/**
+ * 把脱敏凭据视图搬成 `secrets.state` 载荷（Go `secretsPayloadFrom` 的对位）。
+ *
+ * **先列出的才上线**，十键 = 契约 `SecretsStatePayload` 的声明序。这条白名单是本帧唯一的
+ * 秘密不出本机判定：载荷里任何值都已经是 `missing | placeholder | set(len=N)` 形态，
+ * 但白名单仍然必要——用例层若误把原文键（`roomId` / `sessdataRaw`）一并塞进 state，
+ * 转发式实现会把它直接广播给 ops / editor 连接，而 REQ-34 要求的是「原文永不上线」。
+ */
+function secretsPayloadFrom(
+  state: InboundSecretsState | undefined,
+  reasonCode?: string,
+  issues?: { path: string; message?: string }[],
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  if (state) {
+    payload.idRef = state.idRef;
+    payload.sessdataRef = state.sessdataRef;
+    payload.room = state.room;
+    payload.sessdata = state.sessdata;
+    payload.credentialRef = state.credentialRef;
+    payload.accessKey = state.accessKey;
+    payload.accessSecret = state.accessSecret;
+    payload.authCode = state.authCode;
+    payload.appId = state.appId;
+    payload.reloadRequired = state.reloadRequired;
+  }
+  if (reasonCode) payload.reasonCode = reasonCode;
+  if (issues) payload.issues = issues.map((i) => ({ path: i.path, message: i.message ?? "" }));
+  return payload;
 }

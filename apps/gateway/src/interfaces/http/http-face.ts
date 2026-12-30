@@ -25,7 +25,11 @@ import {
   MAX_CONNECTIONS_PER_VIEW,
   MAX_UNDECLARED_CONNECTIONS,
 } from "../../application/session/hub.js";
-import { currentSource, type GatewayContext } from "../../application/gateway/gateway-state.js";
+import {
+  currentSource,
+  storageStatus,
+  type GatewayContext,
+} from "../../application/gateway/gateway-state.js";
 import { effectiveView } from "../../domain/config/runtime-config.js";
 import {
   LOOPBACK_ONLY_NOTE,
@@ -44,7 +48,7 @@ import {
   WS_PATH,
   isApiPath,
 } from "./routes.js";
-import { handleApiRequest, storageStatus } from "./events-api.js";
+import { handleApiRequest } from "./events-api.js";
 import { writeJson, writeText } from "./respond.js";
 
 /** 状态端点的载荷（AC-A-26 / AC-A-28 的可观测面） */

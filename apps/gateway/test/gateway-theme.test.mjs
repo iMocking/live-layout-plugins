@@ -667,24 +667,38 @@ test("真通路：editor 保存主题写进本机覆盖层的 theme 键并广播
       `${name} 的广播载荷不是 rev/theme/config`,
     );
   }
+  // DEC-112 之后 editor 的握手是四帧（快照、主题、落库、凭据），广播主题排第五；
+  // overlay 仍是三帧——两张本机数据面不进观众可见层，这一差值本身就是这条通道的判定。
   assert.deepEqual(
     editor.frames.map((f) => f.seq),
-    [1, 2, 3],
-    "editor 三帧 seq 必须连续",
+    [1, 2, 3, 4, 5],
+    "editor 五帧 seq 必须连续",
+  );
+  assert.deepEqual(
+    editor.frames.map((f) => f.type),
+    ["session.snapshot", "theme.state", "storage.state", "secrets.state", "theme.state"],
+    "editor 的本地数据面两帧夹在握手主题与广播主题之间",
   );
   assert.deepEqual(
     overlay.frames.map((f) => f.seq),
     [1, 2, 3],
-    "overlay 三帧 seq 必须连续",
+    "overlay 三帧 seq 必须连续（拿不到 storage.state / secrets.state）",
   );
   assert.deepEqual(
     ops.frames.map((f) => f.seq),
-    [1, 2, 3, 4],
-    "ops 握手多一帧清单，广播随后",
+    [1, 2, 3, 4, 5, 6],
+    "ops 握手多三帧（清单 + 落库 + 凭据），广播随后",
   );
   assert.deepEqual(
     ops.frames.map((f) => f.type),
-    ["session.snapshot", "theme.state", "rundown.state", "theme.state"],
+    [
+      "session.snapshot",
+      "theme.state",
+      "rundown.state",
+      "storage.state",
+      "secrets.state",
+      "theme.state",
+    ],
   );
   for (const [name, rec] of [
     ["editor", editor],
@@ -778,7 +792,14 @@ test("真通路：非法主题被拒 → 发起方收到当前生效状态 + rea
   editor.send(saveThemeFrame(BAD_THEME, 1));
   const acked = await waitStates(editor, 2);
   const ack = acked.at(-1);
-  assert.equal(ack.seq, 3, "回执沿用连接内递增序号（快照 1、握手主题 2、回执 3）");
+  // DEC-112 起 editor 握手是四帧，被拒回执因此排到 5；序号本身不是断言的重点，
+  // 「回执用连接内递增序号、不复用请求 seq」才是——所以这里连帧序一起钉住。
+  assert.equal(ack.seq, 5, "回执沿用连接内递增序号（快照 1、握手主题 2、落库 3、凭据 4、回执 5）");
+  assert.deepEqual(
+    editor.frames.map((f) => f.type),
+    ["session.snapshot", "theme.state", "storage.state", "secrets.state", "theme.state"],
+    "被拒的保存不产生第六帧：拒绝回执之后连接上再无新帧",
+  );
   assert.equal(ack.payload.rev, 0, "被拒后 rev 不该前进");
   assert.deepEqual(ack.payload.theme, DEFAULT_RESOLVED, "回执必须带当前生效的解析主题");
   assert.deepEqual(ack.payload.config, { ...DEFAULT_THEME_CONFIG });

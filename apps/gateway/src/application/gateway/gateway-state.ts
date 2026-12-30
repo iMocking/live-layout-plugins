@@ -33,7 +33,11 @@ import type { Bootstrap } from "../../infrastructure/config/bootstrap.js";
 import { openliveCredential } from "../../infrastructure/config/openlive-credentials.js";
 import { GatewayLogger } from "../../infrastructure/observability/logging.js";
 import type { GatewayPaths } from "../../infrastructure/config/paths.js";
-import type { EventStore } from "../../infrastructure/persistence/eventstore.js";
+import {
+  disabledStorageStatus,
+  type EventStore,
+  type StorageStatus,
+} from "../../infrastructure/persistence/eventstore.js";
 import type { Scheduler } from "../../infrastructure/source/stub-source.js";
 import type { GatewaySource } from "../source/sources.js";
 
@@ -224,6 +228,36 @@ export function currentSourceStatus(ctx: GatewayContext) {
 
 export function currentSourceMetrics(ctx: GatewayContext) {
   return currentSource(ctx).snapshot();
+}
+
+/**
+ * `/status.storage`、`storage.state` 与就绪闸门**共用的同一份**落库快照。
+ *
+ * 未接库（`persist.enabled=false`，组合根因此不调构造）与「接了但配置关闭」在这里同形制，
+ * 与 Go 的 `disabledStorageStatus()` 一致——状态面的消费方不需要区分这两件事（DEC-111 §5.8）。
+ * 本函数从 `interfaces/http/events-api.ts` 移到内层，是因为 DEC-112 的 `storage.save` 回执
+ * 也要念同一份快照：留在 HTTP 门面里会让用例层反向引外层（DEC-109 的矩阵判红），
+ * 各写一份则会让「界面显示的落库状态」与「`/status` 的落库状态」不同源。
+ */
+export function storageStatus(ctx: GatewayContext): StorageStatus {
+  const store = ctx.store;
+  if (store) {
+    const status = store.status();
+    if (status) return status;
+  }
+  return disabledStorageStatus();
+}
+
+/**
+ * 配置面 `persist.enabled` 的**目标值**（不是「库里已写入」）：读 `configDoc`，
+ * 对位 Go `inboundAPI.StorageState` 里 `s.configDoc.Get("persist").Get("enabled")` 那一读。
+ * 非布尔（字符串 `"true"` / null / 缺键）一律按 false —— 装载侧不会给出这种值，
+ * 但本机覆盖层是用户手写的，`configDoc` 缺段时宁可报「没开」也不能报「开了」。
+ */
+export function persistEnabledTarget(ctx: GatewayContext): boolean {
+  const persist = ctx.configDoc?.["persist"];
+  if (typeof persist !== "object" || persist === null || Array.isArray(persist)) return false;
+  return (persist as Record<string, unknown>)["enabled"] === true;
 }
 
 /**

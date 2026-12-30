@@ -44,6 +44,21 @@ export type LogLayer =
   | "filter"
   /** 主题保存与广播（DEC-61～DEC-64；只报 rev / 模板 / 风格 / 字段路径，主题正文不进日志） */
   | "theme"
+  /**
+   * 落库开关写通道（DEC-112）。层名逐字对齐 Go 的 `internal/hub/inbound.go:384` 起那几处
+   * `log.Warn("storage", …)` / `log.Info("storage", …)`；只报 rev / 原因码 / 是否需重启，
+   * 配置正文与凭据引用值都不进日志（REQ-34）。
+   */
+  | "storage"
+  /**
+   * 本机凭据写通道（DEC-112）。对位 Go 的 `inbound.go:442` 与 `secretscfg.go:118` 两处
+   * `"secrets"` 层名。**这一层的存在本身是脱敏义务的一部分**：改凭据的日志只能报引用名与
+   * 布尔结果，值一律不外显（DEC-87 / REQ-34）。
+   *
+   * 与 `source.open` 同理（DEC-110）：契约件那张 12 枚层名表未列 `storage` / `secrets`
+   * ——Go 侧现网也在往那两枚层名写日志，表本身就没收；按 DEC-108 ③ 不为此重生成契约包。
+   */
+  | "secrets"
   | "redact"
   | "gateway";
 

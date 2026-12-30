@@ -46,7 +46,9 @@ import {
   readRundownDoc,
   saveRundown,
   setLocalYamlPath,
+  stageLocalYamlEdits,
   stageLocalYamlPatch,
+  stageLocalYamlSecrets,
   writeAtomic,
 } from "../../../dist/gateway-node/index.js";
 
@@ -698,4 +700,125 @@ test("上界集中在 PERSIST_LIMITS 一处，五枚键都取得出理由", () =
   for (const [key, value] of Object.entries(PERSIST_LIMITS)) {
     assert.equal(Number.isInteger(value) && value > 0, true, `${key} 不是正整数`);
   }
+});
+
+/* ------------------------------------------------------------------ *
+ * DEC-112 轮的写侧底座：多键暂存与凭据三格暂存
+ *
+ * `storage.save` / `secrets.set` 两条通路在 gateway 层已有端到端臂（gateway-storage /
+ * gateway-secrets），这里只补它们够不到的装载侧形制：暂存**不落盘**、空改写集按接线错误拒、
+ * 非映射的中间层升级时把值节点注释搬过去、新建文档的注释形制逐字对齐 Go 的 yaml.v3 输出。
+ * ------------------------------------------------------------------ */
+
+const SECRETISH_ROOM = "7".repeat(8);
+const SECRETISH_CODE = ["live", "-tok", "en-9", "f"].join("");
+const SECRETISH_AUTH = ["bi", "d3f", "ca7", "d90"].join("");
+const SECRETS_REFS = { idRef: "primary", codeRef: "host", credRef: "default" };
+
+test("stageLocalYamlEdits 空改写集按接线错误拒掉：detail 有名、什么也不返回", () => {
+  const root = tempRoot();
+  const file = join(root, "config", "config.local.yaml");
+  writeFileSync(file, "feed:\n  maxItems: 6\n", "utf8");
+  const before = readFileSync(file, "utf8");
+  const staged = stageLocalYamlEdits(file, []);
+  assert.equal(staged.ok, false, "空改写集被当成 no-op 放行了");
+  assert.equal(staged.reasonCode, "write-failed");
+  assert.equal(staged.detail, "改写集为空");
+  assert.equal(readFileSync(file, "utf8"), before, "一次被拒的暂存动了盘");
+  // 真按 no-op 返回会写出一份内容不变但换行/键序都可能变的本机层（`doc.toString()` 恒输出 LF）
+  assert.equal(staged.text, undefined);
+});
+
+test("stageLocalYamlEdits 只暂存不落盘：新建文档也一样，文件保持不存在", () => {
+  const root = tempRoot();
+  const file = join(root, "config", "config.local.yaml");
+  const staged = stageLocalYamlEdits(file, [{ path: ["persist", "enabled"], value: true }], {
+    headComment: "落库开关写通道",
+  });
+  assert.equal(staged.ok, true, staged.ok ? "" : staged.detail);
+  assert.equal(staged.created, true, "文件不存在却报「就地改写」");
+  assert.equal(existsSync(file), false, "暂存步自己写了盘 = 调用方的「先校验再写」被绕过");
+  assert.equal(staged.text, "# 落库开关写通道\npersist:\n  enabled: true\n");
+  assert.deepEqual(staged.value, { persist: { enabled: true } }, "合并校验吃的是解析值");
+});
+
+test("stageLocalYamlEdits 把非映射的中间层升级成映射，值节点上的注释跟着搬过去", () => {
+  const root = tempRoot();
+  const file = join(root, "config", "config.local.yaml");
+  const source = [
+    "# 手写的本机覆盖",
+    'persist: "" # 手滑写成了空串',
+    "feed:",
+    "  maxItems: 6",
+    "",
+  ].join("\n");
+  writeFileSync(file, source, "utf8");
+  const staged = stageLocalYamlEdits(file, [{ path: ["persist", "enabled"], value: false }]);
+  assert.equal(staged.ok, true, staged.ok ? "" : staged.detail);
+  assert.equal(staged.created, false);
+  assert.deepEqual(parse(staged.text), { persist: { enabled: false }, feed: { maxItems: 6 } });
+  assert.equal(Object.keys(parse(staged.text)).join(","), "persist,feed", "升级顺手重排了键序");
+  assert.equal(staged.text.includes("# 手写的本机覆盖"), true, "文档头注释被吃掉了");
+  assert.equal(
+    staged.text.includes("# 手滑写成了空串"),
+    true,
+    "替换节点时没把旧节点的注释搬过去（Go 的 setIn 会搬）",
+  );
+});
+
+test("stageLocalYamlSecrets 新建本机层：三格分落 + 两条键注释按 Go 的「# 」形制输出", () => {
+  const root = tempRoot();
+  const file = join(root, "config", "config.local.yaml");
+  const staged = stageLocalYamlSecrets(file, SECRETS_REFS, {
+    room: SECRETISH_ROOM,
+    sessdata: SECRETISH_CODE,
+    authCode: SECRETISH_AUTH,
+  });
+  assert.equal(staged.ok, true, staged.ok ? "" : staged.detail);
+  assert.equal(staged.created, true);
+  assert.equal(existsSync(file), false, "凭据暂存自己写了盘");
+  const back = parse(staged.text);
+  assert.deepEqual(Object.keys(back), ["secrets"], "本机层多写了一段没被要求的覆盖");
+  assert.deepEqual(back.secrets.rooms, { primary: SECRETISH_ROOM });
+  assert.deepEqual(back.secrets.codes, { host: SECRETISH_CODE });
+  assert.deepEqual(back.secrets.credentials, { default: { authCode: SECRETISH_AUTH } });
+  assert.notEqual(
+    back.secrets.codes.host,
+    SECRETISH_AUTH,
+    "身份码与观众态 SESSDATA 共用一格（DEC-100 的落点错误）",
+  );
+  // Go 的 yaml.v3 在注释文本不以 `#` 开头时补 `#` + 空格（emitterc.go:2001）；
+  // JS 的 yaml 包只补 `#`，所以这枚空格得由本层补出来，否则两侧产出文件差一个空格
+  assert.equal(
+    staged.text.includes("\n  # secrets.set 写入（DEC-95 卡 A）"),
+    true,
+    "rooms 那条键注释缺失或形制不对（裸键没提上来当节点，注释会静默消失）",
+  );
+  assert.equal(staged.text.includes("\n  # 官方通道身份码由运营面写入（REQ-26）"), true);
+  assert.equal(
+    (staged.text.match(/\n  # /g) ?? []).length,
+    2,
+    "codes 那一格在 Go 的新建文档里没有注释，多出来的一行同样是不一致",
+  );
+});
+
+test("stageLocalYamlSecrets 空值 = 这一枚不动；三枚都空按接线错误整段拒", () => {
+  const root = tempRoot();
+  const file = join(root, "config", "config.local.yaml");
+  const onlyRoom = stageLocalYamlSecrets(file, SECRETS_REFS, {
+    room: SECRETISH_ROOM,
+    sessdata: "",
+    authCode: "",
+  });
+  assert.equal(onlyRoom.ok, true, onlyRoom.ok ? "" : onlyRoom.detail);
+  assert.deepEqual(Object.keys(parse(onlyRoom.text).secrets), ["rooms"]);
+  const empty = stageLocalYamlSecrets(file, SECRETS_REFS, {
+    room: "",
+    sessdata: "",
+    authCode: "",
+  });
+  assert.equal(empty.ok, false, "三枚都空仍产出了一份文档");
+  assert.equal(empty.reasonCode, "write-failed");
+  assert.equal(empty.detail, "没有要写的凭据键");
+  assert.equal(existsSync(file), false, "被拒的凭据暂存把本机层建出来了");
 });

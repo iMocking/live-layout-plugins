@@ -2,8 +2,9 @@
  * 网关用例层（DDD 分层批自 `apps/gateway/src/server.ts` 拆出；判据出处随原文件：
  * T-1.2 / T-2.2 / T-2b.2 / DEC-51 / DEC-61～DEC-64 / DEC-85 / DEC-108 补充轮 / REQ-19 / REQ-21 / REQ-24 / REQ-26 / REQ-27 / REQ-34）
  *
- * 这里放的是**与「怎么进来」无关的动作**：数据源接线、四条入站写通道（`config.apply` /
- * `action.pin` / `rundown.save` / `filter.append`）、主题写盘，以及开发载体的从盘重读。
+ * 这里放的是**与「怎么进来」无关的动作**：数据源接线、六条入站写通道（`config.apply` /
+ * `action.pin` / `rundown.save` / `filter.append` / `storage.save` / `secrets.set`）、主题写盘，
+ * 以及开发载体的从盘重读。后两条是 DEC-112 补的最后一对写通道（落库开关 + 本机凭据）。
  * 帧面（`interfaces/ws`）拿到 `InboundApi` 后直接调用它们，HTTP 面（`interfaces/http`）
  * 与 `handle.*` 也只是转手——所以 Go 的 `internal/transport/server.go` 里那些**混在
  * handler 体内**的写盘与判定，在本层是独立可测的函数（DEC-109 的对账表按这条分行）。
@@ -13,6 +14,7 @@
  */
 import {
   DEFAULT_THEME_CONFIG,
+  maskSecret,
   resolveTheme,
   toThemeConfig,
   validateOverlayConfig,
@@ -21,6 +23,7 @@ import {
   type Envelope,
   type LinkStatus,
   type OverlayConfig,
+  type SecretsDocument,
   type SourceContext,
   type ThemeConfig,
 } from "@soforge/live-layout-shared/server";
@@ -30,21 +33,33 @@ import {
   planFilterAppend,
   readRundownDoc,
   saveRundown as saveRundownFile,
+  stageLocalYamlEdits,
   stageLocalYamlPatch,
+  stageLocalYamlSecrets,
   writeAtomic,
 } from "../../infrastructure/persistence/persist.js";
+import { openliveCredential } from "../../infrastructure/config/openlive-credentials.js";
 import {
   applyPatch,
   deepMerge,
   effectiveFromConfig,
   type GatewayConfigPatch,
 } from "../../domain/config/runtime-config.js";
-import type { InboundApi, InboundThemeResult } from "../session/hub.js";
+import type {
+  InboundApi,
+  InboundSecretsResult,
+  InboundSecretsState,
+  InboundStorageResult,
+  InboundStorageState,
+  InboundThemeResult,
+} from "../session/hub.js";
 import type { GatewaySource } from "../source/sources.js";
 import {
   adoptConfigDoc,
   currentSource,
+  persistEnabledTarget,
   rulesOf,
+  storageStatus,
   themeStatePayload,
   type ConfigReloadResult,
   type GatewayContext,
@@ -384,6 +399,224 @@ export function createInboundApi(ctx: GatewayContext): InboundApi {
       });
       return { ok: true, state: ctx.themeState };
     },
+    /* ---------------- 落库开关（DEC-88 / DEC-112） ---------------- */
+
+    storageState() {
+      return storageStateOf(ctx);
+    },
+    saveStorage(payload: unknown): InboundStorageResult {
+      const issues: WriteIssue[] = [];
+      if (!isPlain(payload)) {
+        // Go 的形制：载荷整体不是对象时，报的是 `enabled` 一枚 type issue，而不是「载荷不是对象」
+        issues.push({ path: "enabled", code: "type", message: "enabled 必须是布尔值" });
+      } else {
+        for (const key of Object.keys(payload)) {
+          if (key !== "enabled") {
+            issues.push({ path: key, code: "unknown-key", message: `未知字段 ${key}` });
+            continue;
+          }
+          if (typeof payload[key] !== "boolean") {
+            issues.push({ path: "enabled", code: "type", message: "enabled 必须是布尔值" });
+          }
+        }
+        if (!Object.hasOwn(payload, "enabled")) {
+          issues.push({ path: "enabled", code: "missing", message: "缺少 enabled" });
+        }
+      }
+      if (issues.length > 0) {
+        logger.warn("storage", "落库开关载荷校验未通过", {
+          fields: issues.map((i) => i.path).join(","),
+        });
+        return {
+          ok: false,
+          reasonCode: "invalid-payload",
+          issues: issues.map((i) => ({ path: i.path, message: i.message })),
+        };
+      }
+      const enabled = (payload as { enabled: boolean }).enabled;
+      const rejected = (detail: string, checked?: { issues: ConfigIssue[] }) => {
+        logger.warn("storage", "在盘配置字段非法，拒绝用落库开关写入覆盖", {
+          fields: (checked?.issues ?? []).map((i) => i.path).join(","),
+          detail,
+        });
+        return {
+          ok: false as const,
+          reasonCode: "config-invalid",
+          ...(checked
+            ? { issues: checked.issues.map((i) => ({ path: i.path, message: i.message })) }
+            : {}),
+        };
+      };
+      const baseRead = readYamlFile(paths.configBaseFile);
+      if (!baseRead.ok) {
+        logger.warn("storage", "在盘配置不可读，拒绝用落库开关写入覆盖", {
+          reason: baseRead.reason,
+        });
+        return { ok: false, reasonCode: "config-invalid" };
+      }
+      if (!isPlain(baseRead.value))
+        return rejected("模板根节点不是映射", validateOverlayConfig(baseRead.value));
+      const staged = stageLocalYamlEdits(
+        paths.configLocalFile,
+        [{ path: ["persist", "enabled"], value: enabled }],
+        {
+          headComment:
+            "config/config.local.yaml — 本机覆盖写（已被 .gitignore 忽略）；" +
+            "storage.save 只改 persist.enabled 键，其余覆盖与 secrets 保留",
+        },
+      );
+      if (!staged.ok) {
+        logger.warn("storage", "本机覆盖配置非法，拒绝用落库开关写入覆盖", {
+          reasonCode: staged.reasonCode,
+          detail: staged.detail,
+        });
+        return { ok: false, reasonCode: "config-invalid" };
+      }
+      const merged = deepMerge(baseRead.value, staged.value);
+      if (!isPlain(merged)) return rejected("合并后的配置形状非法");
+      // secrets 不是 OverlayConfig 的字段，留着它会让校验表判「未知字段」（装载侧同处理）
+      delete merged["secrets"];
+      const verdict = validateOverlayConfig(merged);
+      if (!verdict.ok) return rejected("合并后字段非法", verdict);
+      const wrote = writeAtomic(paths.configLocalFile, staged.text);
+      if (!wrote.ok) {
+        logger.warn("storage", "落库开关写盘失败", {
+          reasonCode: wrote.reasonCode,
+          detail: wrote.detail,
+        });
+        return { ok: false, reasonCode: wrote.reasonCode };
+      }
+      // 只换底稿、不重读、**不启停存储**（DEC-88 的「重启生效」由 state.restartRequired 外显）：
+      // 热启停一条落库旁路会让 `/status.storage` 在无人重启的情况下换语义，
+      // 而 DEC-112 定的驱动档位与库文件都在构造期决定，做不到「就地换档」。
+      adoptConfigDoc(ctx, merged, false);
+      logger.info("storage", "落库开关已写入本机配置（重启生效）", {
+        enabled,
+        bytes: wrote.bytes,
+      });
+      return { ok: true, state: storageStateOf(ctx) };
+    },
+
+    /* ---------------- 本机凭据写盘（DEC-95 卡 A / DEC-112） ---------------- */
+
+    secretsState() {
+      return secretsStateOf(ctx);
+    },
+    async saveSecrets(payload: unknown): Promise<InboundSecretsResult> {
+      const parsed = parseSecretsPayload(payload);
+      if (parsed.issues.length > 0) {
+        logger.warn("secrets", "凭据载荷校验未通过", {
+          detail: parsed.issues.map((i) => i.path).join(","),
+        });
+        return {
+          ok: false,
+          reasonCode: "invalid-payload",
+          issues: parsed.issues.map((i) => ({ path: i.path, message: i.message })),
+        };
+      }
+      // 目标键名取自**在盘生效配置**（Go 同）：读不到引用名就不知道往哪写，宁拒不可造孤儿键——
+      // 写 `secrets.rooms.primary` 而配置念的是别的引用名，界面会显示「已写入」而源永远读不到。
+      const roomView = ctx.bootstrap.room;
+      const credRef = openliveCredential(ctx.bootstrap.secrets).ref;
+      if (!roomView || roomView.idRef === "" || roomView.codeRef === "") {
+        logger.warn("secrets", "在盘配置不可读，拒绝写凭据（引用名未知）", {
+          detail: "secrets-ref-unknown",
+        });
+        return { ok: false, reasonCode: "config-invalid" };
+      }
+      const baseRead = readYamlFile(paths.configBaseFile);
+      if (!baseRead.ok) {
+        logger.warn("secrets", "在盘配置不可读，拒绝用凭据写入覆盖", { reason: baseRead.reason });
+        return { ok: false, reasonCode: "config-invalid" };
+      }
+      if (!isPlain(baseRead.value)) {
+        const checked = validateOverlayConfig(baseRead.value);
+        logger.warn("secrets", "在盘配置字段非法，拒绝用凭据写入覆盖", {
+          detail: checked.issues.map((i) => i.path).join(","),
+        });
+        return {
+          ok: false,
+          reasonCode: "config-invalid",
+          issues: checked.issues.map((i) => ({ path: i.path, message: i.message })),
+        };
+      }
+      const staged = stageLocalYamlSecrets(
+        paths.configLocalFile,
+        { idRef: roomView.idRef, codeRef: roomView.codeRef, credRef },
+        { room: parsed.room, sessdata: parsed.sessdata, authCode: parsed.authCode },
+      );
+      if (!staged.ok) {
+        logger.warn("secrets", "本机覆盖配置的 secrets 段形状非法，拒绝写凭据", {
+          reasonCode: staged.reasonCode,
+          detail: staged.detail,
+        });
+        // Go 的两支也分流：非映射的中间层报错时带 `secrets` 一条 issue，读盘/解析失败只给原因码
+        return staged.reasonCode === "write-failed"
+          ? {
+              ok: false,
+              reasonCode: "config-invalid",
+              issues: [{ path: "secrets", message: staged.detail }],
+            }
+          : { ok: false, reasonCode: "config-invalid" };
+      }
+      const merged = deepMerge(baseRead.value, staged.value);
+      if (!isPlain(merged)) {
+        logger.warn("secrets", "合并后的配置形状非法，拒绝写凭据", { detail: "(空)" });
+        return { ok: false, reasonCode: "config-invalid" };
+      }
+      // 校验的是「去掉 secrets 之后剩下的覆盖面」：secrets 段本身不在声明式 schema 里（DEC-87）
+      delete merged["secrets"];
+      const verdict = validateOverlayConfig(merged);
+      if (!verdict.ok) {
+        logger.warn("secrets", "在盘配置字段非法，拒绝用凭据写入覆盖", {
+          detail: verdict.issues.map((i) => i.path).join(","),
+        });
+        return {
+          ok: false,
+          reasonCode: "config-invalid",
+          issues: verdict.issues.map((i) => ({ path: i.path, message: i.message })),
+        };
+      }
+      const wrote = writeAtomic(paths.configLocalFile, staged.text);
+      if (!wrote.ok) {
+        logger.warn("secrets", "凭据写盘失败", {
+          reasonCode: wrote.reasonCode,
+          detail: wrote.detail,
+        });
+        return { ok: false, reasonCode: wrote.reasonCode };
+      }
+      // 写盘成功即重装载（DEC-95 §2.4 的「无需重启」由这条腿兑现）：与 `persist.enabled` 不同，
+      // 房间号与 SESSDATA 今天读不到就是「无弹幕」，等不起一次重启。
+      // 走 `loadBootstrap` 而不是直接用刚算好的 merged —— 只有装载侧给出口径一致的房间解析
+      // 与脱敏视图（`secrets.state` 的 idRef / credentialRef 都取自它）。
+      const boot = loadBootstrap(paths);
+      if (!boot.config) {
+        logger.warn("secrets", "凭据已写盘但重装载失败，需重启网关", {
+          state: boot.state,
+          detail: boot.message,
+        });
+        return { ok: false, reloadFailed: true, state: secretsStateOf(ctx) };
+      }
+      ctx.bootstrap = boot;
+      adoptConfigDoc(ctx, boot.config as unknown as Record<string, unknown>, true);
+      // 换了房号或登录态就要重拨：一条 WS 只允许一次 AUTH，也不存在「一连接订多房」（DEC-96 §2.2）。
+      // stub 不吃任何凭据，重拨只会打断时间线，因此不动（Go `restartSourceForSecrets` 同判据）。
+      const kind = ctx.registry.kind;
+      if (kind === "enhancer" || kind === "open") {
+        await restartSource(ctx, `本机凭据已改（${kind} 需重拨）`);
+      }
+      const state = secretsStateOf(ctx);
+      logger.info("secrets", "本机凭据已写入覆盖文件", {
+        idRef: roomView.idRef,
+        room: maskSecret(parsed.room),
+        sessdata: maskSecret(parsed.sessdata),
+        // 只念条目名与脱敏位：身份码原文绝不进日志（与 sessdata 同档，REQ-34）
+        credentialRef: credRef,
+        authCode: maskSecret(parsed.authCode),
+        bytes: wrote.bytes,
+      });
+      return { ok: true, state };
+    },
   };
 }
 
@@ -526,4 +759,217 @@ export async function reloadConfigFromDisk(
     clientsNotified: notified,
     detail: changed.length > 0 ? changed.join(",") : "仅主题段变化",
   };
+}
+
+/* ---------------- 本机凭据与落库开关的状态投影（DEC-88 / DEC-95 卡 A / DEC-112） ---------------- */
+
+/** 写帧自己的字段级问题（`ConfigIssue` 还要求 expected / received，载荷校验给不出也不该编） */
+interface WriteIssue {
+  path: string;
+  code: string;
+  message: string;
+}
+
+function isPlain(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 房间号的收值形制：纯数字 1～15 位（B 站长号今天 9～10 位，上限留余量）。
+ * 刻意不含空白与符号：写进 secrets 的值要能被引用解析原样取回当 WS 参数用。
+ */
+const ROOM_ID_PATTERN = /^[0-9]{1,15}$/;
+
+/** SESSDATA 的长度上限（按 UTF-16 码元计）：现网实测 88 字符上下，上限只挡「把整段 HTML 粘进来」 */
+const SESSDATA_MAX_CHARS = 512;
+
+/**
+ * 主播身份码的长度上限：现网形制是 32 位十六进制串，这里给 4 倍余量。
+ * 这一枚刻意比 SESSDATA 松（不要求字符集，只要求非空与无控制符），因为它是开播期会被
+ * 界面反复覆盖写的临时值（2026-12-27 现网复核：**长期有效直到主动重置**，旧记载「5 分钟」已作废）。
+ */
+const AUTH_CODE_MAX_CHARS = 128;
+
+/**
+ * `storage.state` 的投影：配置目标值（`configDoc.persist.enabled`）+ 运行期快照
+ * （与 `/status.storage` 同一份 `storageStatus()`）+ 恒 true 的 `restartRequired`。
+ *
+ * 「目标值」与「已生效」是两件事，这一帧把两件事分列外显：界面显示 `enabled: true` 而
+ * `storage.state: "disabled"` 就是「写了但没重启」，不是落库坏了（DEC-88 的判据形状）。
+ */
+export function storageStateOf(ctx: GatewayContext): InboundStorageState {
+  return {
+    enabled: persistEnabledTarget(ctx),
+    storage: storageStatus(ctx),
+    restartRequired: true,
+  };
+}
+
+/** 取 `secrets.<表>.<引用名>` 的原文；**引用名为空给 null**（Go `secretRefValue` 的两分支） */
+function secretRefValue(
+  secrets: SecretsDocument | undefined,
+  table: "rooms" | "codes",
+  ref: string,
+): unknown {
+  if (ref === "") return null;
+  return secrets?.[table]?.[ref];
+}
+
+/** 取 `secrets.credentials.<ref>.<key>` 的原文（只在函数间流转，调用方一律先过 `maskSecretAt`） */
+function credentialValue(
+  secrets: SecretsDocument | undefined,
+  ref: string,
+  key: "accessKey" | "accessSecret" | "authCode",
+): unknown {
+  if (ref === "") return null;
+  return secrets?.credentials?.[ref]?.[key];
+}
+
+/**
+ * 把「盘上任意节点」折成脱敏表述，逐分支对位 Go 的 `contract.MaskSecret`：
+ * 键不存在 → `missing`；存在但不是串（null / 数字 / 布尔 / 容器）→ `placeholder`；
+ * 是串 → `placeholder`（占位词形）或 `set(len=N)`。
+ *
+ * 共享包的 `maskSecret()` 只吃 `string | undefined`，直接把 `null` 交给它会念成 `missing`，
+ * 于是「用户写了 `room:`（空值）」与「根本没有这一行」在界面上变成同一句话——这一层就是补这个差。
+ */
+function maskSecretAt(value: unknown): string {
+  if (value === undefined) return "missing";
+  if (value === null || typeof value !== "string") return "placeholder";
+  return maskSecret(value);
+}
+
+/**
+ * 本机凭据的**脱敏**视图（对位 Go `inboundAPI.SecretsState`）：现读盘 + 本进程装载值各算一次，
+ * 两者的差异就是 `reloadRequired`。
+ *
+ * 两条轴分开外显：`room` / `sessdata` / 官方通道三枚是盘上真值的脱敏表述，`appId` 是数字所以
+ * 只出三态（走 `openliveCredential().appIdState`，不经 `maskSecret`）。引用名（`idRef` /
+ * `credentialRef`）不是秘密——运营要靠它们核对「界面写的是哪条」。
+ */
+export function secretsStateOf(ctx: GatewayContext): InboundSecretsState {
+  // 现读盘（与 `/status` 的清单段同口径，DEC-51）：内存态只回答「本进程装载的是什么」，
+  // 两者不一致才是 reloadRequired 的真含义——手改文件而未重启时它为 true（DEC-95 §2.4）。
+  const disk = loadBootstrap(ctx.paths);
+  const inMemory = ctx.bootstrap;
+  const room = disk.room ?? inMemory.room;
+  const idRef = room?.idRef ?? "";
+  const codeRef = room?.codeRef ?? "";
+  const diskRoom = secretRefValue(disk.secrets, "rooms", idRef);
+  const diskSessdata = secretRefValue(disk.secrets, "codes", codeRef);
+  // 官方通道四条腿都在 credentials 同一条目下，因此整段用同一个解析器读——
+  // 它也是 Start 时真正喂给源的那份，两面不会各判一次。
+  const diskCred = openliveCredential(disk.secrets);
+  const memCred = openliveCredential(inMemory.secrets);
+  return {
+    idRef,
+    sessdataRef: codeRef,
+    room: maskSecretAt(diskRoom),
+    sessdata: maskSecretAt(diskSessdata),
+    credentialRef: diskCred.ref,
+    accessKey: maskSecretAt(credentialValue(disk.secrets, diskCred.ref, "accessKey")),
+    accessSecret: maskSecretAt(credentialValue(disk.secrets, diskCred.ref, "accessSecret")),
+    authCode: maskSecretAt(credentialValue(disk.secrets, diskCred.ref, "authCode")),
+    appId: diskCred.appIdState,
+    // 盘上值与已装载值不一致：正常写入后恒 false，手改文件未重启时为 true。
+    // 房间号与 SESSDATA 比的是**脱敏后**的串（同长度的改动读不出来），官方通道三枚比原文 ——
+    // 这是 Go 侧现盘形制，照抄不改：这一位的用途是「有没有人对过盘」，不是「值变了几个字符」。
+    reloadRequired:
+      maskSecretAt(diskRoom) !== maskSecretAt(secretRefValue(inMemory.secrets, "rooms", idRef)) ||
+      maskSecretAt(diskSessdata) !==
+        maskSecretAt(secretRefValue(inMemory.secrets, "codes", codeRef)) ||
+      diskCred.accessKeyId !== memCred.accessKeyId ||
+      diskCred.accessKeySecret !== memCred.accessKeySecret ||
+      diskCred.authCode !== memCred.authCode ||
+      diskCred.appIdState !== memCred.appIdState,
+  };
+}
+
+/**
+ * 严格校验 `secrets.set` 载荷，返回去空白后的三枚值（未给的是空串）与 issue 序列。
+ * 文案逐字对位 Go `parseSecretsPayload`（界面与用例都吃这些串）：未知键整帧拒，
+ * 与 `storage.save` 同严格度——「多塞一枚键就静默忽略」会让界面上的拼写错误变成看不见的失效。
+ */
+function parseSecretsPayload(payload: unknown): {
+  room: string;
+  sessdata: string;
+  authCode: string;
+  issues: WriteIssue[];
+} {
+  const issues: WriteIssue[] = [];
+  let room = "";
+  let sessdata = "";
+  let authCode = "";
+  const scalarText = (key: "sessdata" | "authCode", raw: unknown, maxChars: number): string => {
+    if (typeof raw !== "string") {
+      issues.push({ path: key, code: "type", message: `${key} 必须是字符串` });
+      return "";
+    }
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      issues.push({
+        path: key,
+        code: "empty",
+        message: `${key} 给了就得是非空串（清空请改配置文件）`,
+      });
+      return "";
+    }
+    if (trimmed.length > maxChars) {
+      issues.push({ path: key, code: "too-long", message: `${key} 超过 ${maxChars} 字符` });
+      return "";
+    }
+    if (/[\x00-\x1F\x7F]/.test(trimmed)) {
+      issues.push({ path: key, code: "format", message: `${key} 含控制字符` });
+      return "";
+    }
+    return trimmed;
+  };
+  if (!isPlain(payload)) {
+    issues.push({
+      path: "(root)",
+      code: "type",
+      message: "载荷必须是对象，且 room / sessdata / authCode 至少给一枚",
+    });
+    return { room, sessdata, authCode, issues };
+  }
+  for (const key of Object.keys(payload)) {
+    const raw = payload[key];
+    if (key === "room") {
+      if (typeof raw !== "string") {
+        issues.push({ path: "room", code: "type", message: "room 必须是字符串" });
+        continue;
+      }
+      const trimmed = raw.trim();
+      if (trimmed === "") {
+        issues.push({
+          path: "room",
+          code: "empty",
+          message: "room 给了就得是数字串（清空请改配置文件）",
+        });
+        continue;
+      }
+      if (!ROOM_ID_PATTERN.test(trimmed)) {
+        issues.push({ path: "room", code: "format", message: "房间号只能是 1～15 位数字" });
+        continue;
+      }
+      room = trimmed;
+    } else if (key === "sessdata") {
+      sessdata = scalarText("sessdata", raw, SESSDATA_MAX_CHARS);
+    } else if (key === "authCode") {
+      // 官方通道的主播身份码（REQ-26 / 用户裁决：走运营面输入框，不落 CLI、不加新端点）。
+      // 它与 SESSDATA **不同格**：写在 `credentials.<ref>.authCode` 而不是 `codes.<codeRef>`，
+      // 因为后者今天装的是观众态 SESSDATA，两格共用会让官方通道把 SESSDATA 当身份码去打线上。
+      authCode = scalarText("authCode", raw, AUTH_CODE_MAX_CHARS);
+    } else {
+      issues.push({ path: key, code: "unknown-key", message: `未知字段 ${key}` });
+    }
+  }
+  if (issues.length === 0 && room === "" && sessdata === "" && authCode === "") {
+    issues.push({
+      path: "room",
+      code: "missing",
+      message: "room / sessdata / authCode 至少要给一枚",
+    });
+  }
+  return { room, sessdata, authCode, issues };
 }

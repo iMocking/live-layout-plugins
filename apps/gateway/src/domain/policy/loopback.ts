@@ -15,7 +15,12 @@
  * 这里的判定是纯函数，能被单测直接证伪；`interfaces/gateway/gateway.ts` 在真正 `listen()`
  * 之前调用它，并由帧面在每个入站连接上再检查一次 `socket.remoteAddress`（纵深防御）。
  */
-import { DEFAULT_PORTS, devServerUrl, LOOPBACK_HOST } from "@soforge/live-layout-shared/server";
+import {
+  DEFAULT_PORTS,
+  devServerUrl,
+  consoleUrl,
+  LOOPBACK_HOST,
+} from "@soforge/live-layout-shared/server";
 
 export interface BindTarget {
   host: string;
@@ -131,9 +136,16 @@ export const LOOPBACK_ONLY_NOTE =
  * 另一个页面」。浏览器发起 WebSocket 握手时**一定**带 `Origin`（且页面无法伪造），所以
  * 同机任意网页原本都能往网关打热改补丁。本名单把写权限收窄到本机自己的页面来源。
  *
- * 判定发生在**帧级**（`application/session/hub.ts` 的 `config.apply` 分支），不在握手/升级阶段打死连接 ——
+ * 判定发生在**帧级**（`application/session/hub.ts` 里六条写帧各自那一支），不在握手/升级阶段打死连接 ——
  * 「握手期直拒」会把 REQ-23 的三档视图与 `MAX_UNDECLARED_CONNECTIONS` 那套既有判据一起
  * 改动，用户 2026-12-15 已驳回该备选（docs/04 AC-A-54 记着两条被驳的形制）。
+ *
+ * **静态成员两枚，顺序即对账顺序**（DEC-86 修订 DEC-44：ops / editor / preview 随 console 迁到
+ * 下一枚端口，本名单漏第二员会让配置台页面在网关上**一条写帧都发不动**，且表现得像「页面坏了」）。
+ * 本载体回捞时名单里只有 live 那枚，DEC-112 补上 console 那枚并在 `gateway-loopback.test.mjs`
+ * 用契约件的 `transport.origin` 段（`staticOrigins` + `vectors`）钉住成员与序 —— 补齐前后的差别是
+ * 一次真进程实测撞出来的：`storage.save` 从 console 源发出 ⇒ `storageRejectedOrigin` +1、
+ * `lastError.code` 为 `storage-origin`、盘一个字节不动。
  *
  * 与 DEC-18 同一口径：只认环回字面量。`http://localhost:5173` 这种要看 hosts 文件的拼法
  * **不在名单内**（`isLoopbackHost()` 同样拒 `localhost`），本机页面一律按 127.0.0.1 打开。
@@ -143,8 +155,10 @@ export const LOOPBACK_ONLY_NOTE =
  * 不全」，按未闭合处理。
  */
 export const CONFIG_WRITE_ORIGINS: readonly string[] = Object.freeze([
-  /** 本机 Vite 开发服务器：调试页与配置台预览都从这里起（docs/02 §1，端口取自 shared/ports.ts 的 `devServerUrl()`） */
+  /** 本机 Vite 开发服务器（live）：调试页与配置台预览都从这里起（docs/02 §1，端口取自 shared/ports.ts 的 `devServerUrl()`） */
   devServerUrl(),
+  /** 本机 console 的 Vite 源（DEC-86）：运营页与参数配置页实际发出的 Origin */
+  consoleUrl(),
 ]);
 
 /**

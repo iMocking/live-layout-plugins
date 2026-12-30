@@ -23,10 +23,9 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { EVENT_TYPES } from "@soforge/live-layout-shared/server";
-import type { GatewayContext } from "../../application/gateway/gateway-state.js";
+import { storageStatus, type GatewayContext } from "../../application/gateway/gateway-state.js";
 import { configWriteOrigins } from "../../domain/policy/loopback.js";
 import type { EventStore, StorageStatus } from "../../infrastructure/persistence/eventstore.js";
-import { disabledStorageStatus } from "../../infrastructure/persistence/eventstore.js";
 import type { EventFilters } from "../../infrastructure/persistence/eventstore-query.js";
 import { writeJson } from "./respond.js";
 import { EVENTS_COUNT_PATH, EVENTS_PATH, NOT_FOUND_KNOWN, SESSIONS_PATH } from "./routes.js";
@@ -43,21 +42,6 @@ export const SESSIONS_LIMIT_MAX = 100;
 const EVENTS_PARAMS = ["limit", "before", "session", "type", "actor", "since", "until"] as const;
 const COUNT_PARAMS = ["session", "type", "actor", "since", "until"] as const;
 const SESSIONS_PARAMS = ["limit"] as const;
-
-/**
- * `/status.storage` 与就绪闸门共用的快照。
- *
- * 未接库（`persist.enabled=false`，组合根因此不调构造）与「接了但配置关闭」在这里同形制，
- * 与 Go 的 `disabledStorageStatus()` 一致——状态面的消费方不需要区分这两件事（§5.8）。
- */
-export function storageStatus(ctx: GatewayContext): StorageStatus {
-  const store = ctx.store;
-  if (store) {
-    const status = store.status();
-    if (status) return status;
-  }
-  return disabledStorageStatus();
-}
 
 /** 对位 Go `admitAPIOrigin`：返回 false 时响应已写完，调用方必须立刻返回 */
 function admitApiOrigin(ctx: GatewayContext, req: IncomingMessage, res: ServerResponse): boolean {

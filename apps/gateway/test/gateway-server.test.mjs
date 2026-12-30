@@ -796,13 +796,19 @@ test("真 socket：整条桩时间线上屏，两个视图收到同一序列；�
   await waitFrame(ops.rec, "session.end");
 
   // `session.snapshot` / `theme.state` 是握手期的独立回执；`rundown.state` 是**只单播给本机层**
-  // 的权威投影（DEC-51 定稿），三者都不属于「同一事实喂两视图」的那条流，比较前先各自摘掉。
+  // 的权威投影（DEC-51 定稿），`storage.state` / `secrets.state` 同理（DEC-112：落库开关与
+  // 本机凭据只回 ops/editor，overlay 与 preview 永不接收），三者都不属于「同一事实喂两视图」
+  // 的那条流，比较前先各自摘掉。
   // 摘掉的口径不是放宽：下面立刻用「ops 恰一条 rundown.state / overlay 零条」与
   // 「两视图各恰一条同内容的 theme.state」把这两类差异单独钉死。
   const stream = (rec) =>
     rec.frames.filter(
       (f) =>
-        f.type !== "session.snapshot" && f.type !== "rundown.state" && f.type !== "theme.state",
+        f.type !== "session.snapshot" &&
+        f.type !== "rundown.state" &&
+        f.type !== "theme.state" &&
+        f.type !== "storage.state" &&
+        f.type !== "secrets.state",
     );
   const overlayTypes = stream(overlay.rec).map((f) => f.type);
   assert.deepEqual(
@@ -829,6 +835,50 @@ test("真 socket：整条桩时间线上屏，两个视图收到同一序列；�
     1,
     "ops 握手补一条权威清单投影，且只在握手补一次（此后只有 save 回执）",
   );
+  // DEC-112 的两张本机数据面：与清单同口径——只在握手补一次、只给 ops。
+  // overlay 的「零条」单独钉死，是因为这两帧的载荷来自**本机在盘配置**，观众可见层一旦拿到
+  // 就等于把落库驱动与凭据引用名念给了推流面（REQ-34 / DEC-95 §2.2）。
+  const localFaces = (rec, type) => rec.frames.filter((f) => f.type === type);
+  assert.equal(
+    localFaces(ops.rec, "storage.state").length,
+    1,
+    "ops 握手补一条落库状态，且此后只有 save 回执才会再来",
+  );
+  assert.equal(localFaces(ops.rec, "secrets.state").length, 1, "ops 握手补一条脱敏凭据状态");
+  assert.equal(localFaces(overlay.rec, "storage.state").length, 0, "落库状态不进观众可见层");
+  assert.equal(localFaces(overlay.rec, "secrets.state").length, 0, "凭据状态不进观众可见层");
+  const secretsFace = localFaces(ops.rec, "secrets.state")[0].payload;
+  // 逐键白名单投影（`secretsPayloadFrom`）的形制断言：声明序 = `SecretsStatePayload` 的字段序，
+  // 多一键少一键都说明投影面被改动，键序漂了说明载荷不再是「先声明的先上线」。
+  assert.deepEqual(
+    Object.keys(secretsFace),
+    [
+      "idRef",
+      "sessdataRef",
+      "room",
+      "sessdata",
+      "credentialRef",
+      "accessKey",
+      "accessSecret",
+      "authCode",
+      "appId",
+      "reloadRequired",
+    ],
+    "secrets.state 只出白名单投影出的那十枚键，且按契约声明序",
+  );
+  for (const key of ["room", "sessdata", "accessKey", "accessSecret", "authCode"]) {
+    assert.match(
+      secretsFace[key],
+      /^(?:missing|placeholder|set\(len=\d+\))$/,
+      `${key} 必须是 maskSecret 的三态表述，不能是原文`,
+    );
+  }
+  assert.match(
+    secretsFace.appId,
+    /^(?:present|missing|placeholder)$/,
+    "appId 只出三态：它是标识符不是秘密，但按不进跟踪件的纪律处理",
+  );
+
   for (const need of [
     "metric.live",
     "chat.raw",
