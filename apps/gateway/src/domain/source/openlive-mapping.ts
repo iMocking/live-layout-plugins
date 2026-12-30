@@ -36,8 +36,22 @@ export const CMD_ANCHOR_DELETE = `${CMD_PREFIX}ANCHOR_DELETE`;
 export const CMD_LIVE_PAUSED = `${CMD_PREFIX}LIVE_PAUSED`;
 export const CMD_LIVE_RESUMED = `${CMD_PREFIX}LIVE_RESUMED`;
 export const CMD_LIVE_STOPPED = `${CMD_PREFIX}LIVE_STOPPED`;
+export const CMD_DM_MIRROR = `${CMD_PREFIX}DM_MIRROR`;
+export const CMD_SUPER_CHAT_DEL = `${CMD_PREFIX}SUPER_CHAT_DEL`;
 
-/** 本批**明确不消费**的 cmd（计入 unparsed 而不是静默丢，理由见 `mapCmd` 分支） */
+/**
+ * 本批**明确不消费**的 cmd（计入 unparsed 而不是静默丢，理由见 `mapCmd` 分支）
+ *
+ * 集合按一手实现的 cmd→回调表逐条对过（blivedm `blivedm/handlers.py:169-188` 的
+ * `LIVE_OPEN_PLATFORM_*` 十条），官方文档 长链命令说明 同集。新增的两枚各自的理由：
+ *  - `DM_MIRROR` = **跨房弹幕镜像**（同一份 `DanmakuMessage` 形制 + `is_mirror`），
+ *    正文来自别的房间。落到本房的 `chat.raw` 会让 REQ-17 的名单匹配与台账串到别人的观众身上，
+ *    而上屏会出现「我房里没人说过这句话」的行——所以显式不消费，而不是让它掉进 default。
+ *    这一枚在 `mapCmd` 里**单列 case 与单列计数**（理由见 `NOTE_MIRROR`），因此它在此清单里
+ *    表达的是「不消费」，不代表「走 default」。
+ *  - `SUPER_CHAT_DEL` = 风控撤回 SC 留言（`message_id` 定位），本仓契约没有「撤回」事件型，
+ *    已上屏的 SC 也不因它消失（REQ-10 只定义出现条件），因此计入 unparsed 而非伪装成映射成功。
+ */
 export const UNCONSUMED_CMDS: readonly string[] = Object.freeze([
   CMD_LIVE_PAUSED,
   CMD_LIVE_RESUMED,
@@ -47,21 +61,37 @@ export const UNCONSUMED_CMDS: readonly string[] = Object.freeze([
   CMD_ANCHOR_CANCEL,
   CMD_ANCHOR_DELETE,
   CMD_LIVE_STOPPED,
+  CMD_DM_MIRROR,
+  CMD_SUPER_CHAT_DEL,
 ]);
 
-/** 「本包为什么没出事件」的内部分档（进状态面，不进事件） */
+/**
+ * 「本包为什么没出事件」的内部分档（进状态面，不进事件）
+ *
+ * 集合的完备性由 `source.ts` 的 `countNote` 穷尽位钉住：这里加一档而那里少写一个 case，
+ * 编译期就红。**没有** `default: break` 的余地——静默不计数正是本通道最难查的失效形制。
+ */
 export const NOTE_MAPPED = "";
 export const NOTE_UNPARSED = "unparsed-cmd";
 export const NOTE_MALFORMED = "malformed-payload";
 export const NOTE_DUPLICATE = "duplicate";
 export const NOTE_CONTROL = "control-cmd";
+/**
+ * 跨房镜像弹幕（`LIVE_OPEN_PLATFORM_DM_MIRROR`）专用档。
+ *
+ * 单独一档而不是并入 `unparsed-cmd` 的理由是可归因性：这一枚**出现即证明 DM 类型已在平台侧开通**
+ * （镜像与正身同批下发），于是「台账里没有我的弹幕」在「mirror>0」与「全零」两种读数下
+ * 是两个完全不同的结论（前者 = 我的房没弹幕 / 名单挡了，后者 = 平台没下发）。
+ */
+export const NOTE_MIRROR = "mirror-cmd";
 
 export type MapNote =
   | typeof NOTE_MAPPED
   | typeof NOTE_UNPARSED
   | typeof NOTE_MALFORMED
   | typeof NOTE_DUPLICATE
-  | typeof NOTE_CONTROL;
+  | typeof NOTE_CONTROL
+  | typeof NOTE_MIRROR;
 
 /**
  * 去重窗口容量（形制与取值同 enhancer：4096 条约盖一分钟真房频率，
@@ -207,6 +237,36 @@ export interface MapOutcome {
 }
 
 /**
+ * 身份位可能在 `user_info` 里的一类型：取顶层取不到的那几枚。
+ * 只在顶层 open_id 缺席时调用，因此不会把「顶层已有身份」的包改判成嵌套形制。
+ */
+function nestedActorSource(d: JsonMap): JsonMap {
+  const nested = d.user_info;
+  return isMap(nested) ? nested : d;
+}
+
+/**
+ * 「上舰时长（月）」的取法（DEC-113）。
+ *
+ * 一手实现把语义写死在字段注释里：`guard_num` 是「大航海数量」，而 `guard_unit`
+ * 「正常单位为“月”，如为其他内容，无视 `guard_num` 以本字段内容为准，例如 `*3天`」
+ * （`models/open_live.py:297-299`）。于是：
+ *  - 单位含「月」（或单位缺席，形制未证到）⇒ `guard_num` 就是月数，照旧写；
+ *  - 单位是别的口径（天/周）⇒ **不写 months**：把 3 天写成 3 个月会直接进台账与上屏，
+ *    而契约允许该位缺席。此时只认显式的 `month` / `months` 键（若有）。
+ * 单位文本本身不进事件（契约没有这一位），所以只用作判定，不外显。
+ */
+function guardMonths(d: JsonMap): number | null {
+  const unit = typeof d.guard_unit === "string" ? d.guard_unit.trim() : "";
+  if (unit !== "" && !unit.includes("月")) {
+    const explicit = numberField(d, "month", "months");
+    return explicit === null ? null : Math.trunc(explicit.value);
+  }
+  const num = numberField(d, "guard_num", "num", "month");
+  return num === null ? null : Math.trunc(num.value);
+}
+
+/**
  * 一条连接的事件流水（去重窗口按连接建，重连后重新开始）。
  * 计数由 `source.ts` 读进状态面（REQ-13 的「计入状态而不是静默丢」）。
  */
@@ -217,13 +277,30 @@ export class OpenEventFeed {
   dupes = 0;
   /** 被认出来但**不该上屏**的包数（INTERACTION_END / VERIFY 一类） */
   control = 0;
+  /** 跨房镜像弹幕数（`DM_MIRROR`）：非零即「平台确实把弹幕类型下发了」的证据 */
+  mirror = 0;
+  /**
+   * LIKE 的自持累计流水（官方下发的是 2 秒窗口的**增量**，见 `like()`）；
+   * 随 feed 实例存活 ⇒ 切源 / 重开项目会重置，代价在该方法注释里点名。
+   */
+  likeTotal = 0;
 
   constructor(dedupCapacity?: number) {
     this.dedup = new DedupRing(dedupCapacity);
   }
 
   /** 从 data 取公共身份四件套（键序 = `parseActor` 的输出序：openId, uid, nickname, face） */
-  private actorOf(d: JsonMap): JsonMap | null {
+  private actorOf(raw: JsonMap): JsonMap | null {
+    /**
+     * GUARD 的身份**不在顶层**：一手实现的 `GuardBuyMessage.from_command` 只从
+     * `data.user_info` 里取 `open_id` / `uname` / `uface`（`models/open_live.py:316-322` 调
+     * `UserInfo.from_dict(data['user_info'])`，该类字段见 `:266-275`），顶层只有
+     * `guard_level` / `guard_num` / `guard_unit` / `price`。
+     * 因此顶层取不到 open_id 时下探一层：不下探的话每一条上舰都会因「没有身份键」判
+     * malformed——那是白丢数据，不是形制保守。其余九类身份在顶层，下探不会误伤
+     * （它们没有 `user_info` 这枚键）。
+     */
+    const d = typeof raw.open_id === "string" && raw.open_id !== "" ? raw : nestedActorSource(raw);
     const key = actorId(typeof d.open_id === "string" ? d.open_id : "");
     if (key === "") return null;
     const actor: JsonMap = { openId: key };
@@ -232,8 +309,15 @@ export class OpenEventFeed {
     if (typeof uid === "number" && Number.isFinite(uid) && uid > 0) actor.uid = uid;
     const nickname = typeof d.uname === "string" ? d.uname : "";
     if (nickname !== "") actor.nickname = nickname;
-    const face = typeof d.face === "string" ? d.face : "";
-    if (face !== "") actor.face = face;
+    /**
+     * 头像键序 = **`uface` 在前**：官方长链的一手模型（blivedm `models/open_live.py` 的
+     * `DanmakuMessage` / `GiftMessage` / `LikeMessage` 逐条 `data['uface']`）用的就是 `uface`，
+     * 而 `face` 是主站非官方那路的键。两档都留：本通道没在真机证过其中任一枚会缺席，
+     * 只认一种就会把「填对了」读成「没头像」。
+     */
+    const faceKey =
+      typeof d.uface === "string" ? d.uface : typeof d.face === "string" ? d.face : "";
+    if (faceKey !== "") actor.face = faceKey;
     return actor;
   }
 
@@ -261,10 +345,23 @@ export class OpenEventFeed {
         // 控制信号：认得、不当事件（INTERACTION_END 的处置在 source.ts，已在此之前截走）
         this.control += 1;
         return { event: null, note: NOTE_CONTROL };
+      case CMD_DM_MIRROR:
+        // 跨房镜像弹幕：形制与 DM 同（blivedm 把它交给同一个 `DanmakuMessage` + `is_mirror` 标记），
+        // 但正文来自**别的房间**。认得而**刻意不映射**——落进本房的 chat.raw 会把别人的观众
+        // 写进我的台账，REQ-17 的名单匹配也会跟着串房。单列一档的理由见 NOTE_MIRROR。
+        this.mirror += 1;
+        return { event: null, note: NOTE_MIRROR };
+      case CMD_SUPER_CHAT_DEL:
+        // 风控撤回 SC 留言（按 `message_id` 定位）。本仓契约没有「撤回」型事件，已上屏的 SC
+        // 也不因它消失（REQ-10 只定义出现条件），因此计入 unparsed 而不是伪装成映射成功。
+        this.unparsed += 1;
+        return { event: null, note: NOTE_UNPARSED };
       default:
-        // 本批**明确不消费**（UNCONSUMED_CMDS 列出的八枚）：抽奖与处罚属运营提示（无契约事件
-        // 类型可落），LIVE_PAUSED / LIVE_RESUMED 与 metric.live 的 started / ended 不是同一件事
-        // （暂停 ≠ 关播，落到 ended 会把场次时长冻错）。计入 unparsed 而不是静默丢。
+        // 本批**明确不消费**（= UNCONSUMED_CMDS 里未在本 switch 单列 case 的那些，逐枚理由见该常量）：
+        // 抽奖与处罚属运营提示（无契约事件类型可落），LIVE_PAUSED / LIVE_RESUMED 与 metric.live
+        // 的 started / ended 不是同一件事（暂停 ≠ 关播，落到 ended 会把场次时长冻错）。
+        // 计入 unparsed 而不是静默丢。陌生 cmd 同样落这里——因此本档的语义是
+        // 「没出事件且不区分成因」，新增一档若不在上面单列 case 就会与它混计（DEC-113）。
         this.unparsed += 1;
         return { event: null, note: NOTE_UNPARSED };
     }
@@ -277,8 +374,16 @@ export class OpenEventFeed {
   /**
    * LIVE_OPEN_PLATFORM_DM。
    *
-   * 正文键按 `text` 取；官方文档另有把内容放在 `content` 的接口族（未在本通道证到），
-   * 因此留第二档但**顺序不能反**：先 text 后 content。
+   * **正文键序 = `msg` → `text` → `content`**（DEC-113 改判，旧形制把 `text` 放首位）：
+   *  - 官方 长链命令说明 的 DM 字段表里正文列名是 `msg`（另有 `dm_type` 0=普通弹幕 / 1=表情包弹幕），
+   *    文档未出现 `text` 这一枚键；
+   *  - 一手实现同证：blivedm `models/open_live.py` 的 `DanmakuMessage.from_command` 逐条取
+   *    `data['msg']`（写成 `data['text']` 会直接 KeyError），`openblive` / blivechat 的
+   *    `LIVE_OPEN_PLATFORM_DM` 回调表也是这一枚。
+   *  旧键 `text` / `content` **保留但不领先**：本通道至今没有一条真包证到过（现网 11 分钟
+   *  packets 侧无货），删掉旧键等于把「我们从来没收到过」写成「线上一定是 msg」；而把 `msg`
+   *  放在后面则会让每一条真弹幕都被判成 malformed-payload 静默丢掉——这正是本次要修的失效面。
+   *
    * `origin` 恒 "open"（REQ-16 的两值之一，且这条链路的合规标记就是它）。
    */
   private danmu(d: JsonMap): MapOutcome {
@@ -292,7 +397,7 @@ export class OpenEventFeed {
       this.malformed += 1;
       return { event: null, note: NOTE_MALFORMED };
     }
-    const content = textField(d, "text", "content");
+    const content = textField(d, "msg", "text", "content");
     if (content === null) {
       this.malformed += 1;
       return { event: null, note: NOTE_MALFORMED };
@@ -306,9 +411,17 @@ export class OpenEventFeed {
   /**
    * LIVE_OPEN_PLATFORM_SEND_GIFT。
    *
-   * `coinValue` 取 `gift_price`（官方文档口径「礼物价格」）；单位**未做真机联调证实**，
-   * 因此只透传不换算——在这里除以 100 等于把没证到的东西当成事实写进契约，
-   * 而 REQ-13 的达标判定直接吃它。`count` 取 `gift_num`，缺省按 1（连击分片会省掉这一枚）。
+   * **单价键序 = `price` → `gift_price` → `coin_value`**（DEC-113 改判，旧形制把 `gift_price` 放首位）：
+   * 一手实现 `GiftMessage.from_command` 逐条取 `data['price']`，而 `gift_price` 在官方长链的
+   * 任何一类模型里都不存在（顶层只有 `r_price`）。`gift_price` / `coin_value` 留作回落
+   * （后者是 enhancer 那路的键，两处同形制便于未来合并）。
+   *
+   * 单位按上游字段注释原样透传、**不除以 100**：`price` 的口径是「1000 = 1元 = 10电池」的
+   * 金瓜子数，而契约侧 `coinValue` 与 enhancer 那路同为金瓜子口径（`internal/enhancer/mapping.go:231`
+   * 取的是 `coin_value`/`price`），换算会打断 REQ-13 的礼物达标判定。
+   * `r_price`（实际支付价值，打折礼物才与 `price` 不同）**故意不取**：达标判定问的是「值多少金瓜子」，
+   * 拿实付价会让折扣礼物把一条 2000 金瓜子的礼物算成 1000。
+   * `count` 取 `gift_num`，缺省按 1（连击分片会省掉这一枚）。
    */
   private gift(d: JsonMap): MapOutcome {
     const name = textField(d, "gift_name", "giftName");
@@ -316,7 +429,7 @@ export class OpenEventFeed {
       this.malformed += 1;
       return { event: null, note: NOTE_MALFORMED };
     }
-    const coin = numberField(d, "gift_price", "price", "coin_value");
+    const coin = numberField(d, "price", "gift_price", "coin_value");
     if (coin === null) {
       this.malformed += 1;
       return { event: null, note: NOTE_MALFORMED };
@@ -358,18 +471,31 @@ export class OpenEventFeed {
       return { event: null, note: NOTE_MALFORMED };
     }
     const event: JsonMap = { t: "event.guard", actor, tier };
-    const months = numberField(d, "num", "month");
-    if (months !== null && months.value > 0) event.months = months.value;
-    // 官方 GUARD 不带留言；留这一枚可选位是为「同一个人上舰时带了备注」的形制变化，
-    // 取不到就不写键（契约允许 text 缺席）。
+    const months = guardMonths(d);
+    if (months !== null && months > 0) event.months = months;
+    // 官方 GUARD 不带留言（一手模型的字段表里没有正文位）；留这一枚可选位是为
+    // 「同一个人上舰时带了备注」的形制变化，取不到就不写键（契约允许 text 缺席）。
     const msg = textField(d, "msg", "text");
     if (msg !== null) event.text = msg.value;
     return { event, note: NOTE_MAPPED };
   }
 
-  /** LIVE_OPEN_PLATFORM_SUPER_CHAT（`amount` 取 price，单位同上：透传不换算） */
+  /**
+   * LIVE_OPEN_PLATFORM_SUPER_CHAT。
+   *
+   * **金额键序 = `rmb` → `price` → `amount`**（DEC-113 改判，旧形制把 `price` 放首位）：
+   * 一手实现 `SuperChatMessage.from_command` 取的是 `rmb`，注释写明「支付金额(元)」
+   * （`models/open_live.py:352-353`、`:381`），SC 模型里**没有** `price` 这枚键——
+   * `price` 属于礼物与上舰那两类，且那里的单位是金瓜子（1000 = 1元）。
+   *
+   * 因此这里有个**单位混用的既有代价**，本批改不了只能点名：契约的 `event.sc.amount`
+   * 没有声明单位（`packages/shared/src/events.ts:30`），enhancer 那路按
+   * `internal/enhancer/mapping.go:316` 取 `amount`/`price`，主站那两枚都是「元」口径，
+   * 与本通道的 `rmb`（元）一致；但**若线上真的下发的是金瓜子口径的 `price`**，
+   * 回落臂会把 30000 记成 30000 元。取 `rmb` 领先正是为了让这条回落臂在真包里基本走不到。
+   */
   private superChat(d: JsonMap): MapOutcome {
-    const amount = numberField(d, "price", "amount");
+    const amount = numberField(d, "rmb", "price", "amount");
     if (amount === null) {
       this.malformed += 1;
       return { event: null, note: NOTE_MALFORMED };
@@ -393,17 +519,37 @@ export class OpenEventFeed {
   /**
    * LIVE_OPEN_PLATFORM_LIKE → metric.like（契约只要 total，且它是**累计**语义）。
    *
-   * 官方给的是 `total_count`（本场累计点赞数），而桩源那路发的是增量口径的 total：
-   * 这里按「透传服务端给的累计数」处理，不做差分——差分要维护上一次读数，
-   * 而重连后那条基线就不可信了（宁可显示平台自己的累计数）。
+   * **官方给的是增量**（DEC-113 改判，旧形制把这里写成「服务端给的累计数，透传」）：
+   * 一手实现 `LikeMessage` 读的字段是 `like_count`，注释逐字写着「对单个用户最近 2 秒的
+   * 点赞次数聚合」（`models/open_live.py:440-441`、`:462`），并且该类**没有** `total_count`。
+   * 而消费侧是**赋值**不是累加（`packages/shared/src/events.ts:442` 的
+   * `next.likeTotal = event.total`），所以直接把增量当总数发出去，会让上屏的点赞数在
+   * 每次聚合后**跌回个位数**——桩源那路不会暴露这一点，因为它自己维护的就是累计数
+   * （`domain/event/timeline.ts:353-356` 是 `likeTotal += …` 后外显）。
+   *
+   * 因此这里自持一条累计流水 `likeTotal`：
+   *  - 增量的绝对值进流水（负数与小数按 0 计，不让一条畸形包把累计数打回去）；
+   *  - 若真包给的是绝对数（旧键 `total_count` / `count` / `total`），取 `max(流水, 该值)`
+   *    ——重连后平台侧的更大累计数应当被采纳，而更小的一律视为陈旧读数。
+   * 代价点名：流水按 **feed 实例**存活（每次 `start()` 新建），所以**切源或重开会重置**外显的
+   * 点赞累计数。这是本通道唯一一条我们自持的累计位，写在这里而不是 metrics 层，
+   * 是因为 metrics 层的 `likeTotal` 由事件驱动、拿不到「这是增量还是绝对数」这一层信息。
    */
   private like(d: JsonMap): MapOutcome {
-    const total = numberField(d, "total_count", "count", "total");
-    if (total === null) {
+    const delta = numberField(d, "like_count", "delta");
+    if (delta !== null) {
+      const inc = Math.trunc(delta.value);
+      if (inc > 0) this.likeTotal += inc;
+      return { event: { t: "metric.like", total: this.likeTotal }, note: NOTE_MAPPED };
+    }
+    const absolute = numberField(d, "total_count", "count", "total");
+    if (absolute === null) {
       this.malformed += 1;
       return { event: null, note: NOTE_MALFORMED };
     }
-    return { event: { t: "metric.like", total: total.value }, note: NOTE_MAPPED };
+    const value = Math.trunc(absolute.value);
+    if (value > this.likeTotal) this.likeTotal = value;
+    return { event: { t: "metric.like", total: this.likeTotal }, note: NOTE_MAPPED };
   }
 
   /**

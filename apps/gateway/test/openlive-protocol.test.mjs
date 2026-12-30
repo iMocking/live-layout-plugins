@@ -21,9 +21,14 @@ import {
   ApiError,
   Client,
   CMD_DM,
+  CMD_DM_MIRROR,
   CMD_GIFT,
+  CMD_GUARD,
   CMD_INTERACTION_END,
   CMD_LIKE,
+  CMD_ROOM_ENTER,
+  CMD_SUPER_CHAT,
+  CMD_SUPER_CHAT_DEL,
   CLOSE_TERMINATE_GRACE_MS,
   DEFAULT_DEDUP_CAPACITY,
   HEADER_SIZE,
@@ -32,11 +37,13 @@ import {
   NOTE_DUPLICATE,
   NOTE_MALFORMED,
   NOTE_MAPPED,
+  NOTE_MIRROR,
   NOTE_UNPARSED,
   OpenEventFeed,
   SIGNED_HEADERS,
   SIGNATURE_METHOD,
   SIGNATURE_VERSION,
+  UNCONSUMED_CMDS,
   VER_BROTLI,
   VER_DEFLATE,
   VER_PLAIN,
@@ -459,13 +466,24 @@ test("end 把「场次已关闭」当成功吞下，heartbeat 不吃这一档（
 
 /* ------------------------------ ④ 映射 ------------------------------ */
 
+/**
+ * 官方长链的下行形制夹具。
+ *
+ * 键名**按一手实现写**（blivedm `models/open_live.py` 的 `DanmakuMessage.from_command`
+ * 逐条 `data['msg']` / `data['uface']`，DEC-113），不是按主站非官方那路写：
+ * 上一版夹具用的是 `text` / `face`，于是「映射读什么键」这件事被夹具自己坐实成了错的形制
+ * ——用例全绿而真包一条都映射不出来。`uid` 保留：官方文档把它列为兼容字段（上游模型不读它）。
+ */
 const dmData = {
   open_id: "OPEN-UID-1",
+  union_id: "UNION-1",
   uid: 999,
   uname: "观众甲",
-  face: "https://face/1.jpg",
+  uface: "https://face/1.jpg",
   msg_id: "m-1",
-  text: "第一条",
+  msg: "第一条",
+  dm_type: 0,
+  timestamp: 1_700_000_000,
 };
 
 test("映射：身份键带 open 命名空间，正文与 origin 落契约形制（REQ-16）", () => {
@@ -485,17 +503,61 @@ test("映射：身份键带 open 命名空间，正文与 origin 落契约形制
   });
   assert.equal(actorId(""), "", "空 open_id 不造身份");
 
-  // 正文两档顺序：text 优先于 content
-  const second = feed.map({
-    cmd: CMD_DM,
-    data: { ...dmData, msg_id: "m-2", text: undefined, content: "只有 content", open_id: "O2" },
-  });
-  assert.equal(second.event.text, "只有 content");
+  // 正文三档顺序：msg 领先旧键 text / content（DEC-113 改判的正是这一枚顺序）
   const both = feed.map({
     cmd: CMD_DM,
-    data: { ...dmData, msg_id: "m-3", text: "取这个", content: "不取这个", open_id: "O3" },
+    data: {
+      ...dmData,
+      msg_id: "m-2",
+      msg: "取这个",
+      text: "不取这个",
+      content: "也不取",
+      open_id: "O3",
+    },
   });
-  assert.equal(both.event.text, "取这个", "text 必须优先于 content");
+  assert.equal(both.event.text, "取这个", "官方长链的正文键是 msg，必须领先");
+  // 旧键回落仍在：本通道至今没有一条真包证过形制，删掉旧键等于把没证到的写成确定
+  const legacy = feed.map({
+    cmd: CMD_DM,
+    data: {
+      ...dmData,
+      msg_id: "m-3",
+      msg: undefined,
+      text: undefined,
+      content: "只有 content",
+      open_id: "O2",
+    },
+  });
+  assert.equal(legacy.event.text, "只有 content", "msg 缺席时按 text → content 回落");
+  const legacyText = feed.map({
+    cmd: CMD_DM,
+    data: { ...dmData, msg_id: "m-4", msg: undefined, text: "只有 text", open_id: "O4" },
+  });
+  assert.equal(legacyText.event.text, "只有 text");
+
+  // 头像两档：uface 领先 face（上游模型只读 uface，face 是非官方那路的键）
+  const face = feed.map({
+    cmd: CMD_DM,
+    data: {
+      ...dmData,
+      msg_id: "m-5",
+      uface: "https://face/new.jpg",
+      face: "https://face/old.jpg",
+      open_id: "O5",
+    },
+  });
+  assert.equal(face.event.actor.face, "https://face/new.jpg", "uface 必须优先于 face");
+  const onlyFace = feed.map({
+    cmd: CMD_DM,
+    data: {
+      ...dmData,
+      msg_id: "m-6",
+      uface: undefined,
+      face: "https://face/old.jpg",
+      open_id: "O6",
+    },
+  });
+  assert.equal(onlyFace.event.actor.face, "https://face/old.jpg", "只有 face 时不丢头像");
 });
 
 test("映射：去重、缺身份、缺正文各归各档，且空 msg_id 不拦（REQ-13 计入状态）", () => {
@@ -525,25 +587,30 @@ test("映射：去重、缺身份、缺正文各归各档，且空 msg_id 不拦
   assert.equal(feed.dedup.size <= DEFAULT_DEDUP_CAPACITY, true);
 });
 
-test("映射：礼物金额透传不换算、档位词表外不发、LIKE 取服务端累计数", () => {
+test("映射：礼物金额透传不换算、档位词表外不发、LIKE 自累加成累计口径", () => {
   const feed = new OpenEventFeed();
+  // 单价键 = price（一手实现 GiftMessage 读的正是它），gift_price 只在旧夹具里存在
   const gift = feed.map({
     cmd: CMD_GIFT,
-    data: { open_id: "O", gift_name: "小电视", gift_price: 200, gift_num: 3, msg_id: "g1" },
+    data: { open_id: "O", gift_name: "小电视", price: 2000, gift_num: 3, msg_id: "g1" },
   });
   assert.deepEqual(gift.event, {
     t: "event.gift",
     actor: { openId: "bilibili:open:O" },
     giftName: "小电视",
-    coinValue: 200,
+    coinValue: 2000,
     count: 3,
   });
-  // 单位未做真机联调 ⇒ 不除以 100；连击分片缺 gift_num 时按 1
+  // 单位是金瓜子（上游注释：1000 = 1元）⇒ 不除以 100；连击分片缺 gift_num 时按 1
   const single = feed.map({
     cmd: CMD_GIFT,
-    data: { open_id: "O", gift_name: "花", price: 0, coin_value: 7, id: 55 },
+    data: { open_id: "O", gift_name: "花", gift_price: 7, coin_value: 9, id: 55 },
   });
-  assert.equal(single.event.coinValue, 7, "price=0 应回落到 coin_value（两轮扫描：先非零）");
+  assert.equal(
+    single.event.coinValue,
+    7,
+    "price 缺席时按 gift_price → coin_value 回落（两轮扫描：先非零）",
+  );
   assert.equal(single.event.count, 1, "缺 gift_num 按 1");
   assert.equal(single.event.giftName, "花");
 
@@ -553,23 +620,65 @@ test("映射：礼物金额透传不换算、档位词表外不发、LIKE 取服
   );
   const badGuard = feed.map({
     cmd: "LIVE_OPEN_PLATFORM_GUARD",
-    data: { open_id: "O", guard_level: 9 },
+    data: { guard_level: 9, user_info: { open_id: "O" } },
   });
   assert.equal(badGuard.note, NOTE_MALFORMED, "表外档位不发事件（tier 是契约必填非空串）");
+  // GUARD 的身份在 user_info 里（一手实现 GuardBuyMessage.from_command 只从那里取），
+  // 顶层只有 guard_* / price：映射层不下探就会让每一条上舰都判 malformed。
   const guard = feed.map({
     cmd: "LIVE_OPEN_PLATFORM_GUARD",
-    data: { open_id: "O2", guard_level: 1, num: 2, msg: "上了个舰" },
+    data: {
+      user_info: { open_id: "O2", uname: "舰长甲", uface: "https://face/g.jpg" },
+      guard_level: 1,
+      guard_num: 2,
+      guard_unit: "月",
+      msg_id: "gd1",
+    },
   });
   assert.deepEqual(guard.event, {
     t: "event.guard",
-    actor: { openId: "bilibili:open:O2" },
+    actor: {
+      openId: "bilibili:open:O2",
+      nickname: "舰长甲",
+      face: "https://face/g.jpg",
+    },
     tier: "总督",
     months: 2,
+  });
+  // 单位不是「月」时 guard_num 不是月数（上游注释：例如 `*3天`），宁可缺 months 也不写错月数
+  const dayGuard = feed.map({
+    cmd: "LIVE_OPEN_PLATFORM_GUARD",
+    data: { user_info: { open_id: "O3" }, guard_level: 3, guard_num: 3, guard_unit: "*3天" },
+  });
+  assert.equal(dayGuard.note, NOTE_MAPPED);
+  assert.equal("months" in dayGuard.event, false, "单位是天时不把 num 当月份数");
+  // 顶层旧键形制仍在（历史夹具 / 可能的形制变化）
+  const legacyGuard = feed.map({
+    cmd: "LIVE_OPEN_PLATFORM_GUARD",
+    data: { open_id: "O4", guard_level: 1, num: 4, msg: "上了个舰" },
+  });
+  assert.deepEqual(legacyGuard.event, {
+    t: "event.guard",
+    actor: { openId: "bilibili:open:O4" },
+    tier: "总督",
+    months: 4,
     text: "上了个舰",
   });
 
-  const like = feed.map({ cmd: CMD_LIKE, data: { total_count: 128 } });
-  assert.deepEqual(like.event, { t: "metric.like", total: 128 }, "LIKE 透传累计数，不做差分");
+  // LIKE 的官方字段是 like_count（对单个用户最近 2 秒的点赞次数聚合）= 增量，
+  // 而契约的 total 是累计口径（packages/shared/src/events.ts:442 是**赋值**不是累加）
+  // ⇒ 本侧必须自己累加，否则一次点赞会把累计数打回 7。
+  const like1 = feed.map({ cmd: CMD_LIKE, data: { open_id: "O", like_count: 7, msg_id: "l1" } });
+  assert.deepEqual(like1.event, { t: "metric.like", total: 7 });
+  const like2 = feed.map({ cmd: CMD_LIKE, data: { open_id: "O", like_count: 5, msg_id: "l2" } });
+  assert.deepEqual(like2.event, { t: "metric.like", total: 12 }, "增量自累加成累计数");
+  const like3 = feed.map({ cmd: CMD_LIKE, data: { open_id: "O", like_count: -3, msg_id: "l3" } });
+  assert.deepEqual(like3.event, { t: "metric.like", total: 12 }, "非正增量不得把累计数打回");
+  // 旧形制回落：服务端给的累计数按 max 合流，重连不会把已经涨上去的数拉下来
+  const legacyLike = feed.map({ cmd: CMD_LIKE, data: { total_count: 128 } });
+  assert.deepEqual(legacyLike.event, { t: "metric.like", total: 128 }, "total_count 仍透传");
+  const belowLike = feed.map({ cmd: "LIVE_OPEN_PLATFORM_LIKE", data: { total_count: 3 } });
+  assert.deepEqual(belowLike.event, { t: "metric.like", total: 128 }, "小于现累计的绝对数不回退");
 
   const start = feed.map({ cmd: "LIVE_OPEN_PLATFORM_LIVE_START", data: {} });
   assert.deepEqual(start.event, { t: "metric.live", state: "started" });
@@ -606,6 +715,41 @@ test("映射：控制信号与明确不消费的 cmd 都可见，不静默丢", 
   assert.equal(authReplyCode('{"code":0}'), 0);
   assert.equal(authReplyCode('{"code":"0"}'), null, "字符串 code 不算认证放行");
   assert.equal(authReplyCode("<html>"), null);
+});
+
+test("映射：跨房镜像弹幕单独一档，SC 撤回计入不消费（DEC-113）", () => {
+  const feed = new OpenEventFeed();
+  // 镜像包与正身同形制（一手实现把两者交给同一个 DanmakuMessage），所以「读得出正文」不是判据；
+  // 判据是它**不得**变成一条带 origin=open 的本房 chat.raw，否则台账会串房。
+  const mirror = feed.map({
+    cmd: CMD_DM_MIRROR,
+    data: { ...dmData, msg_id: "mir-1", msg: "别的房间的话", open_id: "OTHER-1" },
+  });
+  assert.equal(mirror.note, NOTE_MIRROR);
+  assert.equal(mirror.event, null);
+  assert.equal(feed.mirror, 1);
+  assert.equal(feed.unparsed, 0, "认得但不消费 ≠ 不认识的 cmd：混计就看不出「弹幕类型已开通」");
+  // 镜像不进去重窗口：正身那条同 msg_id 的弹幕仍须能上屏
+  assert.equal(feed.dedup.size, 0, "镜像不得占用去重位，否则本房同 id 的弹幕会被当重复吞掉");
+  assert.equal(feed.map({ cmd: CMD_DM, data: { ...dmData, open_id: "O9" } }).note, NOTE_MAPPED);
+
+  const scDel = feed.map({
+    cmd: CMD_SUPER_CHAT_DEL,
+    data: { message_id: 4242, open_id: "OPEN-UID-1" },
+  });
+  assert.equal(scDel.note, NOTE_UNPARSED);
+  assert.equal(feed.unparsed, 1);
+
+  // 登记表与 switch 必须同源：清单里每一枚都得是**不产出事件**的（否则 UNCONSUMED_CMDS 说谎）
+  for (const cmd of UNCONSUMED_CMDS) {
+    const probe = feed.map({ cmd, data: { open_id: `probe-${cmd}`, msg_id: `probe-${cmd}` } });
+    assert.equal(probe.event, null, `${cmd} 在 UNCONSUMED_CMDS 里却产出了事件`);
+  }
+  // 清单自身不得与消费的 cmd 相交（DM 那一枚是最危险的误登记：把它列进去就等于关掉弹幕）
+  const consumed = [CMD_DM, CMD_GIFT, CMD_GUARD, CMD_SUPER_CHAT, CMD_LIKE, CMD_ROOM_ENTER];
+  for (const cmd of consumed) {
+    assert.equal(UNCONSUMED_CMDS.includes(cmd), false, `${cmd} 不得出现在不消费清单里`);
+  }
 });
 
 /* --------------------------- ⑤ 凭据选取（T-3.6） --------------------------- */

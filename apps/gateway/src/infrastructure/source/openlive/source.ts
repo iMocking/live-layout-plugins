@@ -49,6 +49,8 @@ import {
   NOTE_CONTROL,
   NOTE_DUPLICATE,
   NOTE_MALFORMED,
+  NOTE_MAPPED,
+  NOTE_MIRROR,
   NOTE_UNPARSED,
   OpenEventFeed,
   authReplyCode,
@@ -222,6 +224,13 @@ export interface OpenLinkStatus extends LinkStatus {
   malformed?: number;
   dupes?: number;
   control?: number;
+  /**
+   * 跨房镜像弹幕（`LIVE_OPEN_PLATFORM_DM_MIRROR`）被认出没消费的条数（DEC-113）。
+   * 只在 >0 时落键，与其余四枚分档同形制。**它是弹幕类型是否真已开通的旁证**：
+   * 镜像与正身同批下发，所以 `mirror > 0` 而台账里没有本房弹幕时，问题在我们的名单与
+   * 匹配（REQ-17），不在「运营没给这个应用开弹幕类型」。
+   */
+  mirror?: number;
   staleEnds?: number;
   endNoGame?: number;
   budgetDrops?: number;
@@ -395,6 +404,8 @@ export class OpenPlatformSource implements RoomEventSource {
   private malformed = 0;
   private dupes = 0;
   private control = 0;
+  /** 跨房镜像弹幕数（mapping 的 `NOTE_MIRROR` 档），语义见该常量注释 */
+  private mirror = 0;
   private staleEnds = 0;
   private endNoGame = 0;
   private openConns = 0;
@@ -464,8 +475,31 @@ export class OpenPlatformSource implements RoomEventSource {
     this.giftCoinValue = Math.max(1, Math.trunc(giftCoin));
   }
 
+  /**
+   * `/status.source.link` 的读数面（`gateway-state.currentSourceStatus` → http-face）。
+   *
+   * **按读重建，不回读上一次 publish 的副本**（DEC-113 改判）。旧形制返回 `{ ...this.status }`，
+   * 于是状态面只在**状态跳变**时刷新：`frames` / `packets` / `events` / 四枚分档计数 /
+   * `heartbeatAgeMs` 全被冻在最近一次 publish 的那一刻。现网实测到这一幕——连着 11 分钟里
+   * 四次读取（11s / 128s / 239s / 663s）逐字节相同，含 `heartbeatAgeMs=51` 这种本该每秒涨的数，
+   * 结果「平台一条都没下发」与「下发了但本侧不认」在 ops 面上**长得一模一样**（都是 packets=0），
+   * 而 hub 计数与台账又确实是现势的，排障时只能靠那两侧。
+   * 状态位（`state` / `degraded` / `reasonCode` / `sinceTs`）仍取最后一次发布的值——那些是跳变语义，
+   * 现读会把「什么时候变成这样的」冲掉；计数位与年龄位现读才有意义。
+   *
+   * 代价点名：本函数从 O(1) 浅拷贝变成一次对象装配（含约 20 次字段写），`/status` 与
+   * `http-face.ts:274` 的那行终端摘要各调一次——都是人眼频度，不在每帧路径上。
+   */
   lastStatus(): LinkStatus {
-    return { ...this.status };
+    const snap = this.status;
+    return this.buildStatus(
+      snap.state,
+      snap.degraded,
+      snap.reasonCode ?? "",
+      snap.sinceTs ?? this.sinceTs,
+      // 年龄位按**读取时刻**算，否则会用状态起算时刻把「距上次心跳多久」冻成 0
+      this.clock(),
+    );
   }
 
   snapshot(): MetricMap {
@@ -519,6 +553,7 @@ export class OpenPlatformSource implements RoomEventSource {
     this.malformed = 0;
     this.dupes = 0;
     this.control = 0;
+    this.mirror = 0;
     this.staleEnds = 0;
     this.endNoGame = 0;
     this.budgetDrops = 0;
@@ -1038,8 +1073,22 @@ export class OpenPlatformSource implements RoomEventSource {
       case NOTE_CONTROL:
         this.control += 1;
         break;
-      default:
+      case NOTE_MIRROR:
+        this.mirror += 1;
         break;
+      case NOTE_MAPPED:
+        // 映射成功：不计数，但必须显式列出——下面的 default 是穷尽位，不是兜底
+        break;
+      default: {
+        // **穷尽位**（DEC-113）：`MapNote` 新增一档而这里少写一个 case 时，`note` 在此不再收窄到
+        // never，tsc 当场报错。写成报错而不是 `default: break`，是因为少一列的后果是**静默不计数**——
+        // 状态面少一枚计数就等于「平台没下发」与「下发了但我们没算」在 ops 眼前同形。
+        const unhandled: never = note;
+        this.log("warn", "官方通道出现未登记的映射分档，计数已漏", {
+          note: String(unhandled),
+        });
+        break;
+      }
     }
   }
 
@@ -1122,7 +1171,7 @@ export class OpenPlatformSource implements RoomEventSource {
    * 装配状态对象。键序 = kind, state, degraded, reasonCode, sinceTs, [lastEventTs], [startCode],
    * links, linkIndex, [reinitPeriod, rounds], connBudget, openConns, heartbeats, linkHBs,
    * hbFails, heartbeatAgeMs, frames, packets, events, [unparsed], [malformed], [dupes],
-   * [control], [staleEnds, endNoGame], [budgetDrops], [room], [credential]。
+   * [control], [mirror], [staleEnds, endNoGame], [budgetDrops], [room], [credential]。
    *
    * 这些键都会经 `hub.publishStatus` → `link.status` 原样到 ops 眼前（hub 纯透传），
    * 所以**每一枚都要回答一个运营会问的问题**：
@@ -1131,12 +1180,17 @@ export class OpenPlatformSource implements RoomEventSource {
    *  - `heartbeats` / `heartbeatAgeMs` / `hbFails`：项目心跳在不在发、隔多久没发、失败几次（180s 死线的自证）；
    *  - `frames` / `packets` / `events`：连上了但一条弹幕都没有时，这三枚就是「没下发」而不是「没连上」的证据；
    *  - `connBudget` / `openConns`：T-3.5 的预留窗口有没有被吃掉。
+   *
+   * 两枚时间参数**不是一回事**（DEC-113）：`since` = 进入当前状态的时刻，原样外显成 `sinceTs`，
+   * 由 `publish` 传当次时钟、由 `lastStatus` 回读快照里那枚旧值；`now` = 本次装配的读数时刻，
+   * 只喂给「距上次多久」这一类年龄位。缺省 `now = since` 即 publish 语义（两者同一刻）。
    */
   private buildStatus(
     state: LinkState,
     degraded: boolean,
     reason: string,
     since: number,
+    now: number = since,
   ): OpenLinkStatus {
     /**
      * 键序 = Go `buildStatusLocked` 的写入序：`/status` 的顶层键序在契约件里是运维面逐字节
@@ -1168,7 +1222,9 @@ export class OpenPlatformSource implements RoomEventSource {
     status.linkHBs = this.linkHBs;
     status.hbFails = this.hbFails;
     // 「未发心跳时长」：T-3.4 点名要的那枚计数。没发过就从本轮起点算，绝不显示 0。
-    status.heartbeatAgeMs = Math.max(0, since - (this.hasLastHB ? this.lastHB : this.roundStart));
+    // 用 `now` 而不是 `since`：`since` 是**状态起算时刻**（要原样外显成 `sinceTs`，不能随读而变），
+    // 而这一枚回答的是「距离上一次发心跳多久」，只有按读取时刻算才是现势答案。
+    status.heartbeatAgeMs = Math.max(0, now - (this.hasLastHB ? this.lastHB : this.roundStart));
     status.frames = this.frames;
     status.packets = this.packets;
     status.events = this.eventsOut;
@@ -1176,6 +1232,7 @@ export class OpenPlatformSource implements RoomEventSource {
     if (this.malformed > 0) status.malformed = this.malformed;
     if (this.dupes > 0) status.dupes = this.dupes;
     if (this.control > 0) status.control = this.control;
+    if (this.mirror > 0) status.mirror = this.mirror;
     if (this.staleEnds > 0 || this.endNoGame > 0) {
       // 停推信号收过但**没照它重开**的两次归因分开念：game_id 不匹配 vs 信号里没 game_id
       status.staleEnds = this.staleEnds;

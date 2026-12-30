@@ -10,21 +10,28 @@
  *      「拨号成功 + 收到别的帧」仍停在 degraded——这是「连上了但一直没弹幕」唯一的机检形态。
  *   3. **退避时长用中值抖动钉死**：`rand: () => 0.5` 让 `jitter` 成恒等函数，
  *      于是「第 2 轮在第 2000ms、第 3 轮在第 6000ms」可按毫秒断言，而不是断「迟早会连上」。
- *   4. **计数在下一枚发布的状态上核**：本侧的状态面只在相变时发布（与 Go 同形制），
- *      所以心跳计数一律在随后的那次发布上断言，字节级证据（`conn.sent`）另断一次。
+ *   4. **计数在下一枚发布的状态上核**：`publish()` 仍然只在相变时发（与 Go 同形制），所以心跳计数
+ *      一律在随后的那次发布上断言，字节级证据（`conn.sent`）另断一次。
+ *      DEC-113 改的是**读取面**：`lastStatus()` 改为按读重建，所以「刚发生的计数在没相变时读不读得到」
+ *      的答案从「读不到」变成「读得到」——正面判据在 ⑦ 那一节，别把它当回归。
  *
  * 夹具里的 app_id / 身份码 / 房号一律是明显假的形制（`TEST-`、`42`、五位房号），
  * 六位以上数字都写数字分隔符，避免撞 `room-id-literal`（REQ-1 / AC-A-01 的扫描面含测试源码）。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   CMD_DM,
+  CMD_DM_MIRROR,
   CMD_GIFT,
   CMD_INTERACTION_END,
   CMD_LIVE_END,
   CMD_LIVE_START,
   CMD_LOTTERY,
+  EventStore,
   ManualScheduler,
   OPEN_DEFAULTS,
   OPEN_REASON,
@@ -39,6 +46,7 @@ import {
   PATH_HEARTBEAT,
   PATH_START,
   authFrame,
+  defaultPersistConfig,
   encodeFrame,
   heartbeatFrame,
 } from "../../../dist/gateway-node/index.js";
@@ -76,7 +84,14 @@ const authReply = (code = 0) =>
   encodeFrame(OP_AUTH_REPLY, JSON.stringify({ code, message: "", data: {} }));
 const message = (cmd, data) => encodeFrame(OP_MESSAGE, JSON.stringify({ cmd, data }));
 
-const DM = { open_id: "OPEN-UID-1", uid: 999, uname: "观众甲", msg_id: "m-1", text: "第一条" };
+/**
+ * 下行弹幕夹具的形制按**一手实现**写（DEC-113）：官方长链的正文键是 `msg`，
+ * 头像是 `uface`（blivedm `models/open_live.py` 的 `DanmakuMessage.from_command`）。
+ * 上一版这里写成 `text` / `face`（主站非官方那路的键），于是会话臂一直在替一个
+ * 线上不存在的形制背书——映射读什么键这件事被夹具自己坐实成了错的形状，用例全绿而真包映射不出。
+ * 旧键回落仍由 `openlive-protocol.test.mjs` 的专门臂钉住。
+ */
+const DM = { open_id: "OPEN-UID-1", uid: 999, uname: "观众甲", msg_id: "m-1", msg: "第一条" };
 
 /** 微任务排空：假传输与假拨号都是 async，运行体每段跳转都要靠这里落定 */
 async function settle(turns = 16) {
@@ -463,7 +478,7 @@ test("stop() 收尾：disconnected/open-source-stopped、关连接、发 end、�
   assert.equal(h.last().openConns, 1, "发布序与 Go 对齐（改动它要连 Go 侧一起改，本批不动）");
 
   // 迟到帧静音：stop 之后再收到包，不改状态面也不出事件
-  conn.handlers.onMessage(message(CMD_DM, { ...DM, msg_id: "m-late", text: "迟到" }));
+  conn.handlers.onMessage(message(CMD_DM, { ...DM, msg_id: "m-late", msg: "迟到" }));
   await settle();
   assert.equal(h.statuses.length, before + 1, "只该有 stop 那一条终态");
   assert.equal(h.events.length, 1);
@@ -605,7 +620,11 @@ test("预算闸本身：用满即拒并计数外显（串行循环运行期到�
   assert.equal(src.acquireConn(), true, "第 2 枚（在途的那枚 + 这一枚）");
   assert.equal(src.acquireConn(), true, "第 3 枚刚好用满");
   assert.equal(src.acquireConn(), false, "用满即拒，不再拨");
-  assert.equal("budgetDrops" in src.lastStatus(), false, "上一次发布的快照不含刚发生的计数");
+  // 本行原本是：`assert.equal("budgetDrops" in src.lastStatus(), false, "上一次发布的快照不含刚发生的计数")`
+  // —— 它把「状态面冻在最后一次发布」钉成了期望，于是这个缺陷在测试里是**受保护的行为**：
+  // 谁把状态面改活，这条臂就红。DEC-113 把它翻成正面判据（刚发生的计数当场可读），
+  // 下面两条保留原判据里仍然成立的那一半：**发布出去的**快照也要带得上同一枚数。
+  assert.equal(src.lastStatus().budgetDrops, 1, "拒了当场可读（状态面按读重建）");
   await h.tick(FAST.authReplyMs);
   assert.equal(h.last().budgetDrops, 1, "拒了要看得见：它响说明有连接没交回（泄漏）");
   assert.equal(h.last().reasonCode, OPEN_REASON.authRejected);
@@ -628,6 +647,7 @@ test("状态面键集与键序 = Go buildStatusLocked 的写入序；原因码�
   await h.push(message(CMD_DM, DM));
   await h.push(message(CMD_DM, DM)); // 同 msg_id ⇒ dupes
   await h.push(message(CMD_LOTTERY, {})); // 表外 cmd ⇒ unparsed
+  await h.push(message(CMD_DM_MIRROR, { ...DM, msg_id: "mir-1", msg: "别房的话" })); // 镜像 ⇒ mirror
   await h.push(encodeFrame(OP_MESSAGE, "not-json")); // 正文不是 JSON ⇒ malformed
   await h.push(message(CMD_INTERACTION_END, { game_id: "other" })); // control + staleEnds
   await h.tick(FAST.idleTimeoutMs); // 让计数随下一枚发布外显
@@ -657,6 +677,10 @@ test("状态面键集与键序 = Go buildStatusLocked 的写入序；原因码�
     "malformed",
     "dupes",
     "control",
+    // DEC-113 新增，落在 control 之后、staleEnds 之前：Go 侧 `buildStatusLocked` 没有这一枚
+    // （那侧的映射层也没有镜像档），所以本清单**不再逐字等于 Go**，而是「Go 序 + 本载体新增档」。
+    // 改这行时必须同时改 `source.ts` 的落键顺序，别只改注释。
+    "mirror",
     "staleEnds",
     "endNoGame",
     "room",
@@ -664,11 +688,11 @@ test("状态面键集与键序 = Go buildStatusLocked 的写入序；原因码�
   ]);
   assert.equal(st.kind, "open");
   assert.deepEqual(
-    [st.unparsed, st.malformed, st.dupes, st.control, st.staleEnds],
-    [1, 1, 1, 1, 1],
-    "五档噪声各自独立计数（合并成一枚就没法回答「为什么少了一条」）",
+    [st.unparsed, st.malformed, st.dupes, st.control, st.staleEnds, st.mirror],
+    [1, 1, 1, 1, 1, 1],
+    "六档噪声各自独立计数（合并成一枚就没法回答「为什么少了一条」；镜像不并入 unparsed 的理由见 NOTE_MIRROR）",
   );
-  assert.equal(st.frames, 6, "含被去重、未识别与非法正文在内的 WS 消息数");
+  assert.equal(st.frames, 7, "含被去重、镜像、未识别与非法正文在内的 WS 消息数");
   assert.equal(st.events, 1, "被去重 / 未识别 / 非法的包都不许进 events");
 });
 
@@ -726,4 +750,105 @@ test("LIVE_START / LIVE_END 走 metric.live，快照的场次时长随之起停"
     ["metric.live", "metric.live"],
     "两条直播态都发事件，但都不算弹幕（events 计数在状态面上另有一臂）",
   );
+});
+
+/* --------------- ⑦ 状态面现势与弹幕端到端（DEC-113 的两处修复） --------------- */
+
+/**
+ * 现网重拨时被这枚冻快照误导过一次：连着 11 分钟里四次读 `/status.source.link` 逐字节相同
+ * （含本该随时间涨的 `heartbeatAgeMs`），于是「平台没下发」与「下发了但映射不认」在 ops 面上同形。
+ * 本臂不靠相变，只用**同一相内**的两次读数差证明状态面已经活了。
+ */
+test("状态面按读重建：同相内新增的包与年龄位都读得到，sinceTs 不漂（DEC-113）", async () => {
+  const h = harness({ open: FAST });
+  await h.started();
+  await h.push(authReply(0));
+  const published = h.statuses.length;
+  const before = h.source.lastStatus();
+  assert.equal(before.state, "connected");
+  assert.equal(before.packets, 0, "AUTH 回执不是业务包");
+
+  // 只推业务包，不点任何定时器 ⇒ 不会 publish；读数是活的这件事必须在这个前提下证
+  await h.push(message(CMD_DM, { ...DM, msg_id: "live-1" }));
+  await h.push(message(CMD_LOTTERY, {}));
+  assert.equal(h.statuses.length, published, "本段一次状态发布都没发生（否则证的是相变不是现读）");
+
+  const after = h.source.lastStatus();
+  assert.equal(after.packets, 2, "packets 必须现读可见");
+  assert.equal(after.events, 1, "只有映射成功的那条进 events");
+  assert.equal(after.unparsed, 1, "噪声档同样现读");
+  assert.equal(after.state, "connected");
+  assert.equal(after.sinceTs, before.sinceTs, "sinceTs 是**相变时刻**，不随读漂移");
+  assert.equal(
+    h.last().packets,
+    0,
+    "上一枚**发布**的快照仍是旧值 ⇒ 现势来自按读重建，不是多发了一帧",
+  );
+
+  // 年龄位：只走时钟不点定时器，于是它只能靠现读涨
+  h.wall += 5_000;
+  const aged = h.source.lastStatus();
+  assert.equal(aged.heartbeatAgeMs, before.heartbeatAgeMs + 5_000, "距上次心跳的时长按读取时刻算");
+  assert.equal(aged.packets, after.packets);
+  await h.source.stop();
+});
+
+/**
+ * 用户给的验收目标是「主播在自己房间发一条弹幕 → 网关收到 → 进台账」。
+ * 现网那一段卡在平台侧（弹幕类型要与运营申请开通，非代码可解），所以本臂把**代码这一段**
+ * 在离线里一次走通：官方形制的 DM 包 → 映射 → chat.raw 信封 → 真 sqlite 台账落一行。
+ * 用真 `EventStore` 而不是假件：闸门（11 型白名单 / `categories.chat` / 行形制）本身就在这条链上，
+ * 假件会把它整段绕过——那正是「映射绿而台账空」能长期存活的原因。
+ */
+test("端到端（离线）：一条官方 DM 包落成台账里的一行 chat.raw（DEC-113）", async () => {
+  const h = harness({ open: FAST });
+  const dir = mkdtempSync(join(tmpdir(), "llp-open-danmu-"));
+  const store = new EventStore({ ...defaultPersistConfig(), enabled: true }, null, dir, {
+    now: () => h.wall,
+    withoutWorker: true,
+  });
+  try {
+    // 载体的接线形制：源事件流直接喂 store.enqueue（见 server.ts 的装配段）
+    h.source.onEvent((env) => store.enqueue(env));
+    await h.started();
+    await h.push(authReply(0));
+    await h.push(
+      message(CMD_DM, {
+        ...DM,
+        msg_id: "e2e-1",
+        msg: "主播好",
+        uname: "观众乙",
+        open_id: "OPEN-E2E",
+      }),
+    );
+    assert.equal(h.events.length, 1, "源侧恰好出一条事件");
+    assert.equal(h.events[0].type, "chat.raw");
+    store.flushPending();
+    assert.equal(store.written, 1, "台账确实写进行（不是只进了队列）");
+    const rows = store.queryEvents(10, null, {}).items.map((row) => ({ ...row }));
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].type, "chat.raw");
+    assert.equal(rows[0].text, "主播好", "正文取的是官方键 msg");
+    // `eventItem` 的投影形制（actor 是对象、payload 已解析），断在 API 面而不是列名上
+    assert.equal(rows[0].actor.openId, "bilibili:open:OPEN-E2E");
+    assert.equal(rows[0].actor.nickname, "观众乙");
+    assert.equal(rows[0].payload.origin, "open", "来源标记落库：合规判定（REQ-16）看的就是这一枚");
+    // 两枚正文键同时在场时，台账里必须是 `msg` 的值：这一条把「键序」钉在**落库面**上，
+    // 而不是只钉在映射返回值上（键序错了会一路静默写到台账，那才是不可逆的那一步）。
+    await h.push(
+      message(CMD_DM, { ...DM, msg_id: "e2e-2", msg: "正文在这里", text: "旧键的假正文" }),
+    );
+    store.flushPending();
+    const second = store.queryEvents(1, null, {}).items.map((row) => ({ ...row }));
+    assert.equal(second[0].text, "正文在这里", "台账正文取 msg，不取旧键 text");
+    // 镜像包不得进台账：这是「台账里有别人的观众」那一类污染的门
+    await h.push(message(CMD_DM_MIRROR, { ...DM, msg_id: "mir-9", msg: "别房的话" }));
+    store.flushPending();
+    assert.equal(store.written, 2, "镜像弹幕一条都不落库");
+    assert.equal(h.source.lastStatus().mirror, 1, "但它必须看得见");
+  } finally {
+    store.close();
+    await h.source.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
