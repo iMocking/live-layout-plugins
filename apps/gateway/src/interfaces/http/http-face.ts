@@ -2,9 +2,11 @@
  * HTTP 面（DDD 分层批自 `apps/gateway/src/server.ts` 拆出的「路由面」；判据出处随原文件：
  * T-1.2 / docs/02 §2、§3.1 / DEC-18 / DEC-26 / DEC-51 / REQ-21 / REQ-24 / REQ-25 / REQ-27 / REQ-34 / REQ-47）
  *
- * 四条只读出口：`GET /status`、`GET /status/stream`(SSE)、`GET /logs/export`、`GET /` 摘要，
- * 加上「非 GET」与「未知路径」两种可读结果。**没有写通道**——写只走 `ws://…/ws` 的帧，
- * 由 `application/gateway/gateway-services.ts` 的用例承载。
+ * 四条状态出口加三枚只读查询口：`GET /status`、`GET /status/stream`(SSE)、
+ * `GET /logs/export`、`GET /` 摘要，以及 `/api/events`、`/api/events/count`、`/api/sessions`
+ * （DEC-111 接上，形制在 `events-api.ts`），加上「非 GET」与「未知路径」两种可读结果。
+ * **七条全是只读**——写仍然只走 `ws://…/ws` 的帧，由
+ * `application/gateway/gateway-services.ts` 的用例承载。
  *
  * 两条从原文件继承的边界在这一层落地：
  *   1. **对端地址在这里再查一次**（纵深防御，AC-A-23）：绑定已判过环回，
@@ -33,7 +35,17 @@ import {
 import { auditLines } from "../../domain/support/redact.js";
 import { redactedStatus } from "../../infrastructure/config/bootstrap.js";
 import { readRundownDoc } from "../../infrastructure/persistence/persist.js";
-import { LOG_EXPORT_PATH, STATUS_PATH, STATUS_STREAM_PATH, WS_PATH } from "./routes.js";
+import type { StorageStatus } from "../../infrastructure/persistence/eventstore.js";
+import {
+  LOG_EXPORT_PATH,
+  NOT_FOUND_KNOWN,
+  STATUS_PATH,
+  STATUS_STREAM_PATH,
+  WS_PATH,
+  isApiPath,
+} from "./routes.js";
+import { handleApiRequest, storageStatus } from "./events-api.js";
+import { writeJson, writeText } from "./respond.js";
 
 /** 状态端点的载荷（AC-A-26 / AC-A-28 的可观测面） */
 export interface StatusPayload {
@@ -84,6 +96,15 @@ export interface StatusPayload {
   rundown: { items: number; rev: number; savedTs: number | null; detail: string };
   logs: Record<string, unknown>;
   redaction: { checked: number; leaks: number; note: string };
+  /**
+   * 落库旁路的读数（DEC-87 / §5.8，DEC-111 接上 Node 载体）。键序 = 契约
+   * `storage.statusBlockKeys` 的十枚；**未接库与配置关闭同形制**（都是 `disabled` 快照），
+   * 所以这枚键恒在——消费方不需要判存在性，也就不会因为某台机器没开落库而少读一键。
+   *
+   * 库内**行数与内容都不进状态面**：`/api/events` 才是查询口，状态面只报计数与降级原因，
+   * 与 `rundown` / `filter` 那两枚「只报条数与状态、正文不出网」的既有形制同档（REQ-34）。
+   */
+  storage: StorageStatus;
 }
 
 export function statusPayload(ctx: GatewayContext): StatusPayload {
@@ -162,27 +183,9 @@ export function statusPayload(ctx: GatewayContext): StatusPayload {
       leaks: audit.leaks.length,
       note: "内存日志自检：只报命中数量与形态，不报原文（AC-A-28）",
     },
+    // 落库读数现算自存储对象本身（DEC-88 的旁路不缓存投影，与 rundown 同一读法）
+    storage: storageStatus(ctx),
   };
-}
-
-export function writeJson(res: ServerResponse, code: number, body: unknown): void {
-  const text = JSON.stringify(body, null, 2);
-  res.writeHead(code, {
-    "content-type": "application/json; charset=utf-8",
-    "content-length": Buffer.byteLength(text, "utf8"),
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-  });
-  res.end(`${text}\n`);
-}
-
-export function writeText(res: ServerResponse, code: number, body: string): void {
-  res.writeHead(code, {
-    "content-type": "text/plain; charset=utf-8",
-    "content-length": Buffer.byteLength(body, "utf8"),
-    "cache-control": "no-store",
-  });
-  res.end(body);
 }
 
 export function denyNonLoopback(
@@ -215,6 +218,14 @@ export function handleHttpRequest(
     return;
   }
   if (denyNonLoopback(ctx, req, res, url)) return;
+
+  // `/api/*` 三枚只读查询口（DEC-111）：来源准入、参数校验与响应形状全在 events-api.ts，
+  // 这里只负责「是这条前缀就交给它」。放在环回与方法两道判定之后，是为了与 Go 的
+  // `isAPIPath` 分支给出逐字相同的四种结果（环回外 403、非 GET 405、库未就绪 503、正常 200）。
+  if (isApiPath(url)) {
+    handleApiRequest(ctx, req, res);
+    return;
+  }
 
   if (url === STATUS_PATH) {
     writeJson(res, 200, statusPayload(ctx));
@@ -268,6 +279,7 @@ export function handleHttpRequest(
     ok: false,
     error: "not-found",
     message: `未知路径 ${url}`,
-    known: ["/", STATUS_PATH, STATUS_STREAM_PATH, LOG_EXPORT_PATH, `${WS_PATH} (websocket)`],
+    // 清单与 `/api/*` 的兜底 404 同源（routes.ts），两侧都是「既有四枚 + 索引页 + WS + 三枚查询口」
+    known: [...NOT_FOUND_KNOWN],
   });
 }

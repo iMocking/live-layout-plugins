@@ -13,6 +13,8 @@ import { ENVELOPE_VERSION, METRIC_KEYS, SLOT_NAMES } from "@soforge/live-layout-
 import { loadBootstrap, redactedStatus } from "./infrastructure/config/bootstrap.js";
 import { watchConfigFiles } from "./infrastructure/config/config-watch.js";
 import { gatewayPaths } from "./infrastructure/config/paths.js";
+import { parsePersistConfig } from "./domain/config/persist-config.js";
+import { EventStore, type PersistLog } from "./infrastructure/persistence/eventstore.js";
 import { LOG_EXPORT_PATH } from "./interfaces/http/routes.js";
 import { startGateway, type GatewayServer } from "./interfaces/gateway/gateway.js";
 
@@ -101,6 +103,20 @@ export function serveBanner(server: GatewayServer): string[] {
 }
 
 /**
+ * 落库的诊断出口（组合根自带，不接 `GatewayLogger`）。
+ *
+ * 为什么不用内存日志器：库是在 `startGateway()` **之前**开的（迁移与建会话行要发生在
+ * 绑定判定之前，否则「端口被拒」时已经白建了一个库），那一刻还没有网关的 logger。
+ * 走 stdout 与 `--reload-config` 那几行同形制（`storage │ …`），本机跑的人一眼能看到降级原因。
+ * 字段只放 `driver` / `detail` / `dropped` / `sessionId` 这类**非敏感**读数——
+ * DSN 原文与凭据都不在这里出现（REQ-34 / DEC-87：解析失败也只念 `dsnRef` 名）。
+ */
+const storageLog: PersistLog = (level, msg, fields) => {
+  const tail = fields && Object.keys(fields).length > 0 ? ` ${JSON.stringify(fields)}` : "";
+  process.stdout.write(`storage │ ${level} ${msg}${tail}\n`);
+};
+
+/**
  * 起服务并常驻。返回退出码（0 = 正常收尾，1 = 绑定被拒 / 端口占用）。
  * 调用方（`main` 的直启分支）负责把返回值写进 `process.exitCode`。
  */
@@ -108,6 +124,21 @@ export async function runServe(argv: string[] = process.argv.slice(2)): Promise<
   const flags = parseServeFlags(argv);
   const paths = gatewayPaths();
   const bootstrap = loadBootstrap(paths);
+  /**
+   * 落库仍是**旁路**（DEC-88 / DEC-111）：`persist.enabled=false` 时连构造都不调，
+   * 于是这条进程不会因为「配置里有一节 persist」就建出 `data/` 目录——「目录存在」
+   * 因此仍然不是「落库开着」的证据。对位 Go `cmd/lh-app/main.go:230-242`，
+   * 含「`--source` 覆盖配置里的 `source.active`」这一条（`sessions.source` 记的是**实际**跑的源）。
+   */
+  const persist = parsePersistConfig(bootstrap.config);
+  let store: EventStore | null = null;
+  if (persist.enabled) {
+    const kind = flags.source ?? bootstrap.config?.source.active ?? "stub";
+    store = new EventStore(persist, bootstrap.secrets ?? null, paths.dataDir, {
+      sourceKind: kind,
+      log: storageLog,
+    });
+  }
   const result = await startGateway({
     host: flags.host,
     port: flags.port,
@@ -118,9 +149,12 @@ export async function runServe(argv: string[] = process.argv.slice(2)): Promise<
     paceScale: flags.paceScale,
     paths,
     bootstrap,
+    store,
   });
 
   if (!result.ok) {
+    // 起服务失败也要关：开库已经建了 sessions 行并占着文件句柄，别把它留给下一个进程
+    store?.close();
     process.stdout.write(
       `${JSON.stringify({ ok: false, code: result.code, reason: result.reason }, null, 2)}\n`,
     );

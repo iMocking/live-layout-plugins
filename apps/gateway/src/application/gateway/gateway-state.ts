@@ -33,6 +33,7 @@ import type { Bootstrap } from "../../infrastructure/config/bootstrap.js";
 import { openliveCredential } from "../../infrastructure/config/openlive-credentials.js";
 import { GatewayLogger } from "../../infrastructure/observability/logging.js";
 import type { GatewayPaths } from "../../infrastructure/config/paths.js";
+import type { EventStore } from "../../infrastructure/persistence/eventstore.js";
 import type { Scheduler } from "../../infrastructure/source/stub-source.js";
 import type { GatewaySource } from "../source/sources.js";
 
@@ -64,6 +65,16 @@ export interface GatewayServerOptions {
   autoStartSource?: boolean;
   /** 只读一次配置；重复调用用同一个对象可省 IO（测试注入用） */
   bootstrap?: Bootstrap;
+  /**
+   * 事件落库的旁路存储（DEC-88 / DEC-111）。**缺省即不接**：`persist.enabled=false` 时
+   * 组合根（`main.ts`）根本不调 `EventStore` 的构造，因此不会建 `data/` 目录、不会开文件；
+   * 状态面与 `/api/*` 在没接的时候走 `disabledStorageStatus()` 同形制快照。
+   *
+   * 挂在 options 而不是在装配层自建，是为了让「接不接库」这个判定留在**组合根**：
+   * 用例层与门面只消费这份引用，于是 `restartSource` 的轮换、`attachSource` 的入队
+   * 都能在没有库的进程里照常跑（DEC-88 的失败隔离要求的正是这个形状）。
+   */
+  store?: EventStore | null;
 }
 
 /** `reloadConfigFromDisk()` 成功重读时的结果（`changed` 只给契约路径名，不给值 —— REQ-34） */
@@ -119,6 +130,8 @@ export interface GatewayContext {
   readonly urls: { wsUrl: string; statusUrl: string };
   /** 由 `paths.rundownFile` / `paths.configLocalFile` 两处派生值给出，不接受请求体给路径 */
   readonly startedAt: number;
+  /** 落库旁路的引用（`options.store` 的定形；没接库时恒为 null，调用方因此不必判空两次） */
+  readonly store: EventStore | null;
 
   /** 装载结果；`reloadConfigFromDisk()` 会让它跟着在盘文件换值（DEC-108 补充轮） */
   bootstrap: Bootstrap;
@@ -253,6 +266,7 @@ export function createGatewayContext(input: GatewayContextInput): GatewayContext
         : { ...DEFAULT_THEME_CONFIG },
     },
     served: { host: bound.host, port: bound.port },
+    store: options.store ?? null,
     // 占位：`startGateway()` 在建好入站用例后立刻覆盖（`hub` 的回调是延迟求值的，不会读到这份）
     inboundApi: {} as InboundApi,
     lastBeatTs: null,

@@ -291,12 +291,25 @@ export async function startGateway(
       closeConnections(conns, 1001, "gateway-shutdown");
       await currentSource(ctx).stop();
       if (ctx.detach) ctx.detach();
+      // 落库旁路在停源、解订阅之后关（Go internal/transport/server.go:1693-1697 同位）。
+      // Go 给 `Close` 配了 2s 的 context 等批写 goroutine 收尾；本侧 flush 是同步函数，
+      // 排水在这一次调用里就地完成，所以不需要等待位——但也**不能省掉这一步**：
+      // 队列里没到 64 行的尾部事件全靠它落库（§5.7）。
+      ctx.store?.close();
       await new Promise<void>((resolveClose) => {
         server.close(() => resolveClose());
         // 保活连接（SSE）会拖住 close()：给个兜底，别把测试挂在这
         const timer = setTimeout(() => resolveClose(), 200);
         timer.unref?.();
       });
+      // 兜底之后把还没结束的连接真掐掉。本机 Node v24.21.0 实测（DEC-111 §探针读数）：
+      //  `server.close()` 会顺手销毁**空闲** keep-alive 套接字（回调与客户端 close 均 1ms 内到），
+      //  但对**正在输出**的连接（`/status/stream` 这种服务端永不 `end` 的）既不回调也不销毁——
+      //  留着两条 `TCPSocketWrap`，进程退不出去，热重载/停机全靠这条兜底才能收口。
+      //  注意它解决的是「残留套接字句柄」，**不是**端口占用：同探针里监听句柄照常释放，
+      //  同端口立刻能重新 bind，所以不是 `strictPort` 的 EADDRINUSE 问题。
+      //  走到这里时 WS 已逐条发过 1001，剩下的只有 HTTP 侧连接，销毁它们不影响任何收尾语义。
+      server.closeAllConnections();
       wss.close();
       logger.info("gateway", "网关已关闭", { port: realPort });
     },

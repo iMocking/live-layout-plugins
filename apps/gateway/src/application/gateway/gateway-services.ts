@@ -55,7 +55,13 @@ import {
 
 export async function attachSource(ctx: GatewayContext, source: GatewaySource): Promise<void> {
   if (ctx.detach) ctx.detach();
-  const offEvent = source.onEvent((envelope: Envelope) => ctx.hub.broadcastEvent(envelope));
+  // 先广播、后落库（Go internal/transport/server.go:480-485 同序）：落库是**旁路**，
+  // 排在播出面之后意味着「界面看到的每条事件都已经在路上」，而入队失败（队列满 / 库坏）
+  // 只影响 `dropped` 计数，绝不会让 overlay 少收到一帧。`enqueue` 自身也不抛。
+  const offEvent = source.onEvent((envelope: Envelope) => {
+    ctx.hub.broadcastEvent(envelope);
+    ctx.store?.enqueue(envelope);
+  });
   const offStatus = source.onStatus((status: LinkStatus) => ctx.hub.publishStatus(status));
   ctx.detach = () => {
     offEvent();
@@ -95,6 +101,10 @@ export async function restartSource(ctx: GatewayContext, reason: string): Promis
     ctx.logger.warn("gateway", "旧数据源收尾失败（忽略）", { detail: (error as Error).message });
   }
   const { source } = await ctx.registry.use(effective.active);
+  // 源重启会从 seq=1 重放：先轮换落库会话，否则新行撞 `uq_events_session_seq` 被静默丢光
+  // （§5.4 / Go internal/transport/server.go:562-566 同位）。**首挂载不走这里**（`startGateway`
+  // 直接调 `attachSource`），所以 `enabled=true` 时库里那一行是 Open 建的，不是这里多建的。
+  ctx.store?.rotateSession(source.kind);
   ctx.logger.info("gateway", "数据源已切换，时间线重放", {
     reason,
     kind: source.kind,
