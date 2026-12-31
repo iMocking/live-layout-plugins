@@ -23,7 +23,8 @@ export type OpsPageId =
   | "storage"
   | "control"
   | "log"
-  | "source";
+  | "source"
+  | "config";
 
 export interface OpsPageDef {
   /** 挂载点归属：id 是机检锚，改名要同步 apps/console/test/ops-entry.test.mjs 的 OPS_MOUNTS */
@@ -145,6 +146,15 @@ export const OPS_PAGES: readonly OpsPageDef[] = Object.freeze([
     landed: true,
     bareHead: true,
     note: "选择弹幕来源通道、维护本机凭据，并查看连接自检的五道条件。",
+  },
+  {
+    id: "config",
+    num: "21",
+    label: "参数配置",
+    title: "参数配置",
+    owner: "DEC-92",
+    landed: true,
+    note: "改 config.yaml 里的启动参数：整页一次写入本机覆盖，能热改的立即生效，其余重启网关后生效。",
   },
 ]);
 

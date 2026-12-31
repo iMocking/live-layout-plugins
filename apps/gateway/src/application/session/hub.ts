@@ -314,8 +314,29 @@ export type InboundOutcome =
   | { kind: "storage"; ok: boolean; reasonCode?: string }
   | { kind: "secrets"; ok: boolean; reasonCode?: string }
   | { kind: "pin"; ok: boolean }
+  /**
+   * DEC-92 的 `config.save` 在本载体上的**具名拒绝**（不是静默丢弃）。
+   *
+   * 这两枚帧种只落在发行形态的 Go 网关：本载体的型集（`packages/shared` 的 `CONTROL_TYPES`）没有
+   * `config.save` / `config.state`，让它继续往下走只会被 `classifyEnvelope` 归成「未知 type」静默忽略，
+   * 于是「有人按了保存、既不写盘也没任何回声」这件事在状态端点上完全看不见。所以在分类型之前点名拒掉，
+   * 并给出与界面层同一枚原因码（`apps/console/src/legacy/ops/config.ts` 的 `carrier-unsupported`）。
+   */
+  | { kind: "config-save"; ok: false; reasonCode: "carrier-unsupported" }
   | { kind: "ignored"; reason: string }
   | { kind: "malformed"; reason: string };
+
+/**
+ * `config.save` 的探测（只看 `type`，不碰载荷）：本载体没有这枚帧种，需要在 `classifyEnvelope`
+ * 之前认出来，否则它会以「未知 type」的身份被静默忽略（REQ-24 的静默容错在这里正好是反效果）。
+ */
+function isConfigSaveFrame(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { type?: unknown }).type === "config.save"
+  );
+}
 
 function zeroCounters(): HubCounters {
   return {
@@ -630,6 +651,29 @@ export class Hub {
         bytes: Buffer.byteLength(raw, "utf8"),
       });
       return { kind: "malformed", reason: "not-json" };
+    }
+
+    /**
+     * DEC-92 的 `config.save`：本载体**没有**这条写盘通道，在分类型之前点名拒掉（见 `InboundOutcome`
+     * 里那一枚变体）。三步都到位才算「具名拒绝」而不是一句静默：`lastError` 留下码与说明、日志留一条
+     * warn、返回值给出与界面层同一枚原因码。
+     *
+     * 这里**不跑来源门槛**：`config.apply` 那一类写帧的 `origin` 判定回答的是「你有没有资格写」，
+     * 而本帧种的问题是「本载体会不会写」——对任何来源答案都一样，跑门槛只会把能力缺口误计成来源违规。
+     */
+    if (isConfigSaveFrame(parsed)) {
+      this.noteError(
+        "config-save-unsupported",
+        "本载体（apps/gateway/src 的 Node 并行开发载体）没有 config.save / config.state 两枚帧种：不写盘、不回执，要用发行形态的 Go 网关",
+      );
+      this.log.warn(
+        "config",
+        "config.save 被点名拒绝：本载体没有这条写盘通道（DEC-92 只在 Go 侧落地）",
+        {
+          clientId,
+        },
+      );
+      return { kind: "config-save", ok: false, reasonCode: "carrier-unsupported" };
     }
 
     const verdict = classifyEnvelope(parsed);

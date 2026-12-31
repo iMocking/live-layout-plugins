@@ -238,6 +238,64 @@ test("入站的高版本与未知 type 都只是计数，连接保留（同一�
   assert.equal(client.closed, false, "四条脏消息都没让连接断掉");
 });
 
+/**
+ * DEC-92 的 `config.save` 在本载体上的形制（界面层据此把「保存」解释成载体不支持）。
+ *
+ * 这一条要钉住的是**拒绝的形制**而不是判定分支：本载体的型集里没有 `config.save` / `config.state`
+ * 两枚帧种（补齐那一批要同改型集 / 契约件 / 计数分母），所以这里最坏的写法是让它落到上面那条
+ * 「未知 type → 静默忽略」的路径上——按了保存的人既等不到回执也看不见拒绝，状态端点上一片干净。
+ * 于是断言分四块：① 返回值给出与界面层同一枚原因码；② 一点写盘都没发生、也没伪造下行回执；
+ * ③ 诊断面留得下（`lastError` 的码可查）且**没有**冒充 `inboundUnknownType`；④ 拒绝只针对这一枚
+ * 帧种，本载体真正在的那条写通道（`config.apply`）照旧可用、连接照旧不断。
+ */
+test("config.save 在本载体上是具名拒绝：不写盘、不伪造回执、不冒充未知 type（DEC-92）", async () => {
+  const { hub, add } = fakeHub();
+  const spy = apiSpy();
+  const { calls } = spy;
+  const client = add(1, "ops");
+
+  const outcome = await hub.handleInbound(
+    client.id,
+    JSON.stringify({
+      v: ENVELOPE_VERSION,
+      seq: 1,
+      ts: NOW,
+      source: UP,
+      type: "config.save",
+      payload: { set: { "thresholds.giftCoin": 8800 }, unset: ["persist.retentionDays"] },
+    }),
+    spy.api,
+  );
+  assert.deepEqual(outcome, { kind: "config-save", ok: false, reasonCode: "carrier-unsupported" });
+  assert.deepEqual(calls.config, [], "被拒的 config.save 仍去写了运行态");
+  assert.deepEqual(client.sent, [], "拒绝不得伪装成一帧下行回执");
+  assert.equal(hub.stats().lastError?.code, "config-save-unsupported");
+  assert.equal(
+    hub.stats().counters.inboundUnknownType,
+    0,
+    "具名拒绝被记成了「未知 type 静默忽略」",
+  );
+  assert.equal(hub.stats().counters.inboundMalformedJson, 0, "合法 JSON 被记成了畸形");
+  assert.equal(hub.stats().buffered, 0, "上行的写帧不得进环形缓冲（那是观众可见层的数据通路）");
+
+  // 只拒这一枚帧种：本载体在的那条写通道照旧能用，连接也照旧保留
+  const applied = await hub.handleInbound(
+    client.id,
+    JSON.stringify({
+      v: ENVELOPE_VERSION,
+      seq: 2,
+      ts: NOW,
+      source: UP,
+      type: "config.apply",
+      payload: { patch: { thresholds: { giftCoin: 1 } } },
+    }),
+    spy.api,
+  );
+  assert.deepEqual(applied, { kind: "config", ok: true });
+  assert.equal(calls.config.length, 1);
+  assert.equal(client.closed, false);
+});
+
 /* ------------------------------------------------------------------ *
  * 握手与重连对齐
  * ------------------------------------------------------------------ */

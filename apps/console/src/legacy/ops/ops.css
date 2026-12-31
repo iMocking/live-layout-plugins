@@ -1891,3 +1891,167 @@ body {
     flex-direction: column;
   }
 }
+
+/* ---------- 参数配置页（DEC-92 S3）----------
+   表格本体一律吃 `.lh-ops-table` 的既有形制（粘表头、发丝线、列头微型档 + 字距都不重定义），
+   这一节只补这一页特有的四件事：
+    1. 键路径列的「点分路径 + 中文名」两行形制（路径是等宽件，中文名退一档）；
+    2. 五列的列宽收口（路径 / 值 / 状态取窄，说明列吃剩余宽，还原列按内容宽）；
+    3. 四档行标志：待提交 / 只读死面 / 本机预检未过 / 已标还原；
+    4. 只读死面的控件位——那里放的是 `<code>` 而不是输入框，形状先说「改不了」，
+       文案（状态列「○ 只读 · 契约钉死」+ 说明列「为什么改不了：…」）再说原因，
+       颜色只是把这两件事重复表达一遍，所以四档标志都不动字色的对比度档位（不靠颜色承载信息）。
+   色值一律走 --lh-ops-* 别名（`color-single-source` 只允许令牌件里出现字面色值）。 */
+.lh-cfg-scroll {
+  max-height: 60vh;
+}
+/* 工具条四枚按钮等高（主钮与 --sm 钮原本差 32 / 26 两档，同屏会读成两排高度不齐的件） */
+.lh-cfg .lh-ops-toolbar .lh-ops-btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  border-radius: 7px;
+}
+.lh-cfg .lh-ops-toolbar .lh-ops-inp--select {
+  height: 26px;
+  min-width: 132px;
+}
+.lh-cfg-table td {
+  /* 说明列会折行，定高会把折出来的第二行截掉：行高改由内容决定，最小仍是一档行高 */
+  height: auto;
+  min-height: var(--lh-ops-row-h);
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.lh-cfg-table td.lh-cfg-path {
+  width: 206px;
+}
+.lh-cfg-table td.lh-cfg-value {
+  width: 232px;
+}
+.lh-cfg-table td.lh-cfg-status {
+  width: 116px;
+}
+.lh-cfg-table td.lh-cfg-act {
+  width: 62px;
+  text-align: right;
+}
+.lh-cfg-path code {
+  display: block;
+  font-family: var(--lh-ops-mono);
+  font-size: 11px;
+  color: var(--lh-ops-ink);
+  word-break: break-all;
+}
+.lh-cfg-path em {
+  display: block;
+  font-style: normal;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--lh-ops-faint);
+}
+/* 说明列：正文档 + 折行，键名与读数段用等宽（与读数区同一条口径） */
+.lh-cfg-meta {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--lh-ops-dim);
+  overflow-wrap: anywhere;
+}
+.lh-cfg-meta b {
+  color: var(--lh-ops-ink);
+  font-weight: 600;
+}
+.lh-cfg-meta code {
+  font-family: var(--lh-ops-mono);
+  font-size: 10.5px;
+}
+.lh-cfg-status {
+  font-family: var(--lh-ops-mono);
+  font-size: var(--lh-ops-fs-micro);
+  line-height: 1.35;
+  color: var(--lh-ops-faint);
+}
+.lh-cfg-value .lh-ops-inp {
+  width: 100%;
+  height: var(--lh-ops-ctl-h);
+}
+.lh-cfg-value .lh-ops-inp--num {
+  width: 116px;
+}
+.lh-cfg-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--lh-ops-dim);
+}
+.lh-cfg-switch .lh-ops-inp {
+  width: 15px;
+  height: 15px;
+}
+/* 只读死面的控件位与「映射」那种不展开的读数：井位底 + 等宽，形状上就不是可编辑件 */
+.lh-cfg-fixed {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: var(--lh-line-hairline) solid var(--lh-ops-line);
+  border-radius: var(--lh-ops-r-ctl);
+  background: var(--lh-ops-sunk);
+  font-family: var(--lh-ops-mono);
+  font-size: 10.5px;
+  color: var(--lh-ops-dim);
+  overflow-wrap: anywhere;
+}
+.lh-cfg-na {
+  font-size: 10.5px;
+  color: var(--lh-ops-mute);
+}
+/* 可复制的重启动作：整段选中（C 档不给「帮你重启」按钮，只给一行能抄走的命令） */
+.lh-cfg-cmd {
+  padding: 1px 5px;
+  border-radius: var(--lh-ops-r-chip);
+  background: var(--lh-ops-sunk);
+  font-family: var(--lh-ops-mono);
+  font-size: 10.5px;
+  user-select: all;
+}
+/* 待提交：左轨 + 淡底（与当日计划「进行中」那一行同一套标记，两页读法一致） */
+.lh-cfg-row--dirty td {
+  background: var(--lh-ops-accent-soft);
+}
+.lh-cfg-row--dirty td:first-child {
+  box-shadow: inset var(--lh-line-thin) 0 0 var(--lh-ops-mark);
+}
+.lh-cfg-row--dirty .lh-cfg-status {
+  color: var(--lh-ops-mark);
+}
+/* 已标还原：橙档底（这一格提交时进 unset，不是写新值，得和「待提交」分得开） */
+.lh-cfg-row--reset td {
+  background: var(--lh-ops-warn-soft);
+}
+.lh-cfg-row--reset .lh-cfg-status {
+  color: var(--lh-ops-mark-warn);
+}
+/* 本机预检未过 / 回执点名：粉档内描边，状态列同时念出原因 */
+.lh-cfg-row--bad .lh-cfg-status {
+  color: var(--lh-ops-mark-bad);
+}
+.lh-cfg-row--bad td:first-child {
+  box-shadow: inset 0 0 0 var(--lh-line-hairline) var(--lh-ops-bad-edge);
+}
+/* 只读死面：整行退一档字色，控件位是 `<code>` 件（形状 + 文案先说清，颜色只作重复） */
+.lh-cfg-row--dead .lh-cfg-path code,
+.lh-cfg-row--dead .lh-cfg-meta {
+  color: var(--lh-ops-faint);
+}
+@media (max-width: 900px) {
+  .lh-cfg-table td.lh-cfg-path,
+  .lh-cfg-table td.lh-cfg-value,
+  .lh-cfg-table td.lh-cfg-status {
+    width: auto;
+  }
+  .lh-cfg-value .lh-ops-inp,
+  .lh-cfg-value .lh-ops-inp--num {
+    width: 100%;
+  }
+}

@@ -19,6 +19,9 @@
  *     本机层能看到的只有这条源状态广播，所以它不能只计数不存值（见 `LinkStatusView` 的理由段）。
  *  5. **`secrets.state` 只留三态与键名**（DEC-95 卡 A）：这一帧是本机凭据的**脱敏**回执，
  *     写帧 `secrets.set` 的原文只在本机控件里活到发出去那一瞬，绝不落进这份内存态（见 `SecretsView`）。
+ *  6. **`config.state` 原样留一份**（DEC-92 S3）：参数配置页的落盘读数、覆盖清单与热改结果都在
+ *     这一帧里（`seed` / `effective` 是点分键的平铺映射，且只含被覆盖的键）。它同样是单播帧，
+ *     本页因此不需要 fetch `/status`——那条只读面归 T-2.7，面板不自立第二份口径。
  *
  * 顶栏两枚 chip 一枚接了、一枚仍空：脏计数（`data-lh-ops="dirty"`）由 T-2.2 的面板在每次重画
  * 时经 `panels.ts` 的 `syncDirtyChip` 写，读数是 rundown 草稿与在盘基线的差异数 —— **它不经过
@@ -148,6 +151,43 @@ export interface SecretsView {
 }
 
 /**
+ * 最近一次 `config.state` 的读数（DEC-92 S3）。
+ *
+ * 键集与顺序照 Go 的 `internal/hub/inbound.go` → `configPayloadFrom`：
+ * `rev, ok, saved, unset, issues, applied, restartSource, restartSections, overrides, seed, effective`，
+ * 失败那一次多一枚 `reasonCode` 且 `ok` 由服务端强制为 `false`。这里刻意不校验、不补默认值到
+ * 「看起来完整」：缺键留空数组 / 空对象，面板念得出「这一帧没给」比替它编一个值诚实。
+ *
+ * 两处形制要点（都来自读码而不是设计稿）：
+ *  - `seed` / `effective` 是**点分键的平铺映射**（Go 的 `Object.Set("a.b", v)` 不拆段），
+ *    且**只包含被本机覆盖的键**——未覆盖的键在这一帧里根本没有；
+ *  - `unset` 的每一项只有 `{path, status}`，`status` 取 `removed | absent`。
+ */
+export interface ConfigStateView {
+  rev: number;
+  /** 带着 `reasonCode` 的回执里必为 false（服务端 `configPayloadFrom` 的强制项） */
+  ok: boolean;
+  /** 这一帧写进本机覆盖的键路径 */
+  saved: string[];
+  unset: { path: string; status: string }[];
+  /** 上线只有 `path` / `message` 两枚键（`code` / `received` 不上线） */
+  issues: { path: string; message: string }[];
+  /** 热改表接住并已生效的键路径 */
+  applied: string[];
+  /** 改了数据源相关的键：要重连才用上新值 */
+  restartSource: boolean;
+  /** 需要重启网关才生效的段名（首段，去重） */
+  restartSections: string[];
+  /** 被本机覆盖的键路径全集（点分，文档序；`secrets` 段不上线） */
+  overrides: string[];
+  seed: Record<string, unknown>;
+  effective: Record<string, unknown>;
+  /** 仅本次 config.save 被拒时出现 */
+  reasonCode?: string;
+  receivedTs: number;
+}
+
+/**
  * 最近一次 `link.status` 的链路读数（网关 `hub.PublishStatus` 的形制：顶层 `degraded` /
  * `reasonCode` + 内层 `status{kind,state,sinceTs,lastEventTs}`，DEC-94）。
  *
@@ -177,6 +217,8 @@ export interface OpsCounters {
   storageStates: number;
   /** 收到的 `secrets.state` 回执数（只数回执，不代表写盘成功——被拒那次同样计） */
   secretsStates: number;
+  /** 收到的 `config.state` 数（握手补发与保存回执都算；0 且快照已到 = 载体没有这条通道） */
+  configStates: number;
   linkStatuses: number;
   sessionEnds: number;
   /** 已接受但本机这层没动作的帧（config.apply 的回显由 T-2.4 消费） */
@@ -209,6 +251,7 @@ export interface OpsCollector {
   rundown(): RundownView | null;
   storage(): StorageView | null;
   secrets(): SecretsView | null;
+  config(): ConfigStateView | null;
   linkStatus(): LinkStatusView | null;
   counters(): OpsCounters;
   windowState(): OpsWindowState;
@@ -226,13 +269,20 @@ export interface OpsCollectorOptions {
   window?: number;
 }
 
-/** 控制类帧型（与 `CONTROL_TYPES` 同族；这里只用来分轨，不做二次校验） */
+/**
+ * 控制类帧型（与 `CONTROL_TYPES` 同族；这里只用来分轨，不做二次校验）。
+ *
+ * `config.state` 列在这里不是为了「归入未消费」——上面有它自己的分支并提前 return——而是为了让这份
+ * 名单仍是入站控制帧的完整普查：万一上面的分支被挪走，它也该进 `unhandled` 而不是掉进下面的事件
+ * 分支被画成一行事件（DEC-92 S3）。
+ */
 const CONTROL_FRAME_TYPES: readonly string[] = Object.freeze([
   "session.hello",
   "session.snapshot",
   "session.end",
   "link.status",
   "config.apply",
+  "config.state",
   "action.pin",
   "rundown.save",
   "rundown.state",
@@ -267,6 +317,32 @@ function issuesFrom(value: unknown): { path: string; message: string }[] {
     const path = textOrEmpty(rec["path"]);
     if (path === "") return [];
     return [{ path, message: textOrEmpty(rec["message"]) }];
+  });
+}
+
+/**
+ * 一串键路径（`saved` / `applied` / `restartSections` / `overrides` 用；`config.state` 的形制）。
+ * 非字符串元素整条丢掉而不是替它编一个名字——面板要指得出「哪一枚键」，指不出的条目不如不显示。
+ * 顺序原样保留：Go 侧给的就是文档序 / 被点名次序，界面上「先改的先念」靠它。
+ */
+function pathsFrom(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+/** `seed` / `effective`：点分键的平铺映射，值原样留着（渲染时才判类型，缺项给空对象） */
+function flatMapFrom(value: unknown): Record<string, unknown> {
+  return Array.isArray(value) ? {} : asRecord(value);
+}
+
+/** `unset` 的每一项只认 `{path, status}`；`status` 上线是 `removed | absent` */
+function unsetFrom(value: unknown): { path: string; status: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const rec = asRecord(item);
+    const path = textOrEmpty(rec["path"]);
+    if (path === "") return [];
+    return [{ path, status: textOrEmpty(rec["status"]) }];
   });
 }
 
@@ -328,6 +404,7 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
   let rundown: RundownView | null = null;
   let storage: StorageView | null = null;
   let secrets: SecretsView | null = null;
+  let configState: ConfigStateView | null = null;
   let linkStatus: LinkStatusView | null = null;
   let phase: LinkState = "unconfigured";
   const counters: OpsCounters = {
@@ -338,6 +415,7 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
     rundownStates: 0,
     storageStates: 0,
     secretsStates: 0,
+    configStates: 0,
     linkStatuses: 0,
     sessionEnds: 0,
     unhandled: 0,
@@ -520,6 +598,43 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
         return;
       }
 
+      /**
+       * `config.state`：参数配置页的回执与握手补发（DEC-92 S3）。
+       * 形制照 `storage.state` / `secrets.state` 那两条：单播、留最近一份、被拒时带 `reasonCode`。
+       * 键集与顺序照 Go 的 `configPayloadFrom`，这里一律**原样投影**：不补默认、不合并成「看起来
+       * 成功」的一帧——尤其 `ok` 不重算（服务端在带 `reasonCode` 时已强制它为 false，见
+       * `internal/hub/inbound.go` 与 `internal/hub/config_save_test.go` 的锁）。
+       *
+       * 为什么这一份必须留到最后一次而不是只计数：`config.save` 没有别的下行证据——`session.snapshot`
+       * 的 `config` 投影只含 `source / thresholds / audio / feed` 四段（`runtimecfg.EffectiveView`），
+       * 本页那些 `room.* / persist.* / layout.* / transport.*` 行在里面根本没有对应字段。不留这帧，
+       * 参数配置页就只能显示「发出去了」，连「服务端点名了哪一格」都念不出来。
+       *
+       * 不 early-return 的代价要点名：这枚 type 不在 `EVENT_TYPES` 里，落到下面的事件分支会被
+       * 当普通事件进缓冲（面板于是画出一行不存在的「事件」），所以这里必须 `return`。
+       */
+      if (envelope.type === "config.state") {
+        counters.configStates += 1;
+        const reason = payload["reasonCode"];
+        configState = {
+          rev: numericOrZero(payload["rev"]),
+          ok: payload["ok"] === true,
+          saved: pathsFrom(payload["saved"]),
+          unset: unsetFrom(payload["unset"]),
+          issues: issuesFrom(payload["issues"]),
+          applied: pathsFrom(payload["applied"]),
+          restartSource: payload["restartSource"] === true,
+          restartSections: pathsFrom(payload["restartSections"]),
+          overrides: pathsFrom(payload["overrides"]),
+          seed: flatMapFrom(payload["seed"]),
+          effective: flatMapFrom(payload["effective"]),
+          ...(typeof reason === "string" && reason !== "" ? { reasonCode: reason } : {}),
+          receivedTs: now(),
+        };
+        touch();
+        return;
+      }
+
       if (envelope.type === "link.status") {
         counters.linkStatuses += 1;
         linkStatus = linkStatusViewFrom(payload, now());
@@ -578,6 +693,20 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
       return {
         ...secrets,
         ...(secrets.issues ? { issues: secrets.issues.map((issue) => ({ ...issue })) } : {}),
+      };
+    },
+    config() {
+      if (configState === null) return null;
+      return {
+        ...configState,
+        saved: [...configState.saved],
+        unset: configState.unset.map((item) => ({ ...item })),
+        issues: configState.issues.map((item) => ({ ...item })),
+        applied: [...configState.applied],
+        restartSections: [...configState.restartSections],
+        overrides: [...configState.overrides],
+        seed: { ...configState.seed },
+        effective: { ...configState.effective },
       };
     },
     linkStatus() {

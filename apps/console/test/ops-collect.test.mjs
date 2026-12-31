@@ -539,6 +539,7 @@ test("顶栏两枚 chip 的现况：脏计数由面板写、被拒来源仍留�
   assert.equal(shape.includes("dirty"), false, "内存态伪造了一个脏计数：它只能来自面板的草稿差异");
   assert.equal(shape.includes("rejected"), false);
   assert.deepEqual(shape, [
+    "configStates",
     "dropped",
     "events",
     "frames",

@@ -182,6 +182,17 @@ test("handle 标题与左栏元数据齐备；ConsoleLayout 经 useMatches()/use
   assert.match(layoutSrc, /<NavLink\b/, "左栏条目不再是 NavLink —— 删掉顶栏后跨页导航只剩这一条路");
   assert.match(layoutSrc, /CONSOLE_GROUPS/, "ConsoleLayout 没消费路由表的左栏元数据");
   assert.match(layoutSrc, /lh-rail-caption/, "ConsoleLayout 没画分组小字（左栏分组的可见形态）");
+  /**
+   * DEC-92 S3 用户裁决 ②：「参数配置」（序号 21）挂「互动与系统」组。
+   * 分组是 `!LIVE_OPS_IDS.includes(p.id)` 这条负向谓推出来的，所以两头都要钉：那枚名单里不能有它
+   * （否则它会被吸进「直播中控」），且第三组的标签仍叫「互动与系统」（工单以此名为准）。
+   */
+  assert.equal(
+    /const LIVE_OPS_IDS[^\n]*"config"/.test(routesSrc),
+    false,
+    "「参数配置」被放进了「直播中控」组（用户裁的是挂「互动与系统」）",
+  );
+  assert.match(routesSrc, /label:\s*"互动与系统"/, "左栏第三组标签不再是「互动与系统」");
   // 顶栏整行已删：布局与样式里都不许再留它的档名（留了就是没删干净）
   assert.equal(
     /lh-console-top|lh-console-nav/.test(live),
@@ -283,13 +294,17 @@ test("入口 main.tsx：createRoot + RouterProvider（react-router/dom），无 
   assert.match(read("src/pages/EditorPage.tsx"), /from\s+"\.\.\/shell\/editor-shell\.html\?raw"/);
 });
 
-test("DEC-93 运营组拆页：清单十一枚、序号接主题组、已落码四块", () => {
+test("DEC-93 运营组拆页：清单十二枚、序号接主题组、已落码全部", () => {
   assert.equal(SECTIONS.length, 9, "主题组不再是九枚（跨清单的序号连续性判据要一起看）");
-  assert.equal(OPS_PAGES.length, 11, "运营组条目数变了（一块一页，DEC-91 P3 是第十一枚）");
+  assert.equal(
+    OPS_PAGES.length,
+    12,
+    "运营组条目数变了（一块一页；DEC-92 S3 起第十二枚是「参数配置」）",
+  );
   assert.deepEqual(
     OPS_PAGES.map((p) => p.num),
-    ["10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"],
-    `运营组序号不再是连续的 10～20：${JSON.stringify(OPS_PAGES.map((p) => p.num))}`,
+    ["10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21"],
+    `运营组序号不再是连续的 10～21：${JSON.stringify(OPS_PAGES.map((p) => p.num))}`,
   );
   // 连续性本身（写死数组之外的语义锁）：主题组末号 +1 才是运营组首号
   assert.equal(

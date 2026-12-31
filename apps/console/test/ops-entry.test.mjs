@@ -653,6 +653,7 @@ const OPS_MOUNTS = [
   "control",
   "log",
   "source",
+  "config",
 ];
 const OPS_OWNERS = ["T-2.2", "T-2.3", "T-2.4", "T-2.5", "T-2.6", "T-2.7", "T-2.8"];
 
@@ -700,8 +701,8 @@ test("DEC-93 一块一页：壳写满各页、只揭当前页、每页带自己�
   const ids = OPS_PAGES.map((p) => p.id);
   assert.equal(
     ids.length,
-    11,
-    `运营清单应是十一枚（一块一页，含界面未落块的位），现读 ${ids.length} 枚——左栏条目数会跟着变`,
+    12,
+    `运营清单应是十二枚（一块一页，含界面未落块的位；DEC-92 S3 起第十二枚是「参数配置」），现读 ${ids.length} 枚——左栏条目数会跟着变`,
   );
   // 两张表对读：OPS_MOUNTS 是独立手抄的旧清单，页锚必须与 pages.ts 逐枚同名同序
   assert.deepEqual(

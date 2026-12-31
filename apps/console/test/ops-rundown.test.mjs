@@ -54,6 +54,7 @@ const opsShellMod = await import(srcUrl("legacy/ops/ops.ts"));
 const feedlistMod = await import(srcUrl("legacy/ops/feedlist.ts"));
 const storageMod = await import(srcUrl("legacy/ops/storage.ts"));
 const sourcesMod = await import(srcUrl("legacy/ops/sources.ts"));
+const configMod = await import(srcUrl("legacy/ops/config.ts"));
 const composeMod = await import(stageUrl("compose.ts"));
 
 const PACK = JSON.parse(readRepo("contract/gateway-v1.json"));
@@ -375,14 +376,23 @@ test("锚点表与壳字面对得上：顶栏两枚 chip、四块挂载点、面
     feedlistMod.renderFeedShell() +
     storageMod.renderStorageShell() +
     renderSourceShell() +
+    // 参数配置页的两枚按路径寻址的锚落在**行**上（表体是 paint 时写进去的，壳里只有容器），
+    // 所以这一族要把整张行集渲染出来才有落点可对（`all` = 不按档位筛掉任何一行）。
+    configMod.renderConfigShell() +
+    configMod.renderConfigRows(configMod.createConfigModel().rows(), "all") +
     shell;
   // 函数形制的锚（一枚选择器喂一族控件）要按各自那族展开：srcField 吃热改四枚、
   // credField 吃凭据两枚（DEC-95 卡 A）。漏展开等于漏检——选择器写错时这里不响就没人响。
   // srcTab 吃通道三档（DEC-105 的 tab 条）：与另两族同样必须逐档展开，否则写错 kind 没人响。
+  // cfgField 吃**可编辑那 22 枚**（D／E 五枚死面的控件位是 `<code>`，没有这枚属性），
+  // cfgStatus 与 cfgRow 吃全表 27 枚（状态格与行根每行都有，死面也靠状态格念原因）——DEC-92 S3。
   const FUNCTION_ANCHOR_KEYS = {
     srcField: SOURCE_FIELD_LIST,
     credField: CRED_FIELD_LIST,
     srcTab: SOURCE_KINDS,
+    cfgField: configMod.CONFIG_EDITABLE_PATH_LIST,
+    cfgStatus: configMod.CONFIG_FIELD_LIST,
+    cfgRow: configMod.CONFIG_FIELD_LIST,
   };
   const anchors = Object.entries(PANEL_ANCHORS).flatMap(([name, sel]) => {
     const keys = FUNCTION_ANCHOR_KEYS[name];

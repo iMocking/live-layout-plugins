@@ -109,6 +109,20 @@ import {
   type SourceField,
   type SourceModel,
 } from "./sources.ts";
+import {
+  CONFIG_RESTART_COMMAND,
+  CONFIG_SAVE_TYPE,
+  configCarrierHint,
+  configCarrierOf,
+  configInputText,
+  configRowStatus,
+  configViewOf,
+  createConfigModel,
+  renderConfigRead,
+  renderConfigRows,
+  renderConfigShell,
+  type ConfigModel,
+} from "./config.ts";
 
 /** 保存帧型：整表替换的唯一写通道（DEC-51），载荷键 `rev` / `items` 由网关 `hub.ts` 定义 */
 export const RUNDOWN_SAVE_TYPE = "rundown.save";
@@ -155,6 +169,20 @@ export const PANEL_ANCHORS = Object.freeze({
   credSent: '[data-lh-ops-value="cred-sent"]',
   credField: (key: string) => `[data-lh-ops-cred="${key}"]`,
   credSend: `[data-lh-ops-act="${CRED_SEND_ACTION}"]`,
+  /**
+   * DEC-92 S3 参数配置页：表体 / 读数 / 档位筛选 / 脏计数 / 载体提示行，
+   * 加两枚按**点分键路径**寻址的选择器（逐行的控件与状态格）。
+   * 路径里带 `.`，所以必须走带引号的属性选择器——`[data-lh-ops-cfg=room.id]` 那种裸写法不是合法选择器。
+   */
+  cfgBody: '[data-lh-ops="cfg-body"]',
+  cfgRead: '[data-lh-ops="cfg-read"]',
+  cfgRev: '[data-lh-ops-value="cfg-rev"]',
+  cfgDirty: '[data-lh-ops-value="cfg-dirty"]',
+  cfgCarrier: '[data-lh-ops="cfg-carrier"]',
+  cfgTier: '[data-lh-ops-act="cfg-filter"]',
+  cfgField: (path: string) => `[data-lh-ops-cfg="${path}"]`,
+  cfgStatus: (path: string) => `[data-lh-ops-cfg-status="${path}"]`,
+  cfgRow: (path: string) => `[data-lh-ops-cfg-row="${path}"]`,
 });
 
 /** 滚动区「本来就在底部」的判定余量（亚像素与滚动条宽度不让它刚好等于 0） */
@@ -193,6 +221,8 @@ export interface OpsPanels {
   rundownModel(): RundownModel;
   feedModel(): FeedListModel;
   sourceModel(): SourceModel;
+  /** DEC-92 S3：参数配置页的编辑态（测试据此断言「改格 → 整页一帧 → 回执落地」这条链） */
+  configModel(): ConfigModel;
 }
 
 /** 面板容器上换掉的壳样式：占位说明格与真实面板体的区别只在 class */
@@ -218,12 +248,15 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   const rd = createRundownModel();
   const feed = createFeedListModel(collector);
   const src = createSourceModel(collector, { now });
+  /** DEC-92 S3 参数配置页的编辑态：只存「本机改了哪几格」，盘上读数每次现取（不留第三份值） */
+  const cfg = createConfigModel();
   const missing: string[] = [];
 
   const rdMount = opts.root.querySelector(OPS_ANCHORS.mountFor("rundown"));
   const feedMount = opts.root.querySelector(OPS_ANCHORS.mountFor("feed"));
   const storageMount = opts.root.querySelector(OPS_ANCHORS.mountFor("storage"));
   const sourceMount = opts.root.querySelector(OPS_ANCHORS.mountFor("source"));
+  const configMount = opts.root.querySelector(OPS_ANCHORS.mountFor("config"));
 
   if (rdMount === null) missing.push("mount:rundown");
   else rdMount.innerHTML = renderRundownShell();
@@ -233,6 +266,8 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   else storageMount.innerHTML = renderStorageShell();
   if (sourceMount === null) missing.push("mount:source");
   else sourceMount.innerHTML = renderSourceShell();
+  if (configMount === null) missing.push("mount:config");
+  else configMount.innerHTML = renderConfigShell();
   /** v2 补全的七页：有数据源的（诊断 / 恢复 / 日志）每次重画，其余三页静态形制 */
   const extraMounts: Partial<Record<OpsPageId, OpsElement | null>> = {};
   for (const id of ["pin", "audio", "filterlist", "diag", "recovery", "control", "log"] as const) {
@@ -363,6 +398,7 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   if (feedMount) adoptMount(feedMount);
   if (storageMount) adoptMount(storageMount);
   if (sourceMount) adoptMount(sourceMount);
+  if (configMount) adoptMount(configMount);
 
   const pick = (scope: OpsElement | null, sel: string, name: string): OpsElement | null => {
     if (scope === null) return null;
@@ -391,6 +427,12 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   const srcCred = pick(sourceMount, PANEL_ANCHORS.srcCred, "src-cred");
   const srcCheck = pick(sourceMount, PANEL_ANCHORS.srcCheck, "src-check");
   const credSent = pick(sourceMount, PANEL_ANCHORS.credSent, "cred-sent");
+  const cfgBody = pick(configMount, PANEL_ANCHORS.cfgBody, "cfg-body");
+  const cfgRead = pick(configMount, PANEL_ANCHORS.cfgRead, "cfg-read");
+  const cfgRev = pick(configMount, PANEL_ANCHORS.cfgRev, "cfg-rev");
+  const cfgDirty = pick(configMount, PANEL_ANCHORS.cfgDirty, "cfg-dirty");
+  const cfgCarrier = pick(configMount, PANEL_ANCHORS.cfgCarrier, "cfg-carrier");
+  const cfgTier = pick(configMount, PANEL_ANCHORS.cfgTier, "cfg-filter");
 
   /** 顶栏 chip 的接线状态：missing 时在本面板读数里点名 */
   let chipMissing = false;
@@ -405,6 +447,18 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
   let lastSrcSnapshots = -1;
   /** 上一次写进说明面板的通道名（DEC-105）：只有换档才重画面板，同档不白白重建节点 */
   let lastPanelKind: string | null = null;
+  /**
+   * DEC-92 S3 参数配置页的本地态。`cfgNotice` 只装本机这一层的动作回执（发没发出去、复制成没成），
+   * 写盘成不成功一律由 `config.state` 说话；`lastCfgStatus` 是状态格的「上次写过」缓存，
+   * 免得每枚帧到达都把 27 行状态文本重抄一遍；`lastCfgStates` 用来在新的回执到达时让位掉那句「已发出」。
+   */
+  let cfgNotice = "";
+  let cfgFilter = "all";
+  let lastCfgSig = "";
+  let lastCfgStates = -1;
+  const lastCfgStatus = new Map<string, string>();
+  /** 行上的标志类名（dirty / reset / bad）上次写过的值：与状态格同一套「变了才写」的克制 */
+  const lastCfgFlags = new Map<string, boolean>();
   /** 正在键入的控件（focusin 记、change 清）：在途改动与键入中的值都不许被旧快照回写覆盖 */
   let srcEditing: SourceField | null = null;
   /**
@@ -487,6 +541,77 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     const view = collector.storage();
     if (storageToggle !== null) storageToggle.textContent = storageToggleLabel(view);
     if (storageRead !== null) storageRead.innerHTML = renderStorageRead(view, storageNotice);
+  }
+
+  /**
+   * 参数配置页重画（DEC-92 S3）。
+   *
+   * 四条与当日计划同款的克制：
+   *  - **表体只在结构指纹变化时整段重写**：重写 `tbody` 会把输入节点连光标一起换掉，所以敲字路径
+   *    绝不走这条路（`cfg.signature()` 里刻意不含脏标志，见 config.ts 那一处注释）；筛选切换与
+   *    「还原」标志是集合级变化，走 `rewrite`。
+   *  - **行上的标志类名按上一次写过的值比对后就地增删**（同 `paintRowStates` 的手法）：脏与预检未过
+   *    既然不进指纹，就得靠这一格把「哪几行待提交」画对，而不是等下一次重写。
+   *  - **状态格按上一轮写过的文本比对**，不同才写：本函数每次帧到达都会跑（27 行 × 每帧），
+   *    无条件回写等于给每次收帧都安排 27 次 DOM 写。
+   *  - **读数区可以整段重写**（同 `paintFeed`）：里面没有可编辑控件。
+   */
+  function paintConfig(rewrite: boolean): void {
+    cfg.ingest(configViewOf(collector));
+    const counters = collector.counters();
+    const carrier = configCarrierOf({
+      phase: readPhase(),
+      snapshots: counters.snapshots,
+      states: counters.configStates,
+    });
+    const rows = cfg.rows();
+    if (cfgBody !== null) {
+      const sig = cfg.signature() + "|" + cfgFilter;
+      if (rewrite || sig !== lastCfgSig) {
+        cfgBody.innerHTML = renderConfigRows(rows, cfgFilter);
+        lastCfgStatus.clear();
+        lastCfgFlags.clear();
+        lastCfgSig = sig;
+      }
+      for (const row of rows) {
+        const text = configRowStatus(row);
+        if (lastCfgStatus.get(row.def.path) !== text) {
+          lastCfgStatus.set(row.def.path, text);
+          const cell = configMount?.querySelector(PANEL_ANCHORS.cfgStatus(row.def.path));
+          if (cell !== null && cell !== undefined) cell.textContent = text;
+        }
+        const tr = configMount?.querySelector(PANEL_ANCHORS.cfgRow(row.def.path));
+        if (tr === null || tr === undefined) continue;
+        const flags: readonly (readonly [string, boolean])[] = [
+          ["lh-cfg-row--dirty", row.dirty],
+          ["lh-cfg-row--reset", row.reset],
+          ["lh-cfg-row--bad", row.issue !== "" || row.receiptIssue !== ""],
+        ];
+        for (const [name, on] of flags) {
+          const key = `${row.def.path} ${name}`;
+          if (lastCfgFlags.get(key) === on) continue;
+          lastCfgFlags.set(key, on);
+          if (on) tr.classList.add(name);
+          else tr.classList.remove(name);
+        }
+      }
+    }
+    if (cfgDirty !== null) {
+      const dirty = cfg.dirtyCount();
+      cfgDirty.textContent =
+        dirty === 0 ? "无待提交改动" : `待提交 ${String(dirty)} 项（整页一次保存）`;
+    }
+    if (cfgRev !== null) {
+      const view = cfg.view();
+      cfgRev.textContent =
+        view === null
+          ? "config.state 未收到"
+          : `修订 ${String(view.rev)} · ${view.ok ? "上一次写盘成功" : "上一次未成"}`;
+    }
+    if (cfgCarrier !== null) cfgCarrier.textContent = configCarrierHint(carrier);
+    if (cfgRead !== null) {
+      cfgRead.innerHTML = renderConfigRead(cfg.view(), rows, cfgNotice, carrier);
+    }
   }
 
   /**
@@ -648,6 +773,105 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       storageNotice = "未发送：链路未就绪（存储开关未改动）";
     }
     paintStorage();
+  }
+
+  /**
+   * 整页一次保存（用户裁决 ③）：一张 `config.save` 帧带齐 `set` 与 `unset`，
+   * 不做逐行保存，也不在发送后把改动清掉——**回执未到就不算保存成功**，改动留着才能重发。
+   * 载荷的两枚键在此处显式拼装（`{set, unset}` 之外不留第三枚），与 Go 的
+   * `internal/hub/inbound.go` 的 `config.save` 分支逐字对齐。
+   */
+  function saveConfig(): void {
+    const plan = cfg.payload();
+    if (plan === null) {
+      cfgNotice =
+        cfg.dirtyCount() === 0
+          ? "未发送：没有待提交改动（改一格或点「还原」后再按）"
+          : "未发送：本机预检拦下了改动，读数区「本机预检拦下的」那行点名了哪一格（改到合规才会发帧）";
+      paintConfig(false);
+      return;
+    }
+    const frame: Record<string, unknown> = {};
+    if (plan.set !== undefined) frame["set"] = plan.set;
+    if (plan.unset !== undefined) frame["unset"] = plan.unset;
+    const items =
+      (plan.set === undefined ? 0 : Object.keys(plan.set).length) +
+      (plan.unset === undefined ? 0 : plan.unset.length);
+    if (opts.send(CONFIG_SAVE_TYPE, frame)) {
+      cfgNotice = `已发送 config.save（${String(items)} 项，一帧一次原子写）。写盘成不成功只由 config.state 说话：回执未到之前这一页不认作已落盘，改动也保留着，重连后可原样再发。`;
+    } else {
+      cfgNotice = "未发送：链路未就绪（链路相位见顶栏）。改动仍在页面上，重连后按原样再发。";
+    }
+    paintConfig(false);
+  }
+
+  function copyConfigRestart(): void {
+    if (opts.clipboard === undefined) {
+      cfgNotice = "复制未接：入口未注入剪贴板通道（本模块不自己碰环境 API）";
+      paintConfig(false);
+      return;
+    }
+    const settle = (note: string): void => {
+      cfgNotice = note;
+      paintConfig(false);
+    };
+    const outcome = opts.clipboard(CONFIG_RESTART_COMMAND);
+    if (typeof outcome === "string") settle(outcome);
+    else outcome.then(settle, () => settle("复制失败：写入剪贴板被拒"));
+  }
+
+  function onConfigEvent(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    const act = el.dataset.lhOpsAct;
+    if (act === "cfg-save") {
+      saveConfig();
+      return;
+    }
+    if (act === "cfg-discard") {
+      const dropped = cfg.dirtyCount();
+      cfg.discard();
+      cfgNotice =
+        dropped === 0 ? "没有可放弃的改动" : `已放弃 ${String(dropped)} 项改动，回到在盘读数`;
+      paintConfig(true);
+      return;
+    }
+    if (act === "cfg-copy-restart") {
+      copyConfigRestart();
+      return;
+    }
+    if (act === "cfg-reset") {
+      const path = el.dataset.lhOpsCfgPath;
+      if (typeof path !== "string") return;
+      const row = cfg.row(path);
+      if (row === null || row.dead) return;
+      cfg.toggleReset(path, !row.reset);
+      // 标志位进了指纹，所以「不重写」这条路也会把这一行的按钮与状态刷对
+      paintConfig(false);
+    }
+  }
+
+  /**
+   * 逐格草稿：`input` 与 `change` 共用这一个入口（复选框与下拉在浏览器里两条都会发，
+   * `setDraft` 是按路径覆盖写的，重复一次不改结果）。键入路径一律 `rewrite=false`，
+   * 于是输入框与光标留在原处，只有状态格文本与顶部计数在动。
+   */
+  function onConfigInput(event: OpsUIEvent): void {
+    const el = event.target;
+    if (el === null || el.dataset === undefined) return;
+    if (el.dataset.lhOpsAct === "cfg-filter") {
+      const value = (el as OpsField).value;
+      cfgFilter = typeof value === "string" && value !== "" ? value : "all";
+      paintConfig(true);
+      return;
+    }
+    const path = el.dataset.lhOpsCfg;
+    if (typeof path !== "string") return;
+    const box = el as OpsField;
+    // 取值形制由字段表决定（复选框读 checked、其余读 value）：真实 DOM 里 `checked` 对任何
+    // input 都存在且恒为 false，按属性探测会把数字框读成 "false"（见 config.ts 的 configInputText）
+    cfg.setDraft(path, configInputText(box, path));
+    paintConfig(false);
   }
 
   function saveRundown(): void {
@@ -903,12 +1127,29 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
       storageNotice = "";
       paintStorage();
     }
+    /**
+     * 新的 `config.state` 到达：本机那句「已发送」让位给回执本身（同 storageNotice / credNotice），
+     * 并且把**已被这一帧确认写过**的格子清掉草稿（`afterReceipt`）——没写过的格子保留草稿，
+     * 因为被拒的那次保存根本没落盘，清空等于吞掉用户的输入。
+     */
+    const configStates = collector.counters().configStates;
+    if (configStates !== lastCfgStates) {
+      lastCfgStates = configStates;
+      cfgNotice = "";
+      // 先吸收这一帧再收尾：`afterReceipt` 要按**这一帧**的 saved 名单决定清哪些草稿，
+      // 顺序反了就会拿上一帧的名单干活（同一次保存里没写过的格子会被误清草稿）。
+      cfg.ingest(configViewOf(collector));
+      cfg.afterReceipt();
+    }
+    // 相位与快照计数也决定载体判读（`configCarrierOf` 吃这两枚），所以每次都重画一次读数区
+    paintConfig(false);
     paintFeed();
     paintExtras();
   }
 
   /**
-   * 换页（DEC-93）：十一页同批写进 DOM，非当前页只带 `hidden`。这里不重写壳也不重挂面板——
+   * 换页（DEC-93）：各页同批写进 DOM，非当前页只带 `hidden`（DEC-92 S3 起为十二页）。
+   * 这里不重写壳也不重挂面板——
    * 本层持有 `rdMount` / `feedBox` / `storageMount` 的节点引用，重写会让写入落在游离节点上，
    * 顺带把未提交的当日计划草稿冲成回显值。
    *
@@ -943,6 +1184,11 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     mount.addEventListener("change", onExtraChange);
   }
   if (storageMount !== null) storageMount.addEventListener("click", onStorageEvent);
+  if (configMount !== null) {
+    configMount.addEventListener("click", onConfigEvent);
+    configMount.addEventListener("input", onConfigInput);
+    configMount.addEventListener("change", onConfigInput);
+  }
   if (sourceMount !== null) {
     sourceMount.addEventListener("change", onSourceCommit);
     sourceMount.addEventListener("focusin", onSourceFocus);
@@ -977,6 +1223,11 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
         mount.removeEventListener("change", onExtraChange);
       }
       if (storageMount !== null) storageMount.removeEventListener("click", onStorageEvent);
+      if (configMount !== null) {
+        configMount.removeEventListener("click", onConfigEvent);
+        configMount.removeEventListener("input", onConfigInput);
+        configMount.removeEventListener("change", onConfigInput);
+      }
       if (sourceMount !== null) {
         sourceMount.removeEventListener("change", onSourceCommit);
         sourceMount.removeEventListener("focusin", onSourceFocus);
@@ -986,5 +1237,6 @@ export function mountOpsPanels(opts: OpsPanelsOptions): OpsPanels {
     rundownModel: () => rd,
     feedModel: () => feed,
     sourceModel: () => src,
+    configModel: () => cfg,
   };
 }
