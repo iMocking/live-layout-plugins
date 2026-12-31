@@ -3,9 +3,15 @@
  *
  * 两层：
  * 1. **按键名脱敏**（结构化字段）：字段名长得像凭据就把值换成掩码，不看内容。
- *    这是主防线 —— 网关本来就不该把凭据塞进日志字段。
+ *    这是主防线 —— 网关本来就不该把凭据塞进日志字段。两个例外轴压过它：
+ *    「引用名后缀」（`credentialRef` 一类，念明文是设计意图）与「已掩码自身产物」
+ *    （`set(len=N)` 一类，再掩一次就是让长度读数每次过闸门都漂，见 `isSelfMaskedValue`）。
+ *    另有 `ROOM_SHAPE_KEYS` 一枚按值判的补轴：裸房号键只在值真是房号形制时掩。
  * 2. **按值形态脱敏**（自由文本 / URL / 请求头）：`sessdata=…`、`Cookie: …`、
  *    高熵长串、以及**没有安全标签前缀的** 6~10 位裸数字（房间号形态）。
+ *
+ * 数字值走不到第 2 层（`scrubText` 只吃字符串），所以「键名像房号 + 值是纯数字」这一格
+ * 只能由第 1 层的补轴负责 —— 这是 `redactRecord` 与 `scrubText` 的分工缝，别只改一边。
  *
  * 判定形态与仓库扫描规则同口径：源码里禁止出现的字面量形态，等于日志里禁止出现的值形态。
  * 这里不复用 `@soforge/live-layout-shared/dev`（那是开发期扫描入口），运行期只依赖 `shared/server`；
@@ -19,7 +25,18 @@ export const REDACTED_MARK = "[redacted]";
 
 /**
  * 整名即凭据（官方 `/v2/app/start` 的身份码参数就叫 `code`，所以 `code` 单独成名时敏感）。
- * 注意 `codeRef` / `reasonCode` 这类「引用名 / 原因码」不在其中 —— 它们不是真值。
+ * 注意 `codeRef` / `reasonCode` 这类「引用名 / 原因码」不在其中 —— 它们不是真值，
+ * 由下面的引用名后缀轴整体放行。
+ *
+ * `authcode` / `auth_code`（驼峰与 snake 两式，规范化后同形）是主播身份码在本仓的英文键形
+ * （`secrets.credentials.<credRef>.authCode`，见 `infrastructure/persistence/persist.ts` 的写盘路径
+ * 与 `infrastructure/config/openlive-credentials.ts` 的读盘路径）。此前只有中文「身份码」与
+ * `identityCode` 两式被认出，于是漏写 `maskSecret()` 的调用点会把身份码原文写进环形缓冲并被
+ * `/logs/export` 导出，且 `findLeaks` 对短码（不足 28 位）也没有高熵轴可兜。
+ *
+ * **裸 `room` 不在这里**：整名匹配虽不会误伤 `roomCount` / `rooms`，但 `room` 在本仓同时承载
+ * 非秘密内容（`redactedStatus` 的 `room: {idRef, codeRef, summary}`、`secrets.state` 的引用名），
+ * 整名抹掉会把这些诊断读数拍成一句 `set(len=N)`。裸房号交给 ROOM_SHAPE_KEYS 的值形态轴。
  */
 const SENSITIVE_EXACT = new Set([
   "code",
@@ -27,6 +44,8 @@ const SENSITIVE_EXACT = new Set([
   "roomid",
   "room_id",
   "room_no",
+  "authcode",
+  "auth_code",
   "secret",
   "token",
   "cookie",
@@ -45,20 +64,77 @@ const SENSITIVE_EXACT = new Set([
   "wbi",
 ]);
 
-/** 名字里含这些片段就按凭据处理 */
+/** 名字里含这些片段就按凭据处理（以「引用名后缀」轴为例外，见 `REFERENCE_NAME_SUFFIX`） */
 const SENSITIVE_PARTIAL =
   /(identity_?code|identitycode|房间号|身份码|access_?key|accesskey|access_?secret|accesssecret|app_?key|appkey|app_?secret|client_?secret|api_?key|private_?key|session_?(id|key|token)|sec_?(u_?id|u_?id)|refresh_?token|csrf|xsrf|set_?cookie|cookie_?(value|data)|user_?(info)?_?data|nickname_?(cipher|encrypted)|face_?url_?token|sign_?key|_token$|^token_|_secret$|^secret_|passwo?rd|credential| bearer)/i;
+
+/**
+ * 「引用名」后缀：这类键的值是 `secrets` 表里的**条目名**（`credentialRef: "default"`），不是真值。
+ * 与 `SENSITIVE_PARTIAL` 的 `credential` 片段撞车时以本轴为准 —— Go 的
+ * `internal/hub/secretscfg.go`（`log.Info("secrets", …, "credentialRef", credRef)`）与
+ * `secretsStateOf` 的注释都把引用名当作必读明文：「运营要靠它核对界面写的是哪条」（DEC-95 §2.3）。
+ *
+ * 仓内实际存在的引用名族（`grep -roE "\b[A-Za-z]*([Rr]ef|[Rr]eference)" apps/gateway/src
+ * packages 各包 internal config contract`，剔掉前端路由库噪声后按「引用名 / 真值」分类）：
+ *   - 引用名（走本轴放行）：`codeRef` `credRef` `credentialRef` `dsnRef` `idRef` `roomRef`
+ *     `sessdataRef` `pinnedRef` `stageRef`，以及 Go 侧同名 Pascal 形制（`CredentialRef` / `IDRef` …）
+ *   - 真值（不走本轴，仍按凭据处理）：`credential` / `credentials`（整张凭据表）、`codevalue`、
+ *     `token`、`sessdata`、`authorization`
+ * 前缀要求一枚词字符，故裸 `ref` 不进本轴（它本来也不敏感，判定结果不变）。
+ */
+const REFERENCE_NAME_SUFFIX = /\w(?:refs?|references?)$/i;
 
 export function isSecretKeyName(key: string): boolean {
   const lower = key.toLowerCase().replace(/^[_-]+|[_-]+$/g, "");
   if (lower.length === 0) return false;
+  if (REFERENCE_NAME_SUFFIX.test(lower)) return false;
   if (SENSITIVE_EXACT.has(lower)) return true;
   return SENSITIVE_PARTIAL.test(lower);
 }
 
-/** 掩码后的值形态：审计时不算泄露（这正是脱敏层该产出的东西） */
+/**
+ * 掩码后的值形态：审计时不算泄露（这正是脱敏层该产出的东西）。
+ * 尾巴 `:N位数字` 是 `scrubText` 清洗房间号形态时写进产物的长度注记（`room=[redacted]:8位数字`），
+ * 落下它才能让「对自身产物再脱一遍」在两个方向上都停止（见 `isSelfMaskedValue`）。
+ */
 const MASKED_VALUE =
-  /^(?:set\(len=[0-9]+\)|placeholder|missing|redacted|\[redacted\]|\[masked\])$/i;
+  /^(?:set\(len=[0-9]+\)|placeholder|missing|redacted|\[redacted\]|\[masked\])(?::[0-9]+位数字)?$/i;
+
+/**
+ * 值是否已经是本层自己的产物形制。
+ *
+ * 这是幂等性的支点：调用点普遍先过 `maskSecret()` 再把结果交给日志层
+ * （`gateway-services.ts` 的 `secrets` 那一枚、`secretsStateOf` 的整个返回值），于是
+ * `redactRecord` 会对着 `set(len=9)` 再掩一次 ⇒ `set(len=10)`：**每次过闸门长度就漂一次**，
+ * 审计时既读不出真长度，也证明不了「这条日志已脱敏」。自身产物一律原样放行。
+ */
+function isSelfMaskedValue(value: unknown): value is string {
+  return typeof value === "string" && MASKED_VALUE.test(value.trim());
+}
+
+/**
+ * 「裸房号」键名轴（第 ③ 处缺口的键名那一半）。
+ *
+ * 这些键**可能**直接挂房间号，但键名本身不足以判敏感：整名塞进 `SENSITIVE_EXACT` 会把
+ * `room: {idRef, codeRef, summary}` 这类诊断读数一并拍平。所以按「值是不是房号形制」判：
+ * 是 ⇒ 掩码；不是（对象 / 引用名 / 已掩码串）⇒ 照常递归。
+ */
+const ROOM_SHAPE_KEYS = new Set(["room", "liveroom", "live_room", "房间", "直播间"]);
+
+/** 房间号形制：6~10 位纯数字，与 `BARE_DIGITS` 同口径（13 位时间戳、4 位端口不算） */
+const ROOM_ID_SHAPE = /^[0-9]{6,10}$/;
+
+function isRoomShapeKeyName(key: string): boolean {
+  return ROOM_SHAPE_KEYS.has(key.toLowerCase().replace(/^[_-]+|[_-]+$/g, ""));
+}
+
+/** 值本身是不是「一枚裸房号」（数字或纯数字串）；容器与带上下文的串交给值形态轴 */
+function isRoomIdValue(value: unknown): boolean {
+  if (typeof value === "number")
+    return Number.isInteger(value) && ROOM_ID_SHAPE.test(String(value));
+  if (typeof value === "string") return ROOM_ID_SHAPE.test(value.trim());
+  return false;
+}
 
 /** 明确安全的短值键：它们的数字值不是房间号（时长 / 种子 / 端口 / 计数） */
 const BENIGN_NUMBER_KEYS = new Set([
@@ -184,6 +260,11 @@ export function scrubText(text: string): string {
 
 /**
  * 深拷贝并按键名脱敏（数组同样处理）。不改入参 —— 日志层不得污染运行期状态。
+ *
+ * 三条判定按此序：① 键名像凭据 ⇒ 掩码，但**自身产物形制原样放行**（幂等下限，见 `isSelfMaskedValue`）；
+ * ② 键名是「可能挂裸房号」的那几枚且值真是房号形制 ⇒ 掩码（数字走不到 `scrubText`，
+ *    不补这一支就会把 `"room": <6~10 位数字>` 的明文写进环形缓冲并被 `/logs/export` 导出）；
+ * ③ 其余照旧递归（字符串过 `scrubText` 的值形态轴）。
  */
 export function redactRecord<T>(value: T, depth = 0): T {
   if (depth > 6) return REDACTED_MARK as unknown as T;
@@ -193,7 +274,13 @@ export function redactRecord<T>(value: T, depth = 0): T {
   if (value === null || typeof value !== "object") return value;
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    out[key] = isSecretKeyName(key) ? describeValue(item) : redactRecord(item, depth + 1);
+    if (isSecretKeyName(key)) {
+      out[key] = isSelfMaskedValue(item) ? item : describeValue(item);
+    } else if (isRoomShapeKeyName(key) && isRoomIdValue(item)) {
+      out[key] = describeValue(item);
+    } else {
+      out[key] = redactRecord(item, depth + 1);
+    }
   }
   return out as unknown as T;
 }

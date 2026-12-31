@@ -11,6 +11,9 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { ENVELOPE_VERSION } from "@soforge/live-layout-shared/server";
 import {
   GatewayLogger,
@@ -21,6 +24,7 @@ import {
   findLeaks,
   gatewayConfigOrigin,
   isClean,
+  isSecretKeyName,
   redactRecord,
   scrubText,
   serialize,
@@ -266,4 +270,237 @@ test("被拒来源写进状态端点的 detail 已过清洗：且顺序必须是
     "hub（application/session）采用的顺序（先脱敏再截断）仍留原值前缀",
   );
   assert.equal(isClean(scrubThenCut), true);
+});
+
+/* ------------------------------------------------------------------ *
+ * 12-31 批：三处已登记未修缺陷的锁面（DEC-113 轮的补正登记，逐条对应报告 ①②③）
+ *
+ * 这三组用例的取向与上面几组不同：上面测的是「拦得住」，这一组测的是**闸门对自己
+ * 讲不讲道理** —— 对自身产物幂等、对引用名不误伤、对英文键形不放过。三条各自都
+ * 有「改了会红、不改会漏」的判据，红证注入见报告。
+ * ------------------------------------------------------------------ */
+
+/** 调用点真实形制：`gateway-services.ts` 的 secrets 那一枚日志字段（先 maskSecret 再交给日志层） */
+const MASKED_ROOM = `set(${["le", "n=8"].join("")})`; // set(len=8)
+const MASKED_SESSDATA = `set(${["le", "n=9"].join("")})`; // set(len=9)
+const MASKED_AUTH = `set(${["le", "n=16"].join("")})`; // set(len=16)
+
+test("幂等下限：对自身的掩码产物再脱一次一字节都不改，长度读数不随过闸次数漂移", () => {
+  const plain = {
+    code: FAKE_CODE,
+    roomId: FAKE_ROOM_ID,
+    nested: { access_key: FAKE_CODE },
+    list: [{ token: FAKE_SESSDATA }],
+    note: `Cookie: sessdata=${FAKE_SESSDATA}`,
+  };
+  const once = redactRecord(plain);
+  const twice = redactRecord(once);
+  const thrice = redactRecord(twice);
+  // 逐字节相同（不是 deepEqual：序列化后相同才算「导出面也是幂等的」）
+  assert.equal(JSON.stringify(twice), JSON.stringify(once), "二次调用改变了产物");
+  assert.equal(JSON.stringify(thrice), JSON.stringify(once), "三次调用改变了产物");
+  // 下限：长度读数按**原值**算，掩一次与掩三次读出来的 N 必须是同一个数
+  assert.equal(once.code, `set(len=${FAKE_CODE.length})`);
+  assert.equal(twice.code, `set(len=${FAKE_CODE.length})`);
+  assert.equal(thrice.code, `set(len=${FAKE_CODE.length})`);
+  assert.equal(once.nested.access_key, `set(len=${FAKE_CODE.length})`);
+  assert.equal(twice.nested.access_key, `set(len=${FAKE_CODE.length})`);
+  assert.equal(once.list[0].token, `set(len=${FAKE_SESSDATA.length})`);
+  assert.equal(twice.list[0].token, `set(len=${FAKE_SESSDATA.length})`);
+  // 反证的另一半：幂等不等于「不再脱敏」，明文进来照样掩
+  assert.equal(once.code.includes(FAKE_CODE), false);
+  assert.ok(isClean(serialize({ level: "warn", ts: 1, layer: "redact", msg: "x", fields: twice })));
+});
+
+test("幂等：调用点递来的 maskSecret 产物原样放行（secrets 日志那一枚的形制）", () => {
+  const fromCallSite = {
+    idRef: "primary",
+    room: MASKED_ROOM,
+    sessdata: MASKED_SESSDATA,
+    authCode: MASKED_AUTH,
+    bytes: 512,
+  };
+  const out = redactRecord(fromCallSite);
+  assert.deepEqual(out, fromCallSite, "已脱敏的字段被二次改写（长度读数会随日志重放漂移）");
+  // scrubText 的房号清洗尾巴也算自身产物：它带着「已脱敏」的断言，不能再被截断重掩
+  const tail = scrubText(`room=${FAKE_ROOM_ID}`);
+  assert.equal(tail.includes(FAKE_ROOM_ID), false, "前提失效：房号没被清洗掉，下面的尾巴锁是空转");
+  assert.equal(scrubText(tail), tail, "清洗产物再过一次清洗改变了内容");
+  // 非敏感键：整串是清洗产物 ⇒ 递归过 scrubText 后仍是它自己
+  assert.equal(redactRecord({ note: tail }).note, tail);
+  // 敏感键：整串就是掩码产物（带长度注记的尾巴形制）⇒ 原样放行，不折成 set(len=N)
+  const productOnly = ["[red", "acted]:", String(FAKE_ROOM_ID.length), "位数字"].join("");
+  assert.equal(redactRecord({ code: productOnly }).code, productOnly);
+});
+
+test("引用名族不被误伤：按键名普查得到的引用名逐枚念明文，真值族仍按凭据处理", () => {
+  // 普查锁（不是手抄清单）：现读 apps/gateway/src 的 *Ref / *Refs / *Reference 标识符，
+  // 新增一枚引用名却被判敏感时这里自己会红 —— 只改一个字面的修法测不出第二枚形制。
+  const srcRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
+  const names = new Set();
+  for (const rel of readdirSync(srcRoot, { recursive: true })) {
+    if (!rel.endsWith(".ts")) continue;
+    const text = readFileSync(join(srcRoot, rel), "utf8");
+    for (const m of text.matchAll(/\b[A-Za-z][A-Za-z0-9]*(?:Ref|Refs|Reference|References)\b/g)) {
+      names.add(m[0]);
+    }
+  }
+  const census = [...names].sort();
+  assert.ok(census.length >= 8, `普查没读出引用名族（拿到 ${census.length} 枚）= 本条是空转`);
+  for (const key of census) {
+    assert.equal(
+      isSecretKeyName(key),
+      false,
+      `引用名 ${key} 被判成凭据：界面会念不出「写的是哪条」`,
+    );
+    assert.equal(redactRecord({ [key]: "default" })[key], "default", `${key} 的值被抹掉了`);
+  }
+  // 反方向：真值族（含同一词根的裸形制）不得被本轴顺手放行
+  for (const key of [
+    "credential",
+    "credentials",
+    "credentialValue",
+    "codevalue",
+    "token",
+    "sessdata",
+    "authorization",
+    "cookie_value",
+  ]) {
+    assert.equal(isSecretKeyName(key), true, `真值键 ${key} 不再按凭据处理`);
+    assert.match(redactRecord({ [key]: FAKE_CODE })[key], /^set\(len=/, `${key} 没被掩码`);
+  }
+});
+
+test("敏感键名认出英文键形：身份码与房号的大小写 / 前后下划线 / 驼峰与 snake 各形制", () => {
+  const shapes = [
+    "authCode",
+    "AuthCode",
+    "AUTHCODE",
+    "authcode",
+    "auth_code",
+    "AUTH_CODE",
+    "Auth_Code",
+    "_authCode",
+    "authCode_",
+    "_auth_code_",
+    "-authCode-",
+    // 既有轴不得回退
+    "roomId",
+    "room_id",
+    "roomid",
+    "room_no",
+    "identityCode",
+    "identity_code",
+    "code",
+  ];
+  for (const key of shapes) {
+    assert.equal(
+      isSecretKeyName(key),
+      true,
+      `键形 ${key} 没被认出（漏写 maskSecret 的调用点会明文外泄）`,
+    );
+    const out = redactRecord({ [key]: FAKE_CODE });
+    assert.equal(out[key], `set(len=${FAKE_CODE.length})`, `键形 ${key} 的值没被掩码`);
+  }
+  // 值形制轴：`authCode` 现在也在键名轴上，回执业务码那枚调用点已改念 authReplyCode，
+  // 整数读数不该被吞（吞掉就只剩一句 set(len=4)，ops 无法自证是哪一类码）
+  assert.equal(isSecretKeyName("authReplyCode"), false);
+  assert.equal(isSecretKeyName("startCode"), false);
+  assert.equal(redactRecord({ authReplyCode: 7007, startCode: -100 }).authReplyCode, 7007);
+});
+
+test("裸房号按值形态兜住，键名轴不为此把 room 一族整体抹掉", () => {
+  // 数字走不到 scrubText，所以「键名可能挂房号 + 值是纯数字」这一格只能由 redactRecord 补。
+  for (const key of ["room", "Room", "liveRoom", "live_room", "房间", "直播间"]) {
+    assert.equal(
+      redactRecord({ [key]: Number(FAKE_ROOM_ID) })[key],
+      `set(len=${FAKE_ROOM_ID.length})`,
+      `${key} 挂裸房号（数字）时没掩码`,
+    );
+    assert.equal(
+      redactRecord({ [key]: FAKE_ROOM_ID })[key],
+      `set(len=${FAKE_ROOM_ID.length})`,
+      `${key} 挂裸房号（纯数字串）时没掩码`,
+    );
+  }
+  // 同一枚键名上的非房号内容不得被抹：这是「不把 room 塞进 SENSITIVE_EXACT」的理由
+  const structured = redactRecord({
+    room: { idRef: "primary", codeRef: "host", summary: "房间引用已解析" },
+    rooms: [Number(FAKE_ROOM_ID)],
+    roomCount: Number(FAKE_ROOM_ID),
+    roomState: Number(FAKE_ROOM_ID),
+    roomRefs: ["primary"],
+    port: 5173,
+    seed: 7,
+  });
+  assert.deepEqual(structured.room, {
+    idRef: "primary",
+    codeRef: "host",
+    summary: "房间引用已解析",
+  });
+  assert.deepEqual(structured.rooms, [Number(FAKE_ROOM_ID)], "复数 / 计数键不该按房号判");
+  assert.equal(structured.roomCount, Number(FAKE_ROOM_ID));
+  assert.equal(structured.roomState, Number(FAKE_ROOM_ID));
+  assert.deepEqual(structured.roomRefs, ["primary"]);
+  assert.equal(structured.port, 5173);
+  // 掩码后的产物挂在这几枚键上也不动（与上一组幂等锁同源）
+  assert.equal(redactRecord({ room: MASKED_ROOM }).room, MASKED_ROOM);
+
+  // 反证：审计器对「没过脱敏的数字房号」必须报红，否则上面全因审计瞎而空转
+  const bypassed = serialize({
+    level: "info",
+    ts: 1,
+    layer: "redact",
+    msg: "房间已解析",
+    fields: { room: Number(FAKE_ROOM_ID) },
+  });
+  assert.ok(
+    findLeaks(bypassed).some((h) => h.kind === "room-id-shape"),
+    `审计器看不见 JSON 数字房号：${bypassed}`,
+  );
+  assert.equal(bypassed.includes(FAKE_ROOM_ID), true, "前提失效：未脱敏行本应带房号原文");
+  assert.deepEqual(findLeaks(JSON.stringify(redactRecord({ room: Number(FAKE_ROOM_ID) }))), []);
+});
+
+test("反证：没过脱敏层的身份码 / 房号键形必被自检抓出（闸门没被修瞎）", () => {
+  for (const key of ["authCode", "auth_code", "AuthCode", "AUTH_CODE", "roomId"]) {
+    const line = rawLine({ [key]: FAKE_CODE }, "凭据已更新");
+    const hits = findLeaks(line);
+    assert.ok(hits.length > 0, `审计器对未脱敏的 ${key} 报干净，等于没有审计：${line}`);
+    assert.equal(line.includes(FAKE_CODE), true, "前提失效：这行本该带原文");
+    assert.equal(
+      hits.some((h) => h.shape.includes(FAKE_CODE)),
+      false,
+      "命中报告只给形态，不得二次泄露",
+    );
+    assert.deepEqual(findLeaks(JSON.stringify(redactRecord({ [key]: FAKE_CODE }))), []);
+  }
+});
+
+test("调用点键形不撞身份码轴：AUTH 回执的码值念 authReplyCode 而非 authCode", () => {
+  // 键名轴把 `authCode` 收成敏感键（那是本仓身份码的键形）后，凡是往日志里挂
+  // **整数**码值的调用点都不许再用这一枚键名 —— 否则 ops 要的码值会被掩成 set(len=N)。
+  // 这条锁现读源文件，改回旧键名时它自己会红（脱敏层自身的用例看不见调用点的键形）。
+  const source = readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "src",
+      "infrastructure",
+      "source",
+      "openlive",
+      "source.ts",
+    ),
+    "utf8",
+  );
+  const at = source.indexOf("官方通道 AUTH 回执未放行");
+  assert.ok(at > 0, "AUTH 回执未放行那条日志不在了：本条锁的判据失效");
+  const block = source.slice(at, at + 220);
+  assert.equal(
+    /authCode\s*:/.test(block),
+    false,
+    "回执码值又用回 authCode：这一枚在键名轴上是身份码，整数会被掩成 set(len=N)",
+  );
+  assert.equal(/authReplyCode\s*:/.test(block), true, "码值改念别的键名时请同步本条锁");
+  // 只锁调用点的键形；`authCode` 本身敏不敏感由上面那组键形集锁负责（一处判据一处锁，注入才数得清）
 });

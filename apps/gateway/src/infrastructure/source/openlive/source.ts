@@ -957,8 +957,11 @@ export class OpenPlatformSource implements RoomEventSource {
           // 那正是用户裁决 3 要防的形制：连上了、永远没数据。
           const code = authReplyCode(p.body.toString("utf8"));
           if (code === null || code !== 0) {
+            // 键名不叫 `authCode`：那一枚在本仓是**主播身份码**的键形（`secrets.credentials.<ref>.authCode`），
+            // 已被键名轴判为凭据，这枚整数会被掩成 `set(len=4)` 而丢掉 ops 要的码值。改念
+            // `authReplyCode`（与上面的 `authReplyCode()` 与 `startCode` 同形制），语义也更准。
             this.log("warn", "官方通道 AUTH 回执未放行", {
-              authCode: code ?? 0,
+              authReplyCode: code ?? 0,
               hasCode: code !== null,
             });
             stop(OPEN_REASON.authRejected);
