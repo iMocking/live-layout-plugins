@@ -42,7 +42,10 @@ type contractPack struct {
 		Vectors           []packVector `json:"vectors"`
 	} `json:"envelope"`
 	Events struct {
-		Vectors []packVector `json:"vectors"`
+		Vectors      []packVector `json:"vectors"`
+		EventTypes   []string     `json:"eventTypes"`
+		ControlTypes []string     `json:"controlTypes"`
+		WireTypes    []string     `json:"wireTypes"`
 	} `json:"events"`
 	Metrics struct {
 		Keys                []string               `json:"keys"`
@@ -398,6 +401,81 @@ func sameOptional(a, b *string) bool {
 func strconvOf(n json.Number) (int, error) {
 	i, err := n.Int64()
 	return int(i), err
+}
+
+// TestPackWireTypeSets 是 Go 侧对账型集的锁（DEC-118 闭掉的欠账：此前本文件对 ControlTypes /
+// WireTypes 零命中，型集两侧的漂移防线只有 `npm run gen` + `gen:check`）。
+//
+// 三面一起判，缺一面就念不出「两侧同序」这句话：
+//  1. **逐字名单**（写死在本用例里，声明序照 Go）：改 Go 的名单、序、枚数都当场红；
+//  2. **枚数与尾两枚**：17 / 28 与尾两枚 `config.save` / `config.state`（DEC-92 那两枚是
+//     最近一次扩容，序错了这里先红，不靠第 1 面的整表比对才被发现）；
+//  3. **件内对照**：`events.controlTypes` / `events.wireTypes` / `events.eventTypes` 与 Go 逐字同序。
+//
+// 本用例的盲区（明写，别读成「Go↔TS 双向都锁住了」）：
+//   - 它**不读 TS 源**（`packages/shared/src/events.ts`）。第 3 面吃的是 `contract/gateway-v1.json`，
+//     而那件是 `npm run gen` 从 TS 的 `CONTROL_TYPES` / `WIRE_TYPES` **clone** 出来的
+//     （`scripts/lib/contract-pack.mjs:256`–`:257`），所以这条锁对 TS 的效力是**间接**的：
+//     改 TS 且重跑 `gen` ⇒ 第 3 面红（Go 没跟着改）；改 TS 但**不跑** `gen` ⇒ 本用例照绿，
+//     只有 `gen:check` 红。也就是说「改 TS 不咬」这句要收窄成「改 TS 且绕过 gen/gen:check 才咬不住」。
+//   - 改 Go ⇒ 三面同红（本文件正是登记在册的那条防线）。
+//   - 它不锁 Node 载体的 `HubCounters` 之类的**旁路**分母，也不锁 TS 编译期类型（typecheck 归 TS 面）。
+func TestPackWireTypeSets(t *testing.T) {
+	p, _ := loadPack(t)
+
+	// 面 1：逐字名单（声明序 = Go 的 ControlTypes，也是 shared 的 CONTROL_TYPES）
+	wantControl := []string{
+		"session.hello",
+		"session.snapshot",
+		"session.end",
+		"link.status",
+		"config.apply",
+		"action.pin",
+		"rundown.save",
+		"rundown.state",
+		"filter.append",
+		"theme.save",
+		"theme.state",
+		"storage.save",
+		"storage.state",
+		"secrets.set",
+		"secrets.state",
+		"config.save",
+		"config.state",
+	}
+	if got := strings.Join(contract.ControlTypes, ","); got != strings.Join(wantControl, ",") {
+		t.Errorf("Go 的 ControlTypes 与逐字名单不符：\n got: %s\nwant: %s", got, strings.Join(wantControl, ","))
+	}
+
+	// 面 2：枚数 17 / 28、尾两枚、WireTypes = 事件 + 控制
+	if len(contract.ControlTypes) != 17 {
+		t.Errorf("Go 的 ControlTypes 枚数 = %d, want 17", len(contract.ControlTypes))
+	}
+	if len(contract.WireTypes) != 28 {
+		t.Errorf("Go 的 WireTypes 枚数 = %d, want 28（事件 %d + 控制 %d）",
+			len(contract.WireTypes), len(contract.EventTypes), len(contract.ControlTypes))
+	}
+	if len(contract.WireTypes) != len(contract.EventTypes)+len(contract.ControlTypes) {
+		t.Errorf("WireTypes 不是「事件 + 控制」的拼接：%d ≠ %d + %d",
+			len(contract.WireTypes), len(contract.EventTypes), len(contract.ControlTypes))
+	}
+	if n := len(contract.ControlTypes); n >= 2 {
+		tail := contract.ControlTypes[n-2:]
+		if strings.Join(tail, ",") != "config.save,config.state" {
+			t.Errorf("ControlTypes 的尾两枚 = %v，want [config.save config.state]（DEC-92 那两枚排在末位）", tail)
+		}
+	}
+
+	// 面 3：件内（= gen 从 TS clone 的读数）与 Go 逐字同序
+	if got := strings.Join(p.Events.ControlTypes, ","); got != strings.Join(contract.ControlTypes, ",") {
+		t.Errorf("型集控制类两侧不同序：件内 %s，Go %s", got, strings.Join(contract.ControlTypes, ","))
+	}
+	if got := strings.Join(p.Events.WireTypes, ","); got != strings.Join(contract.WireTypes, ",") {
+		t.Errorf("型集全集两侧不同序：件内 %s，Go %s", got, strings.Join(contract.WireTypes, ","))
+	}
+	if got := strings.Join(p.Events.EventTypes, ","); got != strings.Join(contract.EventTypes, ",") {
+		t.Errorf("型集事件类两侧不同序：件内 %s，Go %s", got, strings.Join(contract.EventTypes, ","))
+	}
 }
 
 // TestPackOriginVectors 重跑 Origin 向量 + 同源不变量：判定发生在帧级，名单由现端口算。

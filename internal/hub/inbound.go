@@ -715,6 +715,13 @@ func secretsPayloadFrom(state *contract.Object, reasonCode string, issues *contr
 // configPayloadFrom 把 api 的参数配置读数搬成 `config.state` 载荷。键序 = DEC-92 §4 的声明序，
 // 且**先取白名单**（与 secretsPayloadFrom 同一条纪律）：api 侧若误把凭据或别的段整个搬进 state，
 // 不在名单上的键也上不了线。`unset` 的每一项只留 `{path, status}`——还原清单形制里没有值的位置。
+// `issues` 的每一项是 `{path, message}` 再追加一枚 `code`（`configIssueObjects`，DEC-118）：
+// 页面向用户念的是服务端逐条拒绝码，帧级 `reasonCode` 那两枚粗码顶替不了；`expected` / `received`
+// 仍然上不了线，所以「越界值 / 凭据原文不顺着状态帧回到线上」这条纪律没动。
+//
+// 本函数体内**不出现 `payload.Set("code", …)`**：`apps/console/test/ops-config.test.mjs` 按本函数体
+// 的 `payload.Set*("k"` 提取帧的键序，多写一枚就会把载荷键集读成十二枚。第三枚键只由
+// `configIssueObjects` 落在 issue 元素里。
 func configPayloadFrom(state *contract.Object, reasonCode string, issues *contract.Value) *contract.Object {
 	payload := contract.NewObject()
 	if state != nil {
@@ -732,9 +739,9 @@ func configPayloadFrom(state *contract.Object, reasonCode string, issues *contra
 		}
 		payload.Set("unset", contract.Array(unsetItems...))
 		if v := state.Get("issues"); v != nil && v.IsArray() {
-			payload.Set("issues", issueObjects(v))
+			payload.Set("issues", configIssueObjects(v))
 		} else {
-			payload.Set("issues", issueObjects(contract.Missing()))
+			payload.Set("issues", configIssueObjects(contract.Missing()))
 		}
 		payload.SetIf("applied", state.Get("applied"))
 		payload.SetIf("restartSource", state.Get("restartSource"))
@@ -751,7 +758,7 @@ func configPayloadFrom(state *contract.Object, reasonCode string, issues *contra
 		payload.Set("reasonCode", contract.Str(reasonCode))
 	}
 	if issues != nil && issues.IsArray() {
-		payload.Set("issues", issueObjects(issues))
+		payload.Set("issues", configIssueObjects(issues))
 	}
 	return payload
 }
@@ -978,22 +985,56 @@ func joinIssuePaths(arr *contract.Value) string {
 	return joinComma(parts)
 }
 
-// issueObjects 复刻 `issues.map((i) => ({path: i.path, message: i.message ?? ""}))`
-// —— 键序 path, message；message 缺省或 null 落空串（`??` 只对 undefined 生效，
-// 显式 null 在 TS 里会得到 null，这里按 TS 的 `?? ""` 同样把 null 折成空串，因为
+// issuePair 是 issue 上线的**共用**两键形制，键序 path, message——TS 的
+// `{path: i.path, message: i.message ?? ""}` 字面量。message 缺省或 null 落空串（`??` 只对
+// undefined 生效，显式 null 在 TS 里会得到 null，这里按 TS 的 `?? ""` 同样把 null 折成空串，因为
 // 现盘 ConfigIssue.message 是可选**字符串**，写不出 null）。
+// 抽成一枚函数是为了让 `configIssueObjects` 能在同一份两键之上追加第三枚，而不是抄第二份两键形制。
+func issuePair(item *contract.Value) *contract.Object {
+	message := ""
+	if v := item.Get("message"); isPresent(v) && !v.IsNull() {
+		message = contract.JsString(v)
+	}
+	return contract.ObjectOf(
+		"path", contract.JsString(item.Get("path")),
+		"message", message,
+	)
+}
+
+// issueObjects 是 theme.state / storage.state / secrets.state 共用的投影（**两键，不带 code**）。
+// `config.state` 不吃它，走 `configIssueObjects`（DEC-118：那一帧的 issues 多带服务端拒绝码）。
 func issueObjects(arr *contract.Value) *contract.Value {
 	items := []*contract.Value{}
 	if arr != nil && arr.IsArray() {
 		for _, item := range arr.Arr {
-			message := ""
-			if v := item.Get("message"); isPresent(v) && !v.IsNull() {
-				message = contract.JsString(v)
+			items = append(items, contract.ObjectValue(issuePair(item)))
+		}
+	}
+	return contract.Array(items...)
+}
+
+// configIssueObjects 只服务 `config.state`：两键 + 第三枚 `code`（键序 path, message, code，
+// 前两枚的键名与序与 `issueObjects` 逐字相同，第三枚追加在尾部 = 纯增量、逐字撤销）。
+//
+// 为什么只有这一帧多带（窄口径）：`config.save` 的页面向用户承诺「把**服务端同一枚拒绝码**和原因
+// 一起念出来」（DEC-92 的用户裁决），而帧级 `reasonCode` 只有 `invalid-payload` / `config-invalid`
+// 两枚粗码，念不出「哪一格为什么被拒」（DEC-118 的实物落差甲）。其余三帧没有这句承诺，形制不动。
+//
+// 安全面与两键版一致：只搬 `code`，**`expected` / `received` 照旧上不了线**——`code` 的取值是
+// 生产者写死的字面量枚举（`secrets-denied` / `const-locked` / `type` / …，见 `docs/02` DEC-118
+// 的码表），不来自被写的值；会带出原值的只有 `received`，那一枚仍然被丢。
+//
+// 不许给没有码值的 issue 硬塞默认码：源对象缺 `code`、或 `code` 不是非空字符串时，
+// 该条就仍是两键形制（凭空多一枚假码会把「契约没给原因」读成「契约给了这一枚原因」）。
+func configIssueObjects(arr *contract.Value) *contract.Value {
+	items := []*contract.Value{}
+	if arr != nil && arr.IsArray() {
+		for _, item := range arr.Arr {
+			obj := issuePair(item)
+			if code, ok := item.Get("code").Text(); ok && code != "" {
+				obj.Set("code", contract.Str(code))
 			}
-			items = append(items, contract.ObjectValue(contract.ObjectOf(
-				"path", contract.JsString(item.Get("path")),
-				"message", message,
-			)))
+			items = append(items, contract.ObjectValue(obj))
 		}
 	}
 	return contract.Array(items...)

@@ -569,6 +569,18 @@ func (a inboundAPI) SaveConfig(payload *contract.Value) *contract.Object {
 		}
 	}
 	applied := []string{}
+	// restartSource 念的是「**这一帧真的重拨了数据源**」，不是「点了重拨档那格的名」，
+	// 更不是「这一帧要重启网关」（后者是下面的 restartSections）。完整算式（DEC-118 定性为设计如此）：
+	//
+	//	restartSource = 写盘成功且重读成功 && len(hot) > 0 && ApplyConfig 成功 &&
+	//	                (runtimecfg 的 changed ∩ {source.active, source.seed, thresholds.giftCoin} ≠ ∅
+	//	                 || 当前通道是 enhancer 且 enabled / ackRisk 真变了)      —— server.go:642
+	//
+	// 三个推论，都是实物而不是缺陷：① 只改热改表外的格子（persist.* 一类）时 hot 为空、压根不跑
+	// ApplyConfig，于是恒为 false；② 点了重拨档那格但**写的值等于现值**时 ApplyPatch 不记 changed，
+	// 于是 false（真没重拨）；③ 与 restartSections 对「值没变」的口径本就不同——那一列按「有没有被
+	// 热改表接住」判，刻意不看值（见下面的 hotHandled 注释）。两态对照的用例见
+	// config_save_test.go 的 TestConfigSaveRestartSourceTwoStates。
 	restartSource := false
 	applyIssues := []contract.Issue{}
 	if reloaded && len(hot) > 0 {

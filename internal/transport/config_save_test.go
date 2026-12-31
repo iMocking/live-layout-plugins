@@ -542,6 +542,95 @@ func TestConfigSaveAppliedOnlyWhenHotTableHit(t *testing.T) {
 	}
 }
 
+// TestConfigSaveRestartSourceTwoStates 把 `restartSource` 的算式钉成四态对照（DEC-118 的落差乙定性）。
+//
+// 现读算式（`config_save.go:572`–`:582` + `server.go:642` + `runtimecfg.go:529`–`:536`）：
+//
+//	restartSource = 写盘成功且重读成功 && 热改表至少接住一格 && ApplyConfig 成功 &&
+//	                (changed ∩ {source.active, source.seed, thresholds.giftCoin} ≠ ∅ || 增强通道许可位真变了)
+//
+// 也就是「**这一帧真的重拨了数据源**」，不是「这一帧点了重拨档那格的名」、更不是「这一帧要重启网关」
+// （后者是 `restartSections`）。四态各砍一刀：
+//
+//	A 热改档但非重拨档（audio.volume）→ false：证明不是「走了热改就 true」
+//	B 非热改档（persist.*）→ false：热改表没接住 → 根本不跑 ApplyConfig
+//	C 重拨档且值与现值不同（thresholds.giftCoin 5000→4321）→ true
+//	D 同一格再存**同一个值**→ false：算式吃的是 ApplyPatch 的 changed（值真变了），不是点名清单
+//
+// C / D 那一对是本条的要害：同一份 set 清单在两种在盘状态下给不同读数，这不是口径不稳，
+// 而是「有没有真的重拨」本来就该不同。单态断言证不出这一点，所以四态都在同一台服务器上顺序跑。
+func TestConfigSaveRestartSourceTwoStates(t *testing.T) {
+	s, api, _ := configSaveStart(t, "")
+
+	// A：热改表内的 audio.volume，但它不在重拨三格里
+	first := api.SaveConfig(setPayload("audio.volume", 0.3))
+	if first == nil || !first.Get("ok").Bool {
+		t.Fatalf("A 帧未成功：%s", contract.Encode(first))
+	}
+	aState := first.Get("state")
+	if got := joinLabels(aState.Get("applied")); got != "audio.volume" {
+		t.Fatalf("A 帧 applied = %q，应为 audio.volume（热改表接住了）", got)
+	}
+	if aState.Get("restartSource").Bool {
+		t.Errorf("A 帧 restartSource = true，但 audio.volume 不在重拨三格里：%s",
+			head(contract.Encode(aState), 200))
+	}
+
+	// B：热改表外的 persist.*，整帧不跑 ApplyConfig
+	second := api.SaveConfig(setPayload("persist.retentionDays", 7))
+	if second == nil || !second.Get("ok").Bool {
+		t.Fatalf("B 帧未成功：%s", contract.Encode(second))
+	}
+	bState := second.Get("state")
+	if got := joinLabels(bState.Get("applied")); got != "" {
+		t.Errorf("B 帧 applied = %q，persist.* 不在热改表应为空", got)
+	}
+	if bState.Get("restartSource").Bool {
+		t.Error("B 帧 restartSource = true，但这一帧压根没走热改")
+	}
+	if got := joinLabels(bState.Get("restartSections")); got != "persist" {
+		t.Errorf("B 帧 restartSections = %q，应为 persist（需重启的段与是否重拨数据源是两根轴）", got)
+	}
+
+	// C：重拨三格之一，且写进去的值与现值不同 → 真的重拨了一次
+	third := api.SaveConfig(setPayload("thresholds.giftCoin", 4321))
+	if third == nil || !third.Get("ok").Bool {
+		t.Fatalf("C 帧未成功：%s", contract.Encode(third))
+	}
+	cState := third.Get("state")
+	if got := joinLabels(cState.Get("applied")); got != "thresholds.giftCoin" {
+		t.Fatalf("C 帧 applied = %q，应为 thresholds.giftCoin", got)
+	}
+	if !cState.Get("restartSource").Bool {
+		t.Errorf("C 帧 restartSource = false，但 giftCoin 从模板值改成了 4321，数据源该被重拨")
+	}
+	if got := s.Effective().GiftCoin; got != 4321 {
+		t.Errorf("C 帧后运行期阈值 = %v，应为 4321", got)
+	}
+	if got := joinLabels(cState.Get("restartSections")); got != "" {
+		t.Errorf("C 帧 restartSections = %q，热改接住的段不算需重启", got)
+	}
+
+	// D：同一格、同一个值再存一遍 → 盘上照写、applied 空、没重拨
+	fourth := api.SaveConfig(setPayload("thresholds.giftCoin", 4321))
+	if fourth == nil || !fourth.Get("ok").Bool {
+		t.Fatalf("D 帧未成功：%s", contract.Encode(fourth))
+	}
+	dState := fourth.Get("state")
+	if got := joinLabels(dState.Get("saved")); got != "thresholds.giftCoin" {
+		t.Errorf("D 帧 saved = %q，同值重存也该算写成了", got)
+	}
+	if got := joinLabels(dState.Get("applied")); got != "" {
+		t.Errorf("D 帧 applied = %q，值没变就不该报 changed", got)
+	}
+	if dState.Get("restartSource").Bool {
+		t.Error("D 帧 restartSource = true，但这一帧没有格子的值真的变了（算式被读成「点名即重拨」了）")
+	}
+	if got := joinLabels(dState.Get("restartSections")); got != "" {
+		t.Errorf("D 帧 restartSections = %q，热改表命中的格不算需重启段（哪怕值没变）", got)
+	}
+}
+
 // TestConfigSaveWriteFailureStopsAtWriteStep 断写盘失败时停在写盘那步：内存配置、运行期值、
 // 盘上原文都不动，回执只给原因码不带读数。注入形制：把备份位 config.local.bak 做成目录，
 // 于是 WriteAtomic 停在 backup-failed。

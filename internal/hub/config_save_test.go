@@ -130,12 +130,16 @@ func TestConfigSaveRejectionCarriesReasonAndIssues(t *testing.T) {
 		t.Errorf("被拒回执的 ok 不是 false：%s", headForTest(contract.Encode(ack)))
 	}
 	issue := ack.Get("issues").Arr[0].Obj
-	// issues 走 hub 的统一投影（path + message），api 侧多带的 code / received 不上线，
-	// 于是「越界值 / 凭据原文」这类 received 不会顺着状态帧回到线上（REQ-34）。
-	wantKeys(t, issue, "path,message")
-	if strings.Contains(contract.Encode(ack), "<占位会话凭据-甲>") ||
-		strings.Contains(contract.Encode(ack), "secrets-denied") {
-		t.Errorf("回执带了值或额外键：%s", headForTest(contract.Encode(ack)))
+	// 前两枚键的名与序不变（第三枚 `code` 的形制由 TestConfigStateIssuesCarryServerCode 逐字钉，
+	// 本用例只管它没把 received 带上线）。`expected` / `received` 仍是丢掉的，于是「越界值 /
+	// 凭据原文」这类 received 不会顺着状态帧回到线上（REQ-34）。
+	// 〔DEC-118 之前的原句：`wantKeys(t, issue, "path,message")` + 「帧内不得出现 secrets-denied」——
+	// 那两条把「连服务端码值都不上线」当成了形制锁，正是本批翻正的落差甲，按 provenance 保留在此〕
+	if keys := issue.Keys(); len(keys) < 2 || keys[0] != "path" || keys[1] != "message" {
+		t.Errorf("issue 的前两枚键名或键序变了：%v", keys)
+	}
+	if s := contract.Encode(ack); strings.Contains(s, "<占位会话凭据-甲>") || strings.Contains(s, "received") {
+		t.Errorf("回执带了值或 received 键：%s", headForTest(s))
 	}
 	if err := fx.hub.LastError(); err.Get("code").Str != "config-save-config-invalid" ||
 		err.Get("detail").Str != "secrets.rooms.primary" {
@@ -260,6 +264,155 @@ func joinLabelsOf(v *contract.Value) string {
 		parts = append(parts, contract.JsString(item))
 	}
 	return strings.Join(parts, ",")
+}
+
+// apiIssueFixture 复刻 api 侧一条 issue 的上线前形制（`runtimecfg.IssueObject` 的五键，
+// 键序 path, code, message, expected, received）。code 传 nil 时**整枚键不给**（反向对照臂：
+// 源里没有码值时线上也不该凭空多出 code）；传空串时给一枚空串（同样不该变成有码）。
+func apiIssueFixture(path string, code *string, message, expected, received string) *contract.Value {
+	obj := contract.NewObject()
+	obj.Set("path", contract.Str(path))
+	if code != nil {
+		obj.Set("code", contract.Str(*code))
+	}
+	obj.Set("message", contract.Str(message))
+	obj.Set("expected", contract.Str(expected))
+	obj.Set("received", contract.Str(received))
+	return contract.ObjectValue(obj)
+}
+
+func codeOf(v string) *string { return &v }
+
+// TestConfigStateIssuesCarryServerCode 断 DEC-118 落差甲的兑现：`config.state` 的 issues 元素
+// 带第三枚键 `code`，值 = 内部 `contract.Issue.Code` 原文，且**两条出帧腿都带**——被拒回执那条
+// （`configPayloadFrom` 的 issues 入参）与握手补发 / 成功回执那条（`state.issues`）。
+// 反向对照臂在同一帧里：没有码值的 issue 仍是两键，不硬塞默认码；`expected` / `received`
+// 照旧上不了线（越界值 / 凭据原文不顺着状态帧回到线上，REQ-34 未动）。
+func TestConfigStateIssuesCarryServerCode(t *testing.T) {
+	fx := newFixture(t)
+	stateWithIssues := func(rev int) *contract.Object {
+		state := configStateFixture(rev, "layout.canvas")
+		state.Set("issues", contract.Array(
+			apiIssueFixture("layout.canvas", codeOf("const-locked"), "由契约钉死，不可改", "1920x1080", "<占位越界值-甲>"),
+			apiIssueFixture("audio.volume", nil, "源里根本没有码值的一条", "", ""),
+			apiIssueFixture("feed.maxItems", codeOf(""), "码值是空串的一条", "", ""),
+		))
+		return state
+	}
+	fx.api.configStateFn = func() *contract.Object { return stateWithIssues(0) }
+	fx.api.saveConfigFn = func(payload *contract.Value) *contract.Object {
+		return contract.ObjectOf("ok", false, "reasonCode", "invalid-payload",
+			"issues", contract.Array(
+				apiIssueFixture("secrets.rooms.primary", codeOf("secrets-denied"),
+					"secrets 段不走参数配置通道", "", "<占位会话凭据-甲>"),
+				apiIssueFixture("thresholds.giftCoin", codeOf("conflict"),
+					"同一路径不能同时出现在 set 与 unset", "", ""),
+			))
+	}
+	fx.add(1, "")
+	fx.hello(1, "ops", nil)
+
+	// 腿一：握手补发（issues 取自 state，没有入参那条腿）
+	handshake := fx.senders[1].last("config.state").Get("payload").Obj
+	assertIssueCodes(t, handshake, "握手补发", []string{"const-locked", "", ""})
+	if got := keysOf(handshake.Get("issues").Arr[0].Obj); got != "path,message,code" {
+		t.Errorf("带码的一条键序 = %s", got)
+	}
+	if got := keysOf(handshake.Get("issues").Arr[1].Obj); got != "path,message" {
+		t.Errorf("源里无码的一条被撑成 %s（不许凭空补默认码）", got)
+	}
+	if got := keysOf(handshake.Get("issues").Arr[2].Obj); got != "path,message" {
+		t.Errorf("码值是空串的一条被撑成 %s（空串不是码值）", got)
+	}
+
+	// 腿二：被拒回执（issues 走 configPayloadFrom 的入参，覆盖 state 那张）
+	fx.send(1, "config.save", contract.ObjectOf("set", contract.ObjectOf("audio.volume", 0.8)))
+	ack := fx.senders[1].last("config.state").Get("payload").Obj
+	assertIssueCodes(t, ack, "被拒回执", []string{"secrets-denied", "conflict"})
+
+	// 安全面：两腿都不该带 expected / received 这两枚键名，也不该带它们的原文
+	for name, frame := range map[string]*contract.Object{"握手补发": handshake, "被拒回执": ack} {
+		s := contract.Encode(frame)
+		if strings.Contains(s, "expected") || strings.Contains(s, "received") {
+			t.Errorf("%s 带了 expected / received 键：%s", name, headForTest(s))
+		}
+		for _, leak := range []string{"<占位越界值-甲>", "<占位会话凭据-甲>"} {
+			if strings.Contains(s, leak) {
+				t.Errorf("%s 漏了原文 %s：%s", name, leak, headForTest(s))
+			}
+		}
+	}
+}
+
+// assertIssueCodes 逐条念 issues[i].code（缺键按空串读），帧名与期望序一起进失败句。
+func assertIssueCodes(t *testing.T, payload *contract.Object, frameName string, want []string) {
+	t.Helper()
+	arr := payload.Get("issues")
+	if !arr.IsArray() || len(arr.Arr) != len(want) {
+		t.Fatalf("%s 的 issues 条数 = %d，want %d", frameName, len(arr.Arr), len(want))
+	}
+	for i, item := range arr.Arr {
+		if got := item.Get("code").Str; got != want[i] {
+			t.Errorf("%s 的 issues[%d].code = %q, want %q", frameName, i, got, want[i])
+		}
+	}
+}
+
+// TestSharedIssueProjectionStaysTwoKeys 是「只动 config.state」这句的守卫臂：theme.state /
+// storage.state / secrets.state 三帧即使 api 侧把 code 一路带上，线上仍是恰两键 path,message。
+// 谁把 `issueObjects` 顺手撑大（宽口径改法），这条当场红——那三帧的形制锁见 hub_test.go 的
+// `…ThemeSaveBroadcastAndRejectUnicast` / `…StorageSaveUnicastAndHelloPush` / `…SecretsSetUnicastAndHelloPush`。
+func TestSharedIssueProjectionStaysTwoKeys(t *testing.T) {
+	fx := newFixture(t)
+	withCode := func(path, code string) *contract.Value {
+		return apiIssueFixture(path, codeOf(code), "同一枚越界值也不该顺着这帧回来", "", "<占位越界值-乙>")
+	}
+	fx.api.themeStateFn = func() *contract.Object { return themeState(9).Obj }
+	fx.api.saveThemeFn = func(theme *contract.Value) *contract.Object {
+		return contract.ObjectOf("ok", false, "reasonCode", "theme-invalid",
+			"issues", contract.Array(withCode("theme.accent", "pattern")))
+	}
+	fx.api.storageStateFn = func() *contract.Object { return storageStateFixture(false).Obj }
+	fx.api.saveStorageFn = func(payload *contract.Value) *contract.Object {
+		return contract.ObjectOf("ok", false, "reasonCode", "invalid-payload",
+			"issues", contract.Array(withCode("enabled", "type")))
+	}
+	fx.api.secretsStateFn = func() *contract.Object { return secretsStateFixture(false) }
+	fx.api.saveSecretsFn = func(payload *contract.Value) *contract.Object {
+		return contract.ObjectOf("ok", false, "reasonCode", "invalid-payload",
+			"issues", contract.Array(withCode("room", "type")))
+	}
+	fx.add(1, "")
+	fx.hello(1, "ops", nil)
+
+	cases := []struct{ in, out string }{
+		{"theme.save", "theme.state"},
+		{"storage.save", "storage.state"},
+		{"secrets.set", "secrets.state"},
+	}
+	for _, tc := range cases {
+		if tc.in == "theme.save" {
+			fx.send(1, tc.in, contract.ObjectOf("theme", contract.ObjectOf("accent", "x")))
+		} else {
+			fx.send(1, tc.in, contract.NewObject())
+		}
+		frame := fx.senders[1].last(tc.out)
+		if frame == nil {
+			t.Fatalf("%s 没出回执（夹具没接上）", tc.out)
+		}
+		ack := frame.Get("payload").Obj
+		issues := ack.Get("issues")
+		if !issues.IsArray() || len(issues.Arr) != 1 {
+			t.Fatalf("%s 的 issues 形制变了：%s", tc.out, headForTest(contract.Encode(ack)))
+		}
+		if got := keysOf(issues.Arr[0].Obj); got != "path,message" {
+			t.Errorf("%s 的 issues[0] 被撑成 %s（窄口径只许 config.state 带 code）", tc.out, got)
+		}
+		if s := contract.Encode(ack); strings.Contains(s, `"code"`) ||
+			strings.Contains(s, "<占位越界值-乙>") {
+			t.Errorf("%s 带了 code 键或原文：%s", tc.out, headForTest(s))
+		}
+	}
 }
 
 func headForTest(s string) string {

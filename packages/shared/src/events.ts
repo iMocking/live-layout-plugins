@@ -203,8 +203,13 @@ export interface ConfigStatePayload {
   saved: string[];
   /** 逐条还原结果；`absent` = 盘上本来没有这一格，不谎报删了东西（DEC-92 §5） */
   unset: { path: string; status: "removed" | "absent" }[];
-  /** 上线只有 `path` / `message` 两枚键（api 侧多带的 `code` / `received` 不上线） */
-  issues: { path: string; message?: string }[];
+  /**
+   * 逐条失败说明。上线的键集自 DEC-118 起是 `path` / `message` / `code`（Go 侧 `configIssueObjects`
+   * 的白名单投影，键序即此三枚）：`code` 只在服务端给了非空码时才出现，没给就整个键缺席，界面不得补假码。
+   * api 侧多带的 `received` 仍不上线，且 `theme.state` / `storage.state` / `secrets.state` 的 `issues`
+   * 仍是两枚键（`path` / `message`）——只有这一条通道带 `code`。
+   */
+  issues: { path: string; message?: string; code?: string }[];
   /** 命中热改表、已顺手 `ApplyConfig` 生效的键路径 */
   applied: string[];
   /** 热改那一步走过「需要重连数据源」的分支：改了 `source.*` 一类要重连才用上新值 */
