@@ -27,7 +27,7 @@
     "lint:format": "prettier --check .",
     "lint:repo": "node scripts/lint.mjs",
     "format": "prettier --write .",
-    "test": "npm run build && npm run test:go && node --test \"packages/shared/test/*.test.mjs\" \"packages/stage/test/*.test.mjs\" \"apps/live/test/*.test.mjs\" \"apps/console/test/*.test.mjs\" \"test/*.test.mjs\"",
+    "test": "npm run typecheck && npm run build && npm run test:go && node --test \"packages/shared/test/*.test.mjs\" \"packages/stage/test/*.test.mjs\" \"apps/live/test/*.test.mjs\" \"apps/console/test/*.test.mjs\" \"test/*.test.mjs\"",
     "test:only": "node --test \"packages/shared/test/*.test.mjs\" \"packages/stage/test/*.test.mjs\" \"apps/live/test/*.test.mjs\" \"apps/console/test/*.test.mjs\" \"test/*.test.mjs\"",
     "test:go": "node scripts/build-go.mjs --test",
     "test:gateway-node": "npm run build:gateway-node && node --test \"apps/gateway/test/*.test.mjs\"",
