@@ -1,7 +1,7 @@
 # 控制台美术层重设计 · 「暗 · 操作台」单档样机（DEC-98 起草，待签核）
 
 样机：[docs/design/mockups/console-restyle.html](./mockups/console-restyle.html)（双击即开；现读 **3,967 行 / 206,235 字节 / sha256 前 12 位 `385b4b0e3be4`**）。
-截图：[docs/design/mockups/shots/](./mockups/shots/)（本轮取证件，见 §9）。
+截图：`docs/design/mockups/shots/`（本机取证件，按 `.gitignore` 不入库，克隆里没有）。
 本批**代码零落**：`apps/console/src/layouts/console.css`（现读 234 行，与 HEAD 无差异）与 `apps/console/src/legacy/ops/ops.css`（现读 506 行）本批一字未改；后者当前带别批未提交的 hunk（DEC-95 卡 A 凭据面，`git status` 现读 ` M`），所以本文件里所有 `ops.css:NNN` 都按**脏盘现读**行号取，与 `git show HEAD:` 的版本会差那一坨。
 签核后才动。编号取现盘最大值往后一枚：`DEC-97` / `REQ-61` / `AC-A-75` 是本轮实测最大值（全仓活扫，含未跟踪件，样机与本文件除外），本稿占 **DEC-98 / REQ-62 / AC-A-76**。
 `DEC-98` 目前只出现在样机、截图与本文件里，没和别人在飞的批次撞号。
@@ -199,7 +199,7 @@
 
 ## 9 · 截图交付（本轮取证件）
 
-目录 [docs/design/mockups/shots/](./mockups/shots/)，命名 = `p<页号>-<页 id>[<后缀>].png`，与 §6 的表一一对应。
+目录 `docs/design/mockups/shots/`（本机取证件，按 `.gitignore` 不入库，克隆里没有），命名 = `p<页号>-<页 id>[<后缀>].png`，与 §6 的表一一对应。
 
 | 组 | 件 | 像素（设备） | 口径 |
 | --- | --- | --- | --- |

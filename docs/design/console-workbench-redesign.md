@@ -1,7 +1,7 @@
 # 控制台全新界面设计 · 「直播工作台」v2 提案（待签核，未落码）
 
 样机：[docs/design/mockups/console-workbench.html](./mockups/console-workbench.html)（单文件，双击即开；`#overview` / `#editor` / `#rundown` / `#feed` / `#source` / `#storage` 可直达）
-截图：[docs/design/mockups/shots/](./mockups/shots/) 的 `w-overview.png` / `w-editor.png` / `w-rundown.png` / `w-feed.png` / `w-source.png` / `w-storage.png`（1440×900）
+截图：`docs/design/mockups/shots/`（本机取证件，按 `.gitignore` 不入库，克隆里没有）的 `w-overview.png` / `w-editor.png` / `w-rundown.png` / `w-feed.png` / `w-source.png` / `w-storage.png`（1440×900）
 代码零落：本批只交样机与本稿，`apps/console/**` 一字未改。
 
 ## 1 · 为什么重做，以及与 DEC-98 的关系

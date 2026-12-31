@@ -23,6 +23,11 @@ data/
 logs/
 *.log
 
+# 本机取证件与工作记忆（新克隆无此目录，docs 引用处已注明）
+.workbuddy-ai/
+docs/design/mockups/shots/
+重新设计后台界面方案.miora
+
 # 编辑器 / 系统
 .DS_Store
 Thumbs.db
