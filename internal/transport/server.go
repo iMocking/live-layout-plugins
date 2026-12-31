@@ -126,13 +126,16 @@ type Server struct {
 	bundle    *webfs.Bundle
 
 	mu sync.Mutex
-	// configWriteMu 串行化三条本机配置读改写路径（AppendFilterLine / SaveTheme / SaveStorage）：
+	// configWriteMu 串行化四条本机配置读改写路径（AppendFilterLine / SaveTheme / SaveStorage / SaveConfig）：
 	// 锁序是 configWriteMu 在外、mu 在内；持有 mu 时绝不获取 configWriteMu。
 	configWriteMu sync.Mutex
 	effective     *runtimecfg.Effective
 	filterMu      sync.Mutex // 只护 filter 一枚：名单判定在 hub 锁内跑，不得回头抢 s.mu（DEC-96 E0）
 	filter        runtimecfg.FilterLoad
 	configDoc     *contract.Object
+	// configRev 是参数配置的写次计数（DEC-92）：只随 config.save 成功递增，不落盘，
+	// 进 config.state 的 rev 位让界面把回执对到自己发起的那一次保存上。
+	configRev     int
 	themeState    *contract.Object
 	clients       map[int]*clientRec
 	order         []int
@@ -1090,6 +1093,12 @@ func (s *Server) StatusPayload() *contract.Object {
 			strconv.Itoa(doc.Rev) + "）"
 	}
 
+	// 本机覆盖的键路径集现读盘给出（DEC-92 S2）：判定只有 `configOverridePaths` 一处，
+	// config.state 的 overrides 走的是同一个函数，横幅与 lh-doctor 因此不会与回执各说一套。
+	// 这一段只外显**路径**（不含值、不含 secrets 段），落盘的取值仍只在 config.state 的表内成员上出现。
+	configView := contract.ObjectValue(runtimecfg.EffectiveView(effective))
+	configView.Obj.Set("overrides", configOverridesView(s.readConfigLayers().overrides))
+
 	return contract.ObjectOf(
 		"ok", true,
 		"ts", contract.Num(s.now()),
@@ -1130,7 +1139,9 @@ func (s *Server) StatusPayload() *contract.Object {
 			"terminatedStale", terminated,
 		),
 		"hub", contract.ObjectValue(stats),
-		"config", contract.ObjectValue(runtimecfg.EffectiveView(effective)),
+		// config 段仍是 runtimecfg.EffectiveView 的落盘读数（source / thresholds / audio / feed 四组），
+		// `overrides` 是 DEC-92 追加的**唯一新键**：本机被覆盖的键路径清单，只到路径不到值。
+		"config", configView,
 		"bootstrap", contract.ObjectValue(runtimecfg.RedactedStatus(s.bootstrap)),
 		"filter", contract.ObjectOf(
 			"exists", filter.Exists,

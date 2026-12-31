@@ -58,9 +58,12 @@ const (
 	OutcomeTheme        = "theme"
 	OutcomeStorage      = "storage"
 	OutcomeSecrets      = "secrets"
-	OutcomePin          = "pin"
-	OutcomeIgnored      = "ignored"
-	OutcomeMalformed    = "malformed"
+	// OutcomeConfigSave 与 OutcomeConfig（`config.apply` 的热改面）分列：同一帧种的两条腿，
+	// 一条只改运行期值、一条写本机覆盖盘，混在一个 kind 上会让验收脚本读不出走了哪条（DEC-92）。
+	OutcomeConfigSave = "config-save"
+	OutcomePin        = "pin"
+	OutcomeIgnored    = "ignored"
+	OutcomeMalformed  = "malformed"
 )
 
 // Outcome 是 HandleInbound 的判定结果（永不抛错，故无 error 返回）。
@@ -91,6 +94,8 @@ type Outcome struct {
 //   - SaveStorage(nil)  → storageRejected + noteError("storage-api-missing")
 //   - SecretsState(nil)   → 握手时静默跳过 secrets.state 帧
 //   - SaveSecrets(nil)    → secretsRejected + noteError("secrets-api-missing")
+//   - ConfigState(nil)    → 握手时静默跳过 config.state 帧
+//   - SaveConfig(nil)     → configSaveRejected + noteError("config-api-missing")
 //
 // 返回对象的键序不要求有序（hub 只读字段），但**要进广播/单播的值必须原样回传**：
 // 主题广播的 `theme` / `config`、清单单播的 `doc` 三块是逐键搬上线的。
@@ -120,6 +125,13 @@ type InboundAPI interface {
 	SecretsState() *contract.Object
 	// SaveSecrets 把房间号 / SESSDATA 写进本机 gitignored 覆盖文件的 secrets 段并就地重装载。
 	SaveSecrets(payload *contract.Value) *contract.Object
+	// ConfigState 现读盘给出参数配置的读数面（DEC-92）：`{rev, ok, saved, unset, issues, applied,
+	// restartSource, restartSections, overrides, seed, effective}`。`overrides` 只有键路径，
+	// `seed` / `effective` 只含契约 configFields 表内成员——被写的值不上线，界面自己按两表算差。
+	ConfigState() *contract.Object
+	// SaveConfig 把 `{set, unset}` 写进本机覆盖文件的**被点名键路径**（不热启停数据源）；
+	// 成功/失败都由 Hub 单播 `config.state` 回执。载荷原样透传（路径与值的形制判定在 api 侧）。
+	SaveConfig(payload *contract.Value) *contract.Object
 }
 
 // throughAPI 在**放开 Hub 锁**的前提下执行一次入站 api 调用（见文件头锁纪律）。
@@ -490,6 +502,70 @@ func (h *Hub) HandleInbound(clientID int, raw string, api InboundAPI) Outcome {
 		}
 		return Outcome{Kind: OutcomeSecrets, OK: false, ReasonCode: reasonCode}
 
+	/* ---------------- 参数配置写盘（DEC-92） ---------------- */
+
+	case "config.save":
+		payload := envelope.Get("payload")
+		// 来源门槛先于载荷校验；被拒时不发下行帧（与 storage / secrets 同口径）。
+		// 帧种沿用 `config`：DEC-92 不新增帧种，因此来源被拒计进与 config.apply 同一条
+		// configRejectedOrigin，不另开第三枚桶。
+		if !h.admitWriteOriginLocked(client, FrameConfig) {
+			return Outcome{Kind: OutcomeConfigSave, OK: false, ReasonCode: "origin"}
+		}
+		if api == nil {
+			h.counters.ConfigSaveRejected += 1
+			h.noteErrorLocked("config-api-missing", apiMissing("saveConfig", "参数配置写盘通道"))
+			h.log.Warn("config", "参数配置保存被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeConfigSave, OK: false, ReasonCode: "api-missing"}
+		}
+		var result *contract.Object
+		h.throughAPI(func() { result = api.SaveConfig(payload) })
+		if result == nil {
+			h.counters.ConfigSaveRejected += 1
+			h.noteErrorLocked("config-api-missing", apiMissing("saveConfig", "参数配置写盘通道"))
+			h.log.Warn("config", "参数配置保存被忽略：写盘通道未接线", logFields("clientId", clientID))
+			return Outcome{Kind: OutcomeConfigSave, OK: false, ReasonCode: "api-missing"}
+		}
+		state := result.Get("state").ObjOrNil()
+		if result.Get("ok").IsBool() && result.Get("ok").Bool && state != nil {
+			h.counters.ConfigSaveSaved += 1
+			// 日志只念路径与档位（saved / unset / applied / restartSections 都是键路径，
+			// seed / effective 里才是值，且它们只来自契约表内成员的在盘读数，不进这一行）
+			h.log.Info("config", "参数配置已写入本机覆盖", logFields(
+				"clientId", clientID,
+				"rev", state.Get("rev"),
+				"saved", joinLabelPaths(state.Get("saved")),
+				"unset", joinLabelPaths(state.Get("unset")),
+				"applied", joinLabelPaths(state.Get("applied")),
+				"restartSections", joinLabelPaths(state.Get("restartSections")),
+				"restartSource", state.Get("restartSource"),
+			))
+			ack := configPayloadFrom(state, "", nil)
+			h.counters.ConfigSaveStatesSent += 1
+			h.sendDirectLocked(client, "config.state", ack, client.Seq()+1)
+			return Outcome{Kind: OutcomeConfigSave, OK: true}
+		}
+		h.counters.ConfigSaveRejected += 1
+		issues := result.Get("issues")
+		reasonCode := result.Get("reasonCode").StringOr("")
+		fields := joinIssuePaths(issues)
+		noteDetail := fields
+		if noteDetail == "" {
+			noteDetail = reasonCode
+		}
+		h.noteErrorLocked("config-save-"+reasonCode, noteDetail)
+		h.log.Warn("config", "参数配置保存被拒绝", logFields(
+			"clientId", clientID, "reasonCode", reasonCode, "fields", fields))
+		// 来源已过门槛：被拒也单播回当前读数 + 原因码 + 字段路径，界面据此把红字落在对应行上。
+		var current *contract.Object
+		h.throughAPI(func() { current = api.ConfigState() })
+		if current != nil {
+			ack := configPayloadFrom(current, reasonCode, issues)
+			h.counters.ConfigSaveStatesSent += 1
+			h.sendDirectLocked(client, "config.state", ack, client.Seq()+1)
+		}
+		return Outcome{Kind: OutcomeConfigSave, OK: false, ReasonCode: reasonCode}
+
 	case "action.pin":
 		refID := ""
 		if v := envelope.Get("payload").Get("refId"); isPresent(v) && !v.IsNull() {
@@ -636,6 +712,67 @@ func secretsPayloadFrom(state *contract.Object, reasonCode string, issues *contr
 	return payload
 }
 
+// configPayloadFrom 把 api 的参数配置读数搬成 `config.state` 载荷。键序 = DEC-92 §4 的声明序，
+// 且**先取白名单**（与 secretsPayloadFrom 同一条纪律）：api 侧若误把凭据或别的段整个搬进 state，
+// 不在名单上的键也上不了线。`unset` 的每一项只留 `{path, status}`——还原清单形制里没有值的位置。
+func configPayloadFrom(state *contract.Object, reasonCode string, issues *contract.Value) *contract.Object {
+	payload := contract.NewObject()
+	if state != nil {
+		payload.SetIf("rev", state.Get("rev"))
+		payload.SetIf("ok", state.Get("ok"))
+		payload.SetIf("saved", state.Get("saved"))
+		unsetItems := []*contract.Value{}
+		if v := state.Get("unset"); v != nil && v.IsArray() {
+			for _, item := range v.Arr {
+				unsetItems = append(unsetItems, contract.ObjectValue(contract.ObjectOf(
+					"path", contract.JsString(item.Get("path")),
+					"status", contract.JsString(item.Get("status")),
+				)))
+			}
+		}
+		payload.Set("unset", contract.Array(unsetItems...))
+		if v := state.Get("issues"); v != nil && v.IsArray() {
+			payload.Set("issues", issueObjects(v))
+		} else {
+			payload.Set("issues", issueObjects(contract.Missing()))
+		}
+		payload.SetIf("applied", state.Get("applied"))
+		payload.SetIf("restartSource", state.Get("restartSource"))
+		payload.SetIf("restartSections", state.Get("restartSections"))
+		payload.SetIf("overrides", state.Get("overrides"))
+		payload.SetIf("seed", state.Get("seed"))
+		payload.SetIf("effective", state.Get("effective"))
+	}
+	if reasonCode != "" {
+		// 带着原因码的回执里 `ok` 必为 false：那帧 `config.state` 是「这帧没成」的失败回执，
+		// 不能因为它是刚重读的当前读数就把 ok 报成真（DEC-92 §4：校验不过 → 不落盘 + 回执带 issues）。
+		// Set 对已存在的键保位，键序仍是 §4 的声明序。
+		payload.Set("ok", contract.Bool(false))
+		payload.Set("reasonCode", contract.Str(reasonCode))
+	}
+	if issues != nil && issues.IsArray() {
+		payload.Set("issues", issueObjects(issues))
+	}
+	return payload
+}
+
+// joinLabelPaths 把「一串键路径」压成日志串：元素既可是字符串（saved / applied / restartSections），
+// 也可是带 `path` 的对象（unset）。只念路径，值不进日志（REQ-34）。
+func joinLabelPaths(arr *contract.Value) string {
+	if arr == nil || !arr.IsArray() {
+		return ""
+	}
+	parts := make([]string, 0, len(arr.Arr))
+	for _, item := range arr.Arr {
+		if item.IsString() {
+			parts = append(parts, item.Str)
+			continue
+		}
+		parts = append(parts, contract.JsString(item.Get("path")))
+	}
+	return joinComma(parts)
+}
+
 // pushRundownStateLocked 单播一条 `rundown.state`（DEC-51 第 2 项的硬边界）：走 SendDirect
 // 因此**不进环形缓冲**，于是既不会推给别的连接，也不会被后来接入的 overlay 连接从快照里翻出来。
 // seq 取 `client.seq + 1`，与握手补发的快照同一条「连接内单调递增」口径。
@@ -755,6 +892,19 @@ func (h *Hub) applyHelloLocked(client *Client, envelope *contract.Object, api In
 			payload := secretsPayloadFrom(current, "", nil)
 			h.counters.SecretsStatesSent += 1
 			h.sendDirectLocked(client, "secrets.state", payload, client.Seq()+1)
+		}
+	}
+
+	// 参数配置读数：ops/editor 握手后各补一条 config.state（DEC-92）。按 storage.state 的既有
+	// 处理照搬——未接线时静默跳过（握手已成功，不顶掉 lastError），SendDirect + seq 紧接前一条，
+	// 载荷逐键白名单投影，因此观众可见层连接拿不到这一帧，且 seed / effective 只到契约表内成员。
+	if (view == "ops" || view == "editor") && api != nil {
+		var current *contract.Object
+		h.throughAPI(func() { current = api.ConfigState() })
+		if current != nil {
+			payload := configPayloadFrom(current, "", nil)
+			h.counters.ConfigSaveStatesSent += 1
+			h.sendDirectLocked(client, "config.state", payload, client.Seq()+1)
 		}
 	}
 

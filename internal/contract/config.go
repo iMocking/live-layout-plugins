@@ -254,6 +254,16 @@ func FieldByName(name string) *ConfigField {
 	return nil
 }
 
+// ConfigRootNames 列出配置根的顶层段名（声明序，即契约件 configFields.rootOrder 的那十枚）。
+// 写面的首段合法性吃它，不在调用方另抄一份名单。
+func ConfigRootNames() []string {
+	out := make([]string, 0, len(OverlayConfigFields))
+	for _, nf := range OverlayConfigFields {
+		out = append(out, nf.Name)
+	}
+	return out
+}
+
 func isDocKey(key string) bool { return ContainsAny(DocKeys, key) }
 
 // Validation 是校验结果（ok / issues / value）。

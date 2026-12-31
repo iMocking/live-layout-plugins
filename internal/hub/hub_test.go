@@ -1190,10 +1190,11 @@ func TestStatusProjectionsKeyOrder(t *testing.T) {
 		"themeSaved,themeRejected,themeRejectedOrigin,themeStatesSent,"+
 		"storageSaved,storageRejected,storageRejectedOrigin,storageStatesSent,"+
 		"secretsSaved,secretsRejected,secretsRejectedOrigin,secretsStatesSent,"+
+		"configSaveSaved,configSaveRejected,configSaveStatesSent,"+
 		"overlaySuppressed,"+
 		"pinsApplied,pinsUnknownRef,heartbeatsSent,statusMessages")
-	if fx.hub.CountersView().Len() != 41 {
-		t.Fatalf("counters 键数 = %d, want 41", fx.hub.CountersView().Len())
+	if fx.hub.CountersView().Len() != 44 {
+		t.Fatalf("counters 键数 = %d, want 44", fx.hub.CountersView().Len())
 	}
 	events := fx.hub.CountersView().Get("eventsByType").Obj
 	wantKeys(t, events, "chat.cmd,link.status")

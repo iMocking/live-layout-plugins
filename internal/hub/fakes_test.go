@@ -174,6 +174,8 @@ type fakeAPI struct {
 	saveStorageFn  func(payload *contract.Value) *contract.Object
 	secretsStateFn func() *contract.Object
 	saveSecretsFn  func(payload *contract.Value) *contract.Object
+	configStateFn  func() *contract.Object
+	saveConfigFn   func(payload *contract.Value) *contract.Object
 
 	// 锁纪律靶：现盘 api.applyConfig 会经 restartSource 回头调 hub，
 	// Go 侧若持锁调用 api 就是自锁死，这条回调把那个形状钉住。
@@ -283,6 +285,41 @@ func (f *fakeAPI) SaveSecrets(payload *contract.Value) *contract.Object {
 		return f.saveSecretsFn(payload)
 	}
 	return contract.ObjectOf("ok", true, "state", secretsStateFixture(false))
+}
+
+// ConfigState 默认 nil：握手不补 config.state，seq 断言才干净（与 StorageState 同口径）。
+func (f *fakeAPI) ConfigState() *contract.Object {
+	f.bump("configState")
+	if f.configStateFn == nil {
+		return nil
+	}
+	return f.configStateFn()
+}
+
+func (f *fakeAPI) SaveConfig(payload *contract.Value) *contract.Object {
+	f.bump("saveConfig")
+	if f.saveConfigFn != nil {
+		return f.saveConfigFn(payload)
+	}
+	return contract.ObjectOf("ok", true, "state", configStateFixture(1, "audio.volume"))
+}
+
+// configStateFixture 复刻 transport.configState 的十一键（键序 = DEC-92 §4 的声明序）。
+// seed / effective 用**点分路径为键**的扁平形制，界面按 overrides 逐条取，值只到契约表内成员。
+func configStateFixture(rev int, path string) *contract.Object {
+	return contract.ObjectOf(
+		"rev", rev,
+		"ok", true,
+		"saved", contract.Array(contract.Str(path)),
+		"unset", contract.Array(contract.ObjectValue(contract.ObjectOf("path", path, "status", "removed"))),
+		"issues", contract.Array(),
+		"applied", contract.Array(contract.Str(path)),
+		"restartSource", false,
+		"restartSections", contract.Array(),
+		"overrides", contract.Array(contract.Str(path)),
+		"seed", contract.ObjectOf(path, 0.6),
+		"effective", contract.ObjectOf(path, 0.8),
+	)
 }
 
 /* ---------------- 形状夹具 ---------------- */

@@ -11,8 +11,8 @@ package hub
 
 import "github.com/iMocking/live-layout-plugins/internal/contract"
 
-// Counters 对应 HubCounters（共 41 项；DEC-88 增 storage 四条腿、DEC-95 增 secrets 四条腿、
-// DEC-96 增名单扣下一项）。
+// Counters 对应 HubCounters（共 44 项；DEC-88 增 storage 四条腿、DEC-95 增 secrets 四条腿、
+// DEC-96 增名单扣下一项、DEC-92 增参数配置三条腿）。
 // 字段声明顺序 = TS 对象字面量顺序 = `/status` 的键序。
 type Counters struct {
 	ReceivedFromSource   int
@@ -60,6 +60,13 @@ type Counters struct {
 	SecretsRejected       int
 	SecretsRejectedOrigin int
 	SecretsStatesSent     int
+	// 参数配置写盘（DEC-92）：SaveConfig 成功/被拒各一条，ConfigSaveStatesSent 含单播回执与握手补发。
+	// 来源被拒另计 `configRejectedOrigin`——`config.save` 与 `config.apply` 同属 `config` 帧种
+	// （DEC-92 明写不新增帧种），因此共用同一条写权限计数，不再分列第三枚 origin 桶。
+	// 计数里只有帧数，被写的键值一律不上（REQ-34）。
+	ConfigSaveSaved      int
+	ConfigSaveRejected   int
+	ConfigSaveStatesSent int
 	// OverlaySuppressed 数「命中不上屏名单、因此没投给观众可见层连接」的事件条数（REQ-17 的
 	// 强制点外显，DEC-96 §10.2 E0）。本机层可见面不受影响，因此这个数只可能来自上屏那一条路。
 	OverlaySuppressed int
@@ -74,7 +81,7 @@ func ZeroCounters() *Counters {
 	return &Counters{EventsByType: contract.NewObject()}
 }
 
-// View 产出有序 counters 对象（键序 = 上面 41 项的声明序）。
+// View 产出有序 counters 对象（键序 = 上面 44 项的声明序）。
 func (c *Counters) View() *contract.Object {
 	if c == nil {
 		c = ZeroCounters()
@@ -121,6 +128,10 @@ func (c *Counters) View() *contract.Object {
 		"secretsRejected", c.SecretsRejected,
 		"secretsRejectedOrigin", c.SecretsRejectedOrigin,
 		"secretsStatesSent", c.SecretsStatesSent,
+		// 参数配置的三条腿（DEC-92）：键序与上面的声明序同源，插在 secrets 之后、overlaySuppressed 之前。
+		"configSaveSaved", c.ConfigSaveSaved,
+		"configSaveRejected", c.ConfigSaveRejected,
+		"configSaveStatesSent", c.ConfigSaveStatesSent,
 		"overlaySuppressed", c.OverlaySuppressed,
 		"pinsApplied", c.PinsApplied,
 		"pinsUnknownRef", c.PinsUnknownRef,
