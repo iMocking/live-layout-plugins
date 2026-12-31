@@ -1,9 +1,13 @@
 /**
- * T-0.3 envelope 与归一化事件契约（REQ-9 / REQ-19 / REQ-24 / REQ-35 / DEC-18 / DEC-25）
+ * T-0.3 envelope 与归一化事件契约（REQ-9 / REQ-19 / REQ-24 / REQ-35 / DEC-18 / DEC-25 / DEC-117）
  *
  * 覆盖 docs/03 T-0.3 的三条验收用例：
  * 「未知 type 被忽略」「v 高于支持值被忽略」「缺 uid 的 Actor 可解析」；
  * 外加白名单可枚举、看过/在线/粉丝数标注为仅非官方且默认关闭。
+ *
+ * DEC-117 起本文件另锁一格用户可见缺陷：`config.save` / `config.state` 必须在型集内，且
+ * `classifyEnvelope` 必须真的放行 `config.state` 回执（改前它被判 `unknown-type` 静默忽略，
+ * 于是参数配置页点了保存永远不给结果）。那条臂是**正反配对**的，不是恒真的绿断言。
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -61,7 +65,11 @@ const DOC_NORMALIZED_TYPES = [
   "pin.ask",
 ];
 
-/** docs/02 §3.1 的控制类消息表（DEC-51 定稿新增末三型；DEC-61 主题新增末两型；本清单按代码面同步） */
+/**
+ * docs/02 §3.1 的控制类消息表（DEC-51 定稿新增末三型；DEC-61 主题新增末两型；DEC-88 落库两型；
+ * DEC-95 凭据两型；DEC-92 参数配置两型（docs 表在 `42572d3` 就补齐了这两行，本清单按代码面同步到
+ * 17 枚，DEC-117）；本清单按代码面同步）
+ */
 const DOC_CONTROL_TYPES = [
   "session.hello",
   "session.snapshot",
@@ -78,6 +86,8 @@ const DOC_CONTROL_TYPES = [
   "storage.state",
   "secrets.set",
   "secrets.state",
+  "config.save",
+  "config.state",
 ];
 
 function envelope(over = {}) {
@@ -107,6 +117,52 @@ test("Normalized 联合类型逐字对齐 docs/02 §3.2", () => {
   for (const t of ["session.hello", "session.snapshot", "session.end"]) {
     assert.ok(isKnownWireType(t), `${t} 必须在契约里（session.*）`);
   }
+  // DEC-92 的参数配置两枚（DEC-117 收进型集）：漏一枚就回到「config.state 回执被静默忽略」那个缺陷
+  for (const t of ["config.save", "config.state"]) {
+    assert.ok(isKnownWireType(t), `${t} 必须在线上型全集内（DEC-117）`);
+  }
+  // 分母锁：控制 17 = 事件 11 + 控制 17 合成线上全集 28，与 Go 的 internal/contract/events.go
+  // （ControlTypes / WireTypes）同读数。分母动了而 docs/02 §3.1 的计数句与契约件没跟着动 = 红。
+  assert.equal(CONTROL_TYPES.length, 17, "控制类分母变了：docs/02 §3.1 的计数句要同批翻正");
+  assert.equal(WIRE_TYPES.length, 28, "线上型全集分母变了：docs/02 §3.1 的计数句要同批翻正");
+  assert.equal(
+    WIRE_TYPES.length,
+    EVENT_TYPES.length + CONTROL_TYPES.length,
+    "WIRE_TYPES 不是「事件 + 控制」两表的并集",
+  );
+});
+
+/**
+ * DEC-117 的正反配对臂（这条是「用户可见缺陷真的被修掉」的唯一直接证）：
+ *  - 正向：网关单播的 `config.state` 回执必须被 `classifyEnvelope` 放行；
+ *  - 对照：同形制但不在型集里的帧种仍按 `unknown-type` 拒 —— 于是上面那条绿不是「改成全放行」换来的，
+ *    把型集里那一枚删掉，正向这条立刻以 `accepted:false / unknown-type` 的形式红（隔离副本实测）。
+ */
+test("config.state 回执被浏览器侧放行（DEC-117：不再按未知 type 静默丢弃）", () => {
+  const ack = classifyEnvelope({
+    v: 1,
+    seq: 1,
+    ts: 1,
+    source: "gateway",
+    type: "config.state",
+    payload: {},
+  });
+  assert.equal(
+    ack.accepted,
+    true,
+    "config.state 必须放行：判 unknown-type 就是 DEC-117 修掉的缺陷",
+  );
+  // 对照位：形制完全相同、只差帧种不在型集里 ⇒ 仍必须拒，且拒因还是 unknown-type
+  const control = classifyEnvelope({
+    v: 1,
+    seq: 1,
+    ts: 1,
+    source: "gateway",
+    type: "config.state-not-a-wire-type",
+    payload: {},
+  });
+  assert.equal(control.accepted, false);
+  assert.equal(control.reason, "unknown-type");
 });
 
 test("验收用例一：未知 type 被忽略且不抛错", () => {

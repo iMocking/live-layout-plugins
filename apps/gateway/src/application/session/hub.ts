@@ -317,18 +317,22 @@ export type InboundOutcome =
   /**
    * DEC-92 的 `config.save` 在本载体上的**具名拒绝**（不是静默丢弃）。
    *
-   * 这两枚帧种只落在发行形态的 Go 网关：本载体的型集（`packages/shared` 的 `CONTROL_TYPES`）没有
-   * `config.save` / `config.state`，让它继续往下走只会被 `classifyEnvelope` 归成「未知 type」静默忽略，
-   * 于是「有人按了保存、既不写盘也没任何回声」这件事在状态端点上完全看不见。所以在分类型之前点名拒掉，
-   * 并给出与界面层同一枚原因码（`apps/console/src/legacy/ops/config.ts` 的 `carrier-unsupported`）。
+   * 理由是**能力缺口**，不是型集：`packages/shared` 的 `CONTROL_TYPES` 自 DEC-117 起已经收下
+   * `config.save` / `config.state` 两枚帧种（浏览器侧要靠它放行 Go 网关的写盘回执），`classifyEnvelope`
+   * 如今会放行它们；本载体缺的是那条**写盘通道**——`InboundApi` 只有 `applyConfig / saveStorage /
+   * saveSecrets / saveTheme / saveRundown` 五条写面，没有 Go 侧 `internal/transport/config_save.go`
+   * 那条点分路径写 `config/config.local.yaml` 的通道。放它继续往下走，会得到「类型认得、无人执行」
+   * 这一格：既不写盘也没有下行回执，「有人按了保存」这件事在状态端点上完全看不见。所以在分类型之前
+   * 点名拒掉，并给出与界面层同一枚原因码（`apps/console/src/legacy/ops/config.ts` 的 `carrier-unsupported`）。
    */
   | { kind: "config-save"; ok: false; reasonCode: "carrier-unsupported" }
   | { kind: "ignored"; reason: string }
   | { kind: "malformed"; reason: string };
 
 /**
- * `config.save` 的探测（只看 `type`，不碰载荷）：本载体没有这枚帧种，需要在 `classifyEnvelope`
- * 之前认出来，否则它会以「未知 type」的身份被静默忽略（REQ-24 的静默容错在这里正好是反效果）。
+ * `config.save` 的探测（只看 `type`，不碰载荷）：本载体没有这条写盘通道，需要在 `classifyEnvelope`
+ * 之前认出来。型集自 DEC-117 收了这枚帧种之后，它过得了闸门却落到没有分支接的写面上——REQ-24 的
+ * 静默容错在这里正好是反效果，所以要留下一枚具名拒绝。
  */
 function isConfigSaveFrame(value: unknown): boolean {
   return (
@@ -664,7 +668,7 @@ export class Hub {
     if (isConfigSaveFrame(parsed)) {
       this.noteError(
         "config-save-unsupported",
-        "本载体（apps/gateway/src 的 Node 并行开发载体）没有 config.save / config.state 两枚帧种：不写盘、不回执，要用发行形态的 Go 网关",
+        "本载体（apps/gateway/src 的 Node 并行开发载体）没有 config.save 这条写盘通道（InboundApi 未接 saveConfig / configState）：不写盘、不回执，要用发行形态的 Go 网关",
       );
       this.log.warn(
         "config",

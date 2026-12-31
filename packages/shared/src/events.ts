@@ -7,7 +7,10 @@
  * 两者共同构成线上消息全集 `WireMessage`。`rundown.*` 与 `filter.append` 是 DEC-51 新增的
  * 三型（当日计划的本机持久化与名单追加），同样属控制类而不属事件；`theme.*` 是 DEC-64 两型；
  * `storage.*` 是 DEC-88 两型（console 落库开关，只写配置、重启生效）；`secrets.*` 是 DEC-95
- * 卡 A 两型（本机凭据写盘 + 三态脱敏回执）。
+ * 卡 A 两型（本机凭据写盘 + 三态脱敏回执）；`config.save` / `config.state` 是 DEC-92 两型
+ * （点分路径写本机覆盖 + 单播回执）。型集与 Go 的 `internal/contract/events.go` → `ControlTypes`
+ * **逐字同序**（现读两侧各 17 枚 / `WireTypes` 28 枚）：这枚顺序是跨语言对账的一部分，
+ * 不是风格；DEC-115 那批只动 Go 侧时两侧差过两枚，浏览器按「未知 type 静默忽略」把回执丢掉了。
  */
 import { isSourceKind, type LinkStatus, type SourceKind, type ViewKind } from "./common.js";
 import { isMetricKey, type MetricMap, type MetricValue } from "./metrics.js";
@@ -168,6 +171,56 @@ export interface SecretsStatePayload {
   issues?: { path: string; message?: string }[];
 }
 
+/**
+ * 上行 `config.save` 的载荷：把**点分路径**的取值写进本机覆盖 `config/config.local.yaml`（DEC-92 §4）。
+ *
+ * 两键可同帧 = 一次「保存并还原」，且网关按「一帧一次原子写」处理，不存在部分落盘。值刻意留成
+ * `unknown`：路径与值的合法性都在网关侧按契约 `configFields` 逐段判（首段 `secrets`、D 档 `const`、
+ * E 档无消费者三类整条硬拒），TS 侧不再抄第二份字段表、也不建第二套校验。
+ */
+export interface ConfigSavePayload {
+  set?: Record<string, unknown>;
+  unset?: string[];
+}
+
+/**
+ * 下行 `config.state` 的载荷：`config.save` 的回执 + ops / editor 握手补发（DEC-92 §4 / DEC-115）。
+ *
+ * **成员声明序 = 线上键序**：Go 的 `internal/transport/config_save.go` → `configState` 与
+ * `internal/hub/inbound.go` → `configPayloadFrom` 按同一序拼帧，改动这里要同批改 Go 侧（跨语言对齐，
+ * 不是风格问题）。两处形制要点来自读码而不是设计稿：
+ *  - `seed` / `effective` 是**以点分路径为键的平铺映射**（Go 的 `Object.Set("a.b", v)` 不拆段），
+ *    且只含被本机覆盖、且在契约 `configFields` 表内的键；
+ *  - `unset` 的每一项只有 `{path, status}`，形制里没有值的位置；
+ *  - 带 `reasonCode` 的回执里 `ok` 恒为 `false`（那帧虽是刚重读的当前读数，也不把「这帧没成」洗白）；
+ *  - `secrets` 段不进 `overrides` / `seed` / `effective` 任何一张投影（REQ-34）。
+ */
+export interface ConfigStatePayload {
+  /** 配置修订号：写盘成功才 +1；握手补发读的是当前值 */
+  rev: number;
+  ok: boolean;
+  /** 这一帧真正写进本机覆盖的键路径（点分，文档序） */
+  saved: string[];
+  /** 逐条还原结果；`absent` = 盘上本来没有这一格，不谎报删了东西（DEC-92 §5） */
+  unset: { path: string; status: "removed" | "absent" }[];
+  /** 上线只有 `path` / `message` 两枚键（api 侧多带的 `code` / `received` 不上线） */
+  issues: { path: string; message?: string }[];
+  /** 命中热改表、已顺手 `ApplyConfig` 生效的键路径 */
+  applied: string[];
+  /** 热改那一步走过「需要重连数据源」的分支：改了 `source.*` 一类要重连才用上新值 */
+  restartSource: boolean;
+  /** 需要重启网关才生效的段名（首段、去重）——界面「N 项需重启」条幅的读数源 */
+  restartSections: string[];
+  /** 被本机覆盖的键路径全集（点分，文档序；与 `/status.config.overrides` 同源，不抄第二份判定） */
+  overrides: string[];
+  /** 逐键「还原到模板值后回落什么值」 */
+  seed: Record<string, unknown>;
+  /** 盘上合并后的落盘值 */
+  effective: Record<string, unknown>;
+  /** 仅在本次 config.save 被拒时出现，且此时 `ok` 必为 false */
+  reasonCode?: string;
+}
+
 /** 控制类消息（docs/02 §3.1 表格） */
 export type ControlMessage =
   | { t: "session.hello"; view: ViewKind; v: number }
@@ -207,7 +260,21 @@ export type ControlMessage =
   /** 网关 → 发起 secrets.set / 握手过的 ops 连接：三态脱敏回执，永不含原文 */
   | ({
       t: "secrets.state";
-    } & SecretsStatePayload);
+    } & SecretsStatePayload)
+  /**
+   * ops → 网关：把**点分路径**的取值写进本机 gitignored 覆盖文件（DEC-92 S1；载荷两键可同帧，
+   * 一帧一次原子写）。与 `config.apply` 共用 `config` 帧种与同一条帧级来源门槛，不新增帧种。
+   */
+  | ({
+      t: "config.save";
+    } & ConfigSavePayload)
+  /**
+   * 网关 → **发起这条保存的**连接（单播、不广播、不进环形缓冲）：写盘回执与握手补发共用同一次
+   * 计算，故「握手看到的」与「保存后看到的」不会各算一遍（DEC-92 §4 / DEC-115）
+   */
+  | ({
+      t: "config.state";
+    } & ConfigStatePayload);
 
 export const CONTROL_TYPES = [
   "session.hello",
@@ -225,6 +292,11 @@ export const CONTROL_TYPES = [
   "storage.state",
   "secrets.set",
   "secrets.state",
+  // 末两枚 = DEC-92 的参数配置写盘通道，**声明序照 Go 的 `internal/contract/events.go` →
+  // `ControlTypes`**（DEC-117 把这两枚收进型集：此前浏览器侧 `classifyEnvelope` 按「未知 type 静默
+  // 忽略」丢掉 `config.state` 回执，于是「点了保存、页面永远不给结果」）。
+  "config.save",
+  "config.state",
 ] as const;
 
 export type ControlType = (typeof CONTROL_TYPES)[number];

@@ -12,7 +12,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ENVELOPE_VERSION, toEnvelope } from "@soforge/live-layout-shared/server";
+import { CONTROL_TYPES, ENVELOPE_VERSION, toEnvelope } from "@soforge/live-layout-shared/server";
 import {
   CONFIG_WRITE_ORIGINS,
   Hub,
@@ -241,9 +241,10 @@ test("入站的高版本与未知 type 都只是计数，连接保留（同一�
 /**
  * DEC-92 的 `config.save` 在本载体上的形制（界面层据此把「保存」解释成载体不支持）。
  *
- * 这一条要钉住的是**拒绝的形制**而不是判定分支：本载体的型集里没有 `config.save` / `config.state`
- * 两枚帧种（补齐那一批要同改型集 / 契约件 / 计数分母），所以这里最坏的写法是让它落到上面那条
- * 「未知 type → 静默忽略」的路径上——按了保存的人既等不到回执也看不见拒绝，状态端点上一片干净。
+ * 这一条要钉住的是**拒绝的形制**而不是判定分支，且拒绝的理由是**能力缺口**：本载体的 `InboundApi`
+ * 没有 `saveConfig` / `configState` 这条写盘通道（Go 侧那条在 `internal/transport/config_save.go`）。
+ * 下面那条断言同时钉住「型集自 DEC-117 起已经收了这两枚」——所以最坏的写法不再是「落到未知 type 被
+ * 静默忽略」，而是放行之后落到没有分支接的写面：按了保存的人照样等不到回执，只是连一枚拒绝码都没有。
  * 于是断言分四块：① 返回值给出与界面层同一枚原因码；② 一点写盘都没发生、也没伪造下行回执；
  * ③ 诊断面留得下（`lastError` 的码可查）且**没有**冒充 `inboundUnknownType`；④ 拒绝只针对这一枚
  * 帧种，本载体真正在的那条写通道（`config.apply`）照旧可用、连接照旧不断。
@@ -253,6 +254,15 @@ test("config.save 在本载体上是具名拒绝：不写盘、不伪造回执�
   const spy = apiSpy();
   const { calls } = spy;
   const client = add(1, "ops");
+
+  // 拒绝的成因是「本载体没这条写盘通道」，不是「型集里缺这枚帧种」：后者自 DEC-117 起已经不成立
+  assert.equal(
+    CONTROL_TYPES.includes("config.save"),
+    true,
+    "型集没收 config.save：本条的成因描述过期了",
+  );
+  assert.equal(CONTROL_TYPES.includes("config.state"), true, "型集没收 config.state：同上");
+  assert.equal(spy.api.saveConfig, undefined, "写盘通道已接线：本条的具名拒绝该整格改写");
 
   const outcome = await hub.handleInbound(
     client.id,

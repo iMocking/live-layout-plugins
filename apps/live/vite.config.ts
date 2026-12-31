@@ -48,10 +48,19 @@ function injectGatewayEndpoint(): Plugin {
  * 观众可见层不消费落库 / 凭据控制帧：`storage.save` 只由 ops/editor 发出，`storage.state` 只单播给
  * 发过 hello 的 ops/editor 连接（DEC-88）；`secrets.set` 只由 ops 发出，`secrets.state` 只回给发起方
  * 与握手过的 ops 连接且永不含原文（DEC-95 卡 A）。overlay 连接这四型一概收不到。共享的
- * `CONTROL_TYPES` 为线协议加入它们后会被 `classifyEnvelope` 带进 live 自有面：编译产物里这四枚
- * 字面量连逗号共 73 字节（minify 只吃掉换行与缩进，字面量本身原样进 bundle，57 字节），
- * 越过 DEC-83 的播出面字节基线（自有面上限 40,960，现读余量 292 字节）；这里在 live 构建时
- * 把两组帧名从共享编译产物的事件表里剔掉。
+ * `CONTROL_TYPES` 为线协议加入它们后会被 `classifyEnvelope` 带进 live 自有面（minify 只吃掉换行与
+ * 缩进，字面量本身原样进 bundle）：DEC-88 / DEC-95 落这四枚时实测连逗号 73 字节，那时自有面上限还是
+ * 40,960、余量 292 字节，于是这里在 live 构建时把两组帧名从共享编译产物的事件表里剔掉。
+ *
+ * **同一个条件句在 DEC-92 那两枚上已经发生了**（DEC-117 把 `config.save` / `config.state` 收进型集，
+ * 目的就是让浏览器放行 Go 网关的写盘回执），现读而非推测：live 自有面 `index-*.js` 31,325 → 31,354
+ * 字节（+29 = 字面 `"config.save","config.state"` 连两枚逗号），共享 chunk `geometry-*.js` 9,983 字节
+ * 不变，自有面合计 41,308 → 41,337。上限自 DEC-103 起是 49,152（`test/bundle-purity.test.mjs` 的
+ * `ON_AIR_LIMIT`，40,960 是它之前的数，别再用），单批涨幅臂是 `ON_AIR_BASELINE 41,099 + ON_AIR_GROWTH
+ * 4,096` ⇒ 这 29 字节不必进剔除名单：下面两组 needle 守的是它们各自那一批的基线，多剔一组只多一处与
+ * `packages/shared/dist` 排版形制的硬耦合，而 overlay 连接本来就收不到这两型（Go 侧按 ops / editor
+ * 视图档补发、保存回执只单播发起方），剔与不剔都不改变上屏行为。
+ *
  * 每一组 needle 都是**必需**的：找不到预期字面就报错，避免共享产物形制变化后静默把某一组带回 live 产物。
  */
 function excludeOpsOnlyControlFrames(): Plugin {

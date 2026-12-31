@@ -344,7 +344,9 @@
       "storage.save",
       "storage.state",
       "secrets.set",
-      "secrets.state"
+      "secrets.state",
+      "config.save",
+      "config.state"
     ]
   },
   "events": {
@@ -376,7 +378,9 @@
       "storage.save",
       "storage.state",
       "secrets.set",
-      "secrets.state"
+      "secrets.state",
+      "config.save",
+      "config.state"
     ],
     "wireTypes": [
       "event.guard",
@@ -404,7 +408,9 @@
       "storage.save",
       "storage.state",
       "secrets.set",
-      "secrets.state"
+      "secrets.state",
+      "config.save",
+      "config.state"
     ],
     "overlayEventTypes": [
       "event.guard",
