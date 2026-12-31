@@ -151,6 +151,16 @@ export interface SecretsView {
 }
 
 /**
+ * `config.state` 的一条字段级问题。`path` / `message` 必有；`code` 是**帧面**逐条给的服务端拒收码
+ * （DEC-118 起由 `configIssueObjects` 投影），没有码值时整个键缺席——见 `configIssuesFrom`。
+ */
+export interface ConfigIssue {
+  path: string;
+  message: string;
+  code?: string;
+}
+
+/**
  * 最近一次 `config.state` 的读数（DEC-92 S3）。
  *
  * 键集与顺序照 Go 的 `internal/hub/inbound.go` → `configPayloadFrom`：
@@ -170,8 +180,8 @@ export interface ConfigStateView {
   /** 这一帧写进本机覆盖的键路径 */
   saved: string[];
   unset: { path: string; status: string }[];
-  /** 上线只有 `path` / `message` 两枚键（`code` / `received` 不上线） */
-  issues: { path: string; message: string }[];
+  /** 逐条 `{path, message}`，`code` 只在服务端给了码值时出现（DEC-118；缺席即整个键缺席，不补默认） */
+  issues: ConfigIssue[];
   /** 热改表接住并已生效的键路径 */
   applied: string[];
   /** 改了数据源相关的键：要重连才用上新值 */
@@ -306,8 +316,10 @@ function textOrEmpty(value: unknown): string {
 }
 
 /**
- * 回执里的字段级问题清单（`secrets.state` 用；`storage.state` 那一份本来就在原分支里内联，
- * 刻意不动它——重构那份分发会把「哪一帧改了哪一段」这件事混进本批的写面改动里）。
+ * 回执里的字段级问题清单（`secrets.state` 用）。
+ *
+ * `storage.state` 那一份本来就在原分支里内联，刻意不动它——重构那份分发会把「哪一帧改了哪一段」
+ * 这件事混进本批的写面改动里。`config.state` 走下面的 `configIssuesFrom`：只有那一帧在投影逐条码。
  * 没有 `path` 的条目当噪声丢掉：面板要指得出「哪一格有问题」，指不出的条目不如不显示。
  */
 function issuesFrom(value: unknown): { path: string; message: string }[] {
@@ -317,6 +329,33 @@ function issuesFrom(value: unknown): { path: string; message: string }[] {
     const path = textOrEmpty(rec["path"]);
     if (path === "") return [];
     return [{ path, message: textOrEmpty(rec["message"]) }];
+  });
+}
+
+/**
+ * `config.state` 那一份字段级问题清单：与 `issuesFrom` 同一条噪声纪律（没有 `path` 的条目丢掉），
+ * 但**多读一枚帧面码** `code`。
+ *
+ * 这枚键的形制（DEC-118，`internal/hub/inbound.go` 的 `configIssueObjects`：两键之后追加第三枚，
+ * 键序 `path, message, code`，其余三帧仍是两键）：
+ *  - 只有码值是非空字符串时那一枚才上线，否则该条**整个键缺席**——两侧同一条纪律，这里不补空串；
+ *  - 也不拿契约内部的 `Issue.Code` 冒充：界面（`config.ts` 的 `configIssueText`）只在帧面真给了
+ *    它时才念码值，念出来的永远是这帧带来的原文。
+ */
+function configIssuesFrom(value: unknown): ConfigIssue[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    const rec = asRecord(item);
+    const path = textOrEmpty(rec["path"]);
+    if (path === "") return [];
+    const code = rec["code"];
+    return [
+      {
+        path,
+        message: textOrEmpty(rec["message"]),
+        ...(typeof code === "string" && code !== "" ? { code } : {}),
+      },
+    ];
   });
 }
 
@@ -621,7 +660,7 @@ export function createOpsCollector(opts: OpsCollectorOptions = {}): OpsCollector
           ok: payload["ok"] === true,
           saved: pathsFrom(payload["saved"]),
           unset: unsetFrom(payload["unset"]),
-          issues: issuesFrom(payload["issues"]),
+          issues: configIssuesFrom(payload["issues"]),
           applied: pathsFrom(payload["applied"]),
           restartSource: payload["restartSource"] === true,
           restartSections: pathsFrom(payload["restartSections"]),

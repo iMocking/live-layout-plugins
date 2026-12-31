@@ -16,7 +16,16 @@
  *     `ops-reason-labels.test.mjs` 的理由码双向对表）。
  *  3. **D／E 五枚「可写但不生效」的死面只读入页并点名原因**（用户裁决 1）。它们既不是「不支持」
  *     也不做成能改的控件：行形制与其它行一致，值那一格念得出当前值，状态列与说明列把「为什么死」
- *     和**服务端同一枚拒绝码**一起念出来，不靠颜色单独承载信息。
+ *     和这一枚的**契约拒收码**（`internal/contract/config.go` 的 `Issue.Code`，如 `const-locked`／
+ *     `no-consumer`）一起念出来，不靠颜色单独承载信息。
+ *
+ * **两种码必须分开念**（用户裁决 1 的「点名原因」只覆盖前一种）：
+ *  - 死面那一列念的是**契约拒收码**（`ConfigFieldDef.contractCode`）。这一五行永远不发帧，
+ *    所以线上不可能出现与它们同一枚的帧面码——把这一枚说成「服务端同一枚拒绝码」是名实不符；
+ *  - 保存被拒时念的是**回执里的线上码**：帧级 `reasonCode`（取证腿实测只有 `invalid-payload`／
+ *    `config-invalid` 两支）与逐条 `issues[].code`。后者自 DEC-118 起由 `configIssueObjects` 纯增量
+ *    投影上线（键序 `path, message, code`），值就是那枚内部码的原文，没有码值时整个键缺席——界面
+ *    因此只在帧面给了它时才念码值，缺席就只念路径与说明，不补一枚假码。
  *
  * 保存粒度 = **整页一次**（用户裁决 3）：一次点击发一帧 `{set, unset}`，不存在逐行写盘，
  * 于是「部分键被拒」只有一处呈现（回执那一次），不需要行内的「已保存」中间态。
@@ -24,7 +33,8 @@
  *
  * 数据源仍然只有 `collect.ts`：本页不 fetch `/status`、不建第二条连接（同 `storage.ts` 的纪律）。
  * 载体的支持与否也只由帧面推断——Go 在 ops 握手时补发一条 `config.state`（`inbound.go` 的握手段），
- * Node 并行开发载体（`apps/gateway/src`）没有这两枚帧种，握手不会补发；本层把「快照已到而
+ * Node 并行开发载体（`apps/gateway/src`）缺的是那条**写盘通道**（`InboundApi` 未接 `saveConfig`／
+ * `configState`，故其 `hub.ts` 对这帧作具名拒绝），握手因此不会补发；本层把「快照已到而
  * `config.state` 从未到过」念成一句具名原因，而不是让保存按钮静默吞掉点击。
  */
 import { EMPTY_VALUE_PLACEHOLDER } from "@soforge/live-layout-shared";
@@ -75,22 +85,33 @@ export const CONFIG_TIERS: readonly ConfigTierDef[] = Object.freeze([
     id: "locked" as ConfigTier,
     label: "只读 · 契约钉死",
     badge: "契约钉死",
-    hint: "校验表里带 const：写别的值过不了 ValidateOverlayConfig，服务端拒收（const-locked）。",
+    hint: "校验表里带 const：写别的值过不了 ValidateOverlayConfig（契约拒收码 const-locked）。",
   }),
   Object.freeze({
     id: "no-consumer" as ConfigTier,
     label: "只读 · 本机暂无消费者",
     badge: "无消费者",
-    hint: "写进盘里今天不产生任何效果，本批连写面一起关着（服务端拒收 no-consumer）。",
+    hint: "写进盘里今天不产生任何效果，本批连写面一起关着（契约拒收码 no-consumer）。",
   }),
 ]);
 
-const TIER_BY_ID: Readonly<Record<string, ConfigTierDef>> = Object.freeze(
-  Object.fromEntries(CONFIG_TIERS.map((t) => [t.id, t])),
-);
+/** 档位表的建表序：注解写成元组形，`new Map` 才拿得到 `ConfigTier → ConfigTierDef` 这个键域 */
+const TIER_ENTRIES: readonly (readonly [ConfigTier, ConfigTierDef])[] = CONFIG_TIERS.map((t) => [
+  t.id,
+  t,
+]);
 
+const TIER_BY_ID: ReadonlyMap<ConfigTier, ConfigTierDef> = new Map(TIER_ENTRIES);
+
+/**
+ * 查档位表。`TIER_BY_ID` 由 `CONFIG_TIERS` 建起来，键域就是 `ConfigTier` 那五枚，所以查不到
+ * 只可能是表本身被改漏（新增档位却忘了登记），不是运行期的正常分支——按本文件 `dead()` 的同一
+ * 纪律**具名报错**，而不是让 `undefined.badge` 在渲染中途炸成一句没头没尾的 TypeError。
+ */
 export function configTierOf(tier: ConfigTier): ConfigTierDef {
-  return TIER_BY_ID[tier];
+  const hit = TIER_BY_ID.get(tier);
+  if (hit === undefined) throw new Error(`档位表里没有 ${tier}（CONFIG_TIERS 少登记了这一档）`);
+  return hit;
 }
 
 /* ------------------------------------------------------------------ *
@@ -119,14 +140,24 @@ export interface ConfigFieldDef {
   readonly constText?: string;
   /** D／E 档：为什么改不了（用户裁决 1 要求点名原因，不许只写「不支持」） */
   readonly reason?: string;
-  /** D／E 档：服务端在同一处拒收时给的原因码，与文案同处外显 */
-  readonly serverCode?: string;
+  /**
+   * D／E 档：这一枚在**契约校验表**里的拒收码（`contract.Issue.Code`），与原因文案同处外显。
+   * 它是契约内部的码，不是帧面码：这一行从不发帧，所以线上不会给出与它同一枚的读数
+   * （回执里逐条的线上码走 `issues[].code`，见 `configIssueText`）。
+   */
+  readonly contractCode?: string;
 }
 
 const REF_PATTERN = "^[a-z][a-z0-9_-]{0,31}$";
 const REF_HINT = "引用名（小写字母开头的短名），不是房间号或身份码本身";
 
-/** D 档两枚（`internal/contract/config.go` 里带 `Const` 的叶子）与 E 档三枚（`configNoConsumerPaths`） */
+/**
+ * D 档两枚（`internal/contract/config.go` 里带 `Const` 的叶子）与 E 档三枚（`configNoConsumerPaths`）。
+ * 三元组是 `[钉死值（空串=没有）, 为什么改不了, 契约拒收码]`，第三枚取 `IssueCodes` 里的字面，
+ * 只在说明格念。它与回执里 `issues[].code`（自 DEC-118 起由 `configIssueObjects` 投影上线）是同一条
+ * 校验表的同一枚字面，但**这两档的五行永远不发帧**，所以这一枚只有表面对照、拿不到帧面活体读数；
+ * 与帧级 `reasonCode` 那两支（`invalid-payload` / `config-invalid`）不是同一层，别混着念。
+ */
 const DEAD: Readonly<Record<string, readonly [string, string, string]>> = Object.freeze({
   "layout.canvas": [
     "1920x1080",
@@ -158,14 +189,14 @@ const DEAD: Readonly<Record<string, readonly [string, string, string]>> = Object
 function dead(path: string): {
   readonly constText?: string;
   readonly reason: string;
-  readonly serverCode: string;
+  readonly contractCode: string;
 } {
   const hit = DEAD[path];
   if (hit === undefined) throw new Error(`死面表里没有 ${path}`);
   return {
     ...(hit[0] === "" ? {} : { constText: hit[0] }),
     reason: hit[1],
-    serverCode: hit[2],
+    contractCode: hit[2],
   };
 }
 
@@ -183,10 +214,29 @@ function field(
 }
 
 /**
+ * 落库的八枚类别名（契约 `persist.categories.*` 的八行，文档序）。**单枚清单**：下面两张表与
+ * `CONFIG_FIELDS` 里那八行都从它取键，所以「表里少一枚」在 `tsc` 层就是编译错误（键域是字面并集，
+ * `Record<ConfigCategory, …>` 缺键即不成立），而不是等到渲染时念出 `undefined`。
+ */
+type ConfigCategory =
+  "chat" | "gift" | "superchat" | "guard" | "follow" | "enter" | "metrics" | "pin";
+
+const CATEGORY_NAMES: readonly ConfigCategory[] = Object.freeze([
+  "chat",
+  "gift",
+  "superchat",
+  "guard",
+  "follow",
+  "enter",
+  "metrics",
+  "pin",
+]);
+
+/**
  * 契约 `configFields` 里 `persist.categories.*` 那八行的说明与模板默认值（本页按枚点名，不合并成一格）。
  * 声明位置在 `CONFIG_FIELDS` 之前：那张表在模块求值时就要读这两枚，晚一行的 `const` 会撞 TDZ。
  */
-const CATEGORY_DOCS: Readonly<Record<string, string>> = Object.freeze({
+const CATEGORY_DOCS: Readonly<Record<ConfigCategory, string>> = Object.freeze({
   chat: "弹幕：chat.raw / chat.cmd",
   gift: "礼物：event.gift",
   superchat: "醒目留言：event.sc",
@@ -197,7 +247,7 @@ const CATEGORY_DOCS: Readonly<Record<string, string>> = Object.freeze({
   pin: "标记/点歌：pin.ask",
 });
 
-const CATEGORY_DEFAULT: Readonly<Record<string, boolean>> = Object.freeze({
+const CATEGORY_DEFAULT: Readonly<Record<ConfigCategory, boolean>> = Object.freeze({
   chat: true,
   gift: true,
   superchat: true,
@@ -314,16 +364,15 @@ export const CONFIG_FIELDS: readonly ConfigFieldDef[] = Object.freeze([
     "保留天数：0 = 永久保留；>0 时按事件 ts 删除早于 now - retentionDays 天 的行（sessions 不删）",
     { min: 0, step: "1", example: 0 },
   ),
-  ...(["chat", "gift", "superchat", "guard", "follow", "enter", "metrics", "pin"] as const).map(
-    (name) =>
-      field(
-        `persist.categories.${name}`,
-        "boolean",
-        "restart",
-        `落库类别 ${name}`,
-        CATEGORY_DOCS[name],
-        { example: CATEGORY_DEFAULT[name] },
-      ),
+  ...CATEGORY_NAMES.map((name) =>
+    field(
+      `persist.categories.${name}`,
+      "boolean",
+      "restart",
+      `落库类别 ${name}`,
+      CATEGORY_DOCS[name],
+      { example: CATEGORY_DEFAULT[name] },
+    ),
   ),
   field(
     "layout.canvas",
@@ -436,6 +485,27 @@ export const CONFIG_REASON_LABELS: Readonly<Record<string, string>> = Object.fre
 
 export function configReasonLabel(code: string): string {
   return CONFIG_REASON_LABELS[code] ?? "";
+}
+
+/**
+ * 一条字段级问题的念法（保存被拒那一次）。
+ *
+ * `path` + `message` 必有；码值那一截**只在帧面给了 `issues[].code` 时才出现**：
+ *  - 这一枚自 DEC-118 起上线（`internal/hub/inbound.go` 的 `configIssueObjects` 在两键之后追加第三枚，
+ *    只有码值是非空字符串时才给），所以「有没有码」只能由这帧回答，界面不猜；
+ *  - 这里**不补默认码**（帧面给空串也算没给），更**不拿契约内部码冒充线上码**：没给就只念路径与说明，
+ *    念出来的那一截永远是这帧带来的原文。
+ * 这与死面那一列的**契约拒收码**（`ConfigFieldDef.contractCode`，见 `rowMarkup`）是两种码：
+ * 后者那行永远不发帧，不可能有线上读数。
+ */
+export function configIssueText(issue: {
+  readonly path: string;
+  readonly message: string;
+  readonly code?: string;
+}): string {
+  const code = typeof issue.code === "string" && issue.code !== "" ? issue.code : "";
+  const head = `${escapeOpsText(issue.path)}：${escapeOpsText(issue.message)}`;
+  return code === "" ? head : `${head}（线上码 ${escapeOpsText(code)}）`;
 }
 
 /** C 档的可复制命令（用户裁决 4：只给命令，不代重启） */
@@ -778,7 +848,12 @@ function rowMarkup(row: ConfigRow): string {
   }
   if (row.dead && def.reason !== undefined) {
     meta.push(`<b>为什么改不了：</b>${escapeOpsText(def.reason)}`);
-    if (def.serverCode !== undefined) meta.push(`服务端拒收码 ${escapeOpsText(def.serverCode)}`);
+    if (def.contractCode !== undefined) {
+      // 这枚是契约校验表的码，不是帧面码：这一行不发帧，线上永远读不到与它同一枚的码值。
+      meta.push(
+        `契约拒收码 ${escapeOpsText(def.contractCode)}（契约校验表的码，这一行不发帧，故无帧面读数）`,
+      );
+    }
   }
   if (row.equalsSeed) {
     meta.push("当前值已与模板值相同，还原只会少一条覆盖、不改落盘值");
@@ -856,11 +931,13 @@ function countOf(tier: ConfigTier): number {
  *
  * `unsupported` 的判据是「链路已连、快照已到，而 `config.state` 一枚都没到过」。这个形状分不清
  * 两种成因（帧面里没有「哪一侧载体」这一位），所以文案把两种都点名，而不是挑一个假装确定：
- *  ① 连的是 Node 并行开发载体（`apps/gateway/src`）：`config.save` / `config.state` 两枚帧种没移植，
- *     这条保存会被 hub **点名**拒掉（原因码 `carrier-unsupported`），既不写盘也不回执；
- *  ② 连的是发行形态的 Go 网关：它确实单播了 `config.state`，但浏览器侧 `classifyEnvelope` 的型集
- *     （`packages/shared` 的 `CONTROL_TYPES`）还没收这两枚帧种，于是按「未知 type 静默忽略」丢掉
- *     （REQ-24）——写盘照样发生，只是这一层读不到回执。补齐那批要同改型集 / 契约件 / 计数分母。
+ *  ① 连的是 Node 并行开发载体（`apps/gateway/src`）：这是**能力缺口**，不是型集——`CONTROL_TYPES`
+ *     自 DEC-117 起已经收下这两枚帧种，本载体缺的是那条写盘通道（`InboundApi` 未接 `saveConfig`／
+ *     `configState`）。这条保存会被 hub **点名**拒掉（原因码 `carrier-unsupported`），既不写盘也不回执；
+ *  ② 连的是发行形态的 Go 网关：浏览器侧 `classifyEnvelope` 的型集（`packages/shared` 的
+ *     `CONTROL_TYPES`）自 DEC-117 起已把这两枚收进去，「未知 type 静默忽略」（REQ-24）那一支对它们
+ *     已是历史。于是这一成因只剩「这条连接确实没收到回执」：网关没起、ops 握手没补发，或回执只
+ *     单播给发起保存的那条连接——写盘照样可能发生，只是这一层读不到它。
  */
 export type ConfigCarrier = "waiting" | "ready" | "unsupported";
 
@@ -882,10 +959,11 @@ export function configCarrierNotice(carrier: ConfigCarrier): string {
   if (carrier === "unsupported") {
     return (
       "链路已连、快照已到，但 config.state 一枚都没到过，因此本页此刻只读（保存按钮仍会发帧，但别把「没报错」读成写盘成功）。" +
-      "这一形状有两种成因，帧面分不清，两种都点名：① 连的是本机 Node 并行开发载体（apps/gateway/src）——它没有这两枚帧种，" +
-      "保存会被 hub 点名拒绝（原因码 carrier-unsupported），既不写盘也不回执；② 连的是发行形态的 Go 网关——它单播了 config.state，" +
-      "但浏览器侧 classifyEnvelope 的型集（packages/shared 的 CONTROL_TYPES）还没收这两枚帧种，于是按「未知 type 静默忽略」丢掉（REQ-24）：" +
-      "写盘照样发生，只是这一层读不到回执。补齐那一批要同改型集、契约件与计数分母（清单在 docs/02 的 DEC-115 未证段）。"
+      "这一形状有两种成因，帧面分不清，两种都点名：① 连的是本机 Node 并行开发载体（apps/gateway/src）——缺的是写盘通道而不是型集，" +
+      "InboundApi 没接 saveConfig / configState，保存会被 hub 点名拒绝（原因码 carrier-unsupported），既不写盘也不回执；" +
+      "② 连的是发行形态的 Go 网关——浏览器侧 classifyEnvelope 的型集（packages/shared 的 CONTROL_TYPES）自 DEC-117 起已放行这两枚帧种，" +
+      "于是「未知 type 被静默忽略」（REQ-24）那一支对它们已是历史，这一成因只剩「这条连接确实没收到回执」：网关没起、ops 握手没补发这条补发帧，" +
+      "或回执只单播给发起保存的那条连接。写盘照样可能发生，只是这一层读不到它。仍欠的一笔：给本载体接上那条写盘通道。"
     );
   }
   return "还没收到 config.state：ops 握手时网关会补发一条，本页因此不请求状态端点、也不建第二条连接。";
@@ -895,7 +973,7 @@ export function configCarrierNotice(carrier: ConfigCarrier): string {
 export function configCarrierHint(carrier: ConfigCarrier): string {
   if (carrier === "ready") return "config.state 在位：回执与种子 / 落盘值都来自这一帧。";
   if (carrier === "unsupported")
-    return "config.state 未到：要么连的是没有这两枚帧种的 Node 开发载体，要么浏览器侧型集还没收它（成因两种，读数区点名）。";
+    return "config.state 未到：要么连的是没接写盘通道的 Node 开发载体，要么这条连接确实没收到那条单播回执（成因两种，读数区点名）。";
   return "等链路：握手补发的 config.state 到了才有落盘读数。";
 }
 
@@ -947,10 +1025,7 @@ export function renderConfigRead(
           `<code class="lh-cfg-cmd">${escapeOpsText(configRestartCommand())}</code>`,
       ]);
     }
-    const issues = view.issues
-      .slice(0, 4)
-      .map((item) => `${escapeOpsText(item.path)}：${escapeOpsText(item.message)}`)
-      .join(" / ");
+    const issues = view.issues.slice(0, 4).map(configIssueText).join(" / ");
     out.push([
       "字段级问题",
       issues === ""

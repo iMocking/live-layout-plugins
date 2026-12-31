@@ -212,7 +212,7 @@ test("表面对 contract/gateway-v1.json 的 configFields：逐字段对读，�
     if (row.const !== undefined) {
       assert.equal(f.tier, "locked", `${f.path} 契约带 const 却没进 D 档`);
       assert.equal(f.constText, String(row.const), `${f.path} 没念出钉死的字面值`);
-      assert.equal(f.serverCode, "const-locked", `${f.path} 没点名服务端拒收码`);
+      assert.equal(f.contractCode, "const-locked", `${f.path} 没点名契约拒收码`);
     }
     // 契约示例只作示例，不得冒充当前值
     if (f.example !== undefined)
@@ -345,7 +345,7 @@ test("config.state 的键序与 Go 的 configPayloadFrom 声明序一致（colle
  * 2 · 只读死面：同一形制里给原因，不靠颜色，也不给可写控件
  * ------------------------------------------------------------------ */
 
-test("只读死面：控件位是读数件不是输入件，原因文案与服务端码同格点名，状态列先字面后色", () => {
+test("只读死面：控件位是读数件不是输入件，原因文案与契约拒收码同格点名，状态列先字面后色", () => {
   const rows = createConfigModel().rows();
   const dead = rows.filter((r) => r.dead);
   assert.equal(dead.length, 5, "死面应是 5 枚（D 两枚 + E 三枚）");
@@ -360,8 +360,10 @@ test("只读死面：控件位是读数件不是输入件，原因文案与服�
       `${row.def.path} 仍然挂了可写控件（死面该只读）`,
     );
     assert.ok(rowHtml.includes("为什么改不了"), `${row.def.path} 没点名为什么改不了`);
-    assert.ok(rowHtml.includes("服务端拒收码"), `${row.def.path} 没点名服务端拒收码`);
-    assert.ok(rowHtml.includes(row.def.serverCode), `${row.def.path} 的码值没念出来`);
+    assert.ok(rowHtml.includes("契约拒收码"), `${row.def.path} 没点名契约拒收码`);
+    // 这一枚是契约校验表的码：死面那五行不发帧，所以它不能被称为「服务端（帧面）同一枚拒绝码」
+    assert.equal(rowHtml.includes("服务端拒收码"), false, `${row.def.path} 又把契约码说成服务端码`);
+    assert.ok(rowHtml.includes(row.def.contractCode), `${row.def.path} 的码值没念出来`);
     assert.ok(rowHtml.length > 40, "死面行只剩一个空壳（原因文案丢了）");
     assert.equal(configRowStatus(row).startsWith("○ 只读"), true, "状态列没先给字面");
   }
@@ -420,10 +422,13 @@ test("载体三态：回执到过 = ready；连上且快照到过而回执从未
   assert.equal(configCarrierOf({ phase: "connected", snapshots: 1, states: 1 }), "ready");
   assert.equal(configCarrierOf({ phase: "reconnecting", snapshots: 3, states: 0 }), "waiting");
   const notice = configCarrierNotice("unsupported");
-  // 帧面分不清两种成因，所以两种都要点名（Node 载体没这两枚帧种 / 浏览器型集把它当未知 type）
+  // 帧面分不清两种成因，所以两种都要点名（Node 载体缺写盘通道 / 这条连接确实没收到那条单播回执）
   assert.ok(notice.includes("apps/gateway/src"), "没点名 Node 并行开发载体这一成因");
   assert.ok(notice.includes("carrier-unsupported"), "没给出这成因的原因码");
-  assert.ok(notice.includes("CONTROL_TYPES"), "没点名浏览器侧型集这一成因");
+  assert.ok(
+    notice.includes("CONTROL_TYPES"),
+    "没点名『型集自 DEC-117 起已放行、仍无回执』这一成因",
+  );
   assert.ok(notice.includes("REQ-24"), "没交代未知 type 静默忽略这条契约");
   assert.equal(/不支持(?![（(])/.test(notice), false, "载体文案退成了裸的「不支持」");
   assert.ok(configCarrierHint("ready").includes("config.state"), "ready 的短提示没指向这一帧");
@@ -474,6 +479,112 @@ test("collect.ts：config.state 进内存态与计数，不进事件缓冲，缺
   const again = c.config();
   again.overrides.push("injected");
   assert.equal(c.config().overrides.includes("injected"), false, "config() 没有给副本");
+});
+
+/**
+ * 逐条 `issues[].code` 的防御式消费（保存被拒那一次）——两种码里「线上真值」那一半。
+ *
+ * 形制来源：`internal/hub/inbound.go` 的 `configIssueObjects`（DEC-118）在两键之后追加第三枚，
+ * 键序 `path, message, code`，且**只有码值是非空字符串时才给**，否则该条仍是两键形制。
+ * 界面两侧都要咬住：给了就原样念（下一枚用例），没给就别装（这一枚）——投影不发明码、界面不补码。
+ * 「界面上出现的码值 == 这帧带来的原文」由下面那枚正例钉；活体读数（真网关发一帧被拒的保存）
+ * 仍归真浏览器取证腿，本文件不替它记账。
+ */
+test("字段级问题：帧面没给 issues[].code 时只念路径与说明，投影与界面都不凭空补一枚码", () => {
+  const c = createOpsCollector({ now: () => NOW_TS });
+  c.applyEnvelope(
+    env(
+      "config.state",
+      stateFrame({
+        ok: false,
+        reasonCode: "config-invalid",
+        saved: [],
+        applied: [],
+        issues: [
+          { path: "thresholds.giftCoin", message: "要填数字" },
+          { path: "persist.driver", message: "形制不符合要求" },
+        ],
+      }),
+    ),
+  );
+  const view = c.config();
+  // 投影这一层也不发明码：整枚键缺席（既不是空串，也不是契约内部码冒充）
+  assert.deepEqual(view.issues, [
+    { path: "thresholds.giftCoin", message: "要填数字" },
+    { path: "persist.driver", message: "形制不符合要求" },
+  ]);
+  assert.equal("code" in view.issues[0], false, "缺码的条目被补了一枚默认码");
+  const read = renderConfigRead(view, createConfigModel().rows(), "", "ready");
+  assert.ok(read.includes("thresholds.giftCoin：要填数字"), "字段级问题没念出路径与说明");
+  assert.ok(read.includes("persist.driver：形制不符合要求"), "第二条字段级问题没念出来");
+  assert.equal(read.includes("线上码"), false, "帧面没给码，界面却念出了一枚码值");
+  assert.equal(
+    read.includes("secrets-denied") ||
+      read.includes("unknown-path") ||
+      read.includes("const-locked") ||
+      read.includes("no-consumer"),
+    false,
+    "拿契约内部码冒充了这一帧的线上码",
+  );
+  // 帧级 reasonCode 是这一帧真给的线上码，与逐条码各自独立：前者照念
+  assert.ok(read.includes("config-invalid"), "帧级 reasonCode 没念出来");
+});
+
+/**
+ * 与上面那枚成对：帧面**给了**码，界面就把这枚线上真值原样念出来。
+ *
+ * 两枚放一起才咬得住「恒真」的写法：只断言「没给就不显示」的用例，对一个「从不读 code」的实现
+ * 也绿；只断言「给了就显示」的用例，对一个「凭空补一枚固定码」的实现也绿。码值取自 Go 侧生产者
+ * 写死的字面量（`internal/transport/config_save.go`），刻意与帧级 `config-invalid` 不同——
+ * 若实现拿帧级粗码顶替逐条码，这里的等值断言就红。
+ */
+test("字段级问题：帧面给了 issues[].code 就原样念这枚线上真值，不用帧级粗码顶替", () => {
+  const c = createOpsCollector({ now: () => NOW_TS });
+  c.applyEnvelope(
+    env(
+      "config.state",
+      stateFrame({
+        ok: false,
+        reasonCode: "config-invalid",
+        saved: [],
+        applied: [],
+        issues: [
+          { path: "layout.canvas", message: "该值被契约钉死", code: "const-locked" },
+          { path: "secrets.rooms", message: "secrets 段不走这条通道", code: "secrets-denied" },
+          { path: "audio.volume", message: "类型不对", code: "" },
+        ],
+      }),
+    ),
+  );
+  const view = c.config();
+  // 投影：有码原样留，空串按「没给」处理（与 Go 的 `code != ""` 同一条口径）
+  assert.deepEqual(view.issues, [
+    { path: "layout.canvas", message: "该值被契约钉死", code: "const-locked" },
+    { path: "secrets.rooms", message: "secrets 段不走这条通道", code: "secrets-denied" },
+    { path: "audio.volume", message: "类型不对" },
+  ]);
+  const read = renderConfigRead(view, createConfigModel().rows(), "", "ready");
+  assert.ok(
+    read.includes("layout.canvas：该值被契约钉死（线上码 const-locked）"),
+    "帧面给的码没原样念出来",
+  );
+  assert.ok(
+    read.includes("secrets.rooms：secrets 段不走这条通道（线上码 secrets-denied）"),
+    "第二条帧面码没原样念出来",
+  );
+  // 空串码：整条退回两键形制，不显示空括号，也不换成一枚固定码
+  assert.ok(read.includes("audio.volume：类型不对"), "空串码的那条没念出路径与说明");
+  assert.equal(
+    /audio\.volume：类型不对（线上码[^）]*）/.test(read),
+    false,
+    "空串码被当成有码，或给它补了一枚假码",
+  );
+  // 逐条码不等于帧级粗码：帧级那枚只出现在 reasonCode 那一格里，不许顶到逐条上
+  assert.equal(
+    read.includes("（线上码 config-invalid）"),
+    false,
+    "用帧级 reasonCode 顶替了逐条 issues[].code",
+  );
 });
 
 /* ------------------------------------------------------------------ *
