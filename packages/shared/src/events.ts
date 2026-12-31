@@ -214,7 +214,8 @@ export interface ConfigStatePayload {
   applied: string[];
   /** 热改那一步走过「需要重连数据源」的分支：改了 `source.*` 一类要重连才用上新值 */
   restartSource: boolean;
-  /** 需要重启网关才生效的段名（首段、去重）——界面「N 项需重启」条幅的读数源 */
+  /** 需要重启网关才生效的段名（首段、去重）——界面 C 档那一条目（「要重启网关」+ 段名）的读数源：
+   *  页面念的是**段名**，不是「N 项」计数（2027-01-01 真浏览器现读，判据见 `docs/04` AC-A-86） */
   restartSections: string[];
   /** 被本机覆盖的键路径全集（点分，文档序；与 `/status.config.overrides` 同源，不抄第二份判定） */
   overrides: string[];
