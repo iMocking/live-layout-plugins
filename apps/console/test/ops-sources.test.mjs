@@ -306,6 +306,9 @@ test("壳：四个控件位、三块读数容器、且明写「热改不写盘�
   assert.equal(/role="tablist"|role="tab"/.test(html), false, "出现了没接线的 tab 语义");
   assert.match(html, /不写盘/, "热改不落盘这件事必须写在页面上，不能只在文档里");
   assert.match(html, /config\.apply/, "页面上要点名走的是哪条写通道");
+  /* 反向点名句（DEC-92 §9 项 3：点名补成双向）。原先只有参数配置页单向指过来，本页 0 命中；
+     断的是渲染出来的 HTML 而不是源码注释——那句沿用 .lh-src-hint 说明行，不新造控件。 */
+  assert.match(html, /参数配置/, "数据源页没反向点名「参数配置」页（点名仍是单边就违裁）");
   // 契约区间要落到控件属性上：只写 min 时浏览器给的 valuemax 是 0，超限值只剩发帧前那道现校。
   const pack = JSON.parse(readRepo("contract/gateway-v1.json"));
   const seedField = pack.configFields.rows.find((f) => f.path === "source.seed");

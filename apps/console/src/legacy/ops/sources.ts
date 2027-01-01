@@ -660,6 +660,12 @@ export function renderSourceShell(): string {
     "      </div>",
     '      <p class="lh-src-empty-note" data-lh-ops-value="src-no-param" hidden>官方通道无需额外参数。</p>',
     "    </div>",
+    // 反向点名句（DEC-92 §9 项 3：追认两页同名控件并存 + 点名补成双向）。与参数配置页 config.ts 的
+    // CONFIG_CROSS_PAGE_NOTE 同轴但各说各自那一半：那句写「这里写盘 / 那边只动运行态」，这句写反方向。
+    // 两页的控件与生效口径都不动（那页 config.save 写盘、本页 config.apply 只动运行态），只补指路。
+    // 形制沿用本页既有说明行（.lh-src-hint 的 <b>标签</b> + <span>正文），不新造控件、不开新样式档名。
+    // 落点文件名不在这里复述：ops-sources.test.mjs 的源文本锁禁止面板代码出现那个路径字面。
+    '    <p class="lh-src-hint"><b>分工</b><span>开关与阈值在「参数配置」页是写盘口径（改完写入本机覆盖文件）；这里走 config.apply，只动运行态、不写盘。两页各留一份同名控件，各按各页口径生效。</span></p>',
     '    <div class="lh-ops-read lh-src-read" data-lh-ops="src-effect"></div>',
     "  </section>",
     '  <section class="lh-src-card">',

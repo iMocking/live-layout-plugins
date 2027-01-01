@@ -27,6 +27,7 @@ const stripComments = (text) =>
 const srcUrl = (rel) => new URL(`../src/${rel}`, import.meta.url).href;
 
 const configMod = await import(srcUrl("legacy/ops/config.ts"));
+const sourcesMod = await import(srcUrl("legacy/ops/sources.ts"));
 const panelsMod = await import(srcUrl("legacy/ops/panels.ts"));
 const collectMod = await import(srcUrl("legacy/ops/collect.ts"));
 const opsShellMod = await import(srcUrl("legacy/ops/ops.ts"));
@@ -406,10 +407,27 @@ test("整页形制：一枚「保存整页」按钮（不做逐行保存）、�
   assert.ok(read.includes("npm run stop &amp;&amp; npm run dev"), "读数区没给出可复制的重启动作");
 });
 
-test("分工句按设计稿兜底：两页都保留控件并互相点名（未拍板项，不写成用户裁决）", () => {
+test("分工句双向点名（DEC-92 §9 项 3 已裁：两页同名控件并存 + 点名补成双向）", () => {
+  // 正向（既有那一半，`config.ts` 的点名句一字未改）：参数配置页 → 直播数据源页 + 凭据页
   const read = renderConfigRead(stateFrame(), createConfigModel().rows(), "", "ready");
   assert.ok(read.includes("直播数据源"), "没点名「直播数据源」页（config.apply 那条运行时面）");
   assert.ok(read.includes("凭据"), "没点名凭据页（secrets 段那条写面）");
+  // 反向（本裁补的那一半）：直播数据源页 → 参数配置页。断的是渲染出来的 HTML，不是注释
+  const shell = sourcesMod.renderSourceShell();
+  assert.ok(shell.includes("参数配置"), "数据源页没点名「参数配置」页（config.save 那条写盘面）");
+  // 「并存」那一半也要咬得住：裁的是两份控件并存，收成一份就是违裁——两页各自仍数得出那四枚同名件
+  assert.deepEqual(
+    CONFIG_FIELDS.filter((f) => f.tier === "source")
+      .map((f) => f.path)
+      .sort(),
+    Object.values(sourcesMod.SOURCE_PATHS).sort(),
+    "参数配置页那四枚同名控件被收走了（并存是裁下来的，不是待收敛的漂移）",
+  );
+  assert.deepEqual(
+    [...new Set([...shell.matchAll(/data-lh-ops-src="([^"]+)"/g)].map((m) => m[1]))],
+    [...sourcesMod.SOURCE_FIELD_LIST],
+    "数据源页那四枚同名控件被收走了（并存是裁下来的，不是待收敛的漂移）",
+  );
 });
 
 /* ------------------------------------------------------------------ *

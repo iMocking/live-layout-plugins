@@ -84,6 +84,13 @@ export interface StatusView {
    * （页面连上了网关、通道没就绪），而它正是「配了房号却没弹幕」在画面上唯一能落地的证据。
    * 本批只把它交给事件流空态分流，不参与 `state` 推导——那条（档②）要动链路语义与既有
    * AC 读数，代价明显更大，仍待裁（docs/design/danmaku-ledger-and-room-credentials.md §9 末条）。
+   *
+   * 2027-01-01 追注（DEC-91 §7 项 3「只改角落词」）：上面那句「仍待裁」的档②**仍未落**——
+   * 通道位依旧不参与 `state` 推导，`status().state` 的取值域还是 `LinkState` 四档，本字段也仍
+   * 是独立的第二条轴。裁下来的是角落词这一半：`phase` 给到 `connected` 而通道位是
+   * `unconfigured` 时，角落词不再取 `STATUS_WORDS.connected`（「实时」），改取
+   * `CHANNEL_UNCONFIGURED_CORNER_WORD`，分流点只在 `status()` 的 `text` 组装处。同批被明确裁掉
+   * 的相反面是「服务端把 `degraded` 置 true 判红」，本层因此**不**动 `gatewayDegraded`。
    */
   channel: LinkState | null;
 }
@@ -138,6 +145,18 @@ export const STATUS_WORDS: Readonly<Record<LinkState, string>> = Object.freeze({
   disconnected: "已断链",
   unconfigured: "未配置网关",
 });
+
+/**
+ * 通道位为 `unconfigured` 时角落位改念的词（DEC-91 §7 项 3「只改角落词」，2027-01-01 追注）。
+ *
+ * 这是一枚**显示层常量**，不是第五枚 `LinkState`：`status().state` 的取值域仍是契约四档，
+ * 分流只发生在 `text` 的组装处（见 `status()`），通道位依旧不折进档位（档② 不落）。
+ * 措辞与事件流空态那侧的 `EMPTY_FEED_TEXT.channel`（「数据通道未接入」，`feed/feed.ts`）同轴
+ * 而不逐字重复：角落要短——播出面的自有面有字节预算（`test/bundle-purity.test.mjs` 的
+ * `ON_AIR_LIMIT` / `ON_AIR_BASELINE` / `ON_AIR_GROWTH` 三臂），本词 UTF-8 现数 15 字节，
+ * 比被它顶掉的「实时」多 9 字节、比正文那句「数据通道未接入」少 6 字节。
+ */
+export const CHANNEL_UNCONFIGURED_CORNER_WORD = "通道未就绪";
 
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
@@ -364,7 +383,14 @@ export function createStore(opts: StoreOptions = {}): LinkStore {
       syncLiveDuration();
       const state: LinkState =
         phase === "connected" && gatewayDegraded === true ? "degraded" : phase;
-      const word = STATUS_WORDS[state];
+      // DEC-91 §7 项 3「只改角落词」（2027-01-01）：页面连着网关、网关却报数据通道未接入时，
+      // 角落不能再念「实时」——「实时」宣称的是这条链路正在取数，而通道位说的是它没在取数。
+      // 裁的就是这一处词：`state` 的算法一字未动（通道位不折进档位，档② 不落），
+      // degraded / disconnected / 通道已接入的 connected 三档文案逐字不变。
+      const word =
+        state === "connected" && channelState === "unconfigured"
+          ? CHANNEL_UNCONFIGURED_CORNER_WORD
+          : STATUS_WORDS[state];
       const text = lastKnownTs === null ? word : `${word} · 最后已知 ${formatClock(lastKnownTs)}`;
       return { state, text, lastKnownTs, channel: channelState };
     },

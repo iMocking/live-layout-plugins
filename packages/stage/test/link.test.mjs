@@ -1272,6 +1272,12 @@ test("事件流只外显正文与昵称，标识符不进画面（REQ-1 / REQ-21
  * Loading / Connecting / Connected and authenticating 与「不显示」的数据侧、显示侧两类原因并列，
  * 从不把「通道没起来」写成「没人发言」。本仓此前的那句「暂无达标事件」正是把两件事挤成一句。
  * 档②（让通道态参与 `state` 推导、连带换角落词）代价更大，本批不落，判据也不假装覆盖它。
+ *
+ * 2027-01-01 追注（DEC-91 §7 项 3「只改角落词」）：档② 依旧不落（`state` 仍由 WS 相位 + 降级位
+ * 推出，四档取值域不动），但它「连带换角落词」的那半句被单独裁了下来——`connected + unconfigured`
+ * 时角落不再念「实时」。本节原有一条断言钉的正是「角落词不动」，钉的就是本裁判掉的那个行为，
+ * 已就地翻成钉反面（那条用例里留着原句与改由）；分流本身由紧随其后的
+ * 「DEC-91 §7 只改角落词」那条用例锁，另三档文案逐字不变也在那条里对账。
  * ------------------------------------------------------------------------- */
 
 test("DEC-104 通道位的来源与边界：只认契约四档，其余按「不知道」", () => {
@@ -1295,7 +1301,7 @@ test("DEC-104 通道位的来源与边界：只认契约四档，其余按「不
   h.dispose();
 });
 
-test("DEC-104 两条轴不合并：WS 连通 + 通道未就绪 ⇒ 角落词不动，空态改口", () => {
+test("DEC-104 两条轴不合并：WS 连通 + 通道未就绪 ⇒ state 仍是 connected，空态改口", () => {
   const h = wired();
   const sock = h.transport.sockets[0];
   sock.open();
@@ -1305,7 +1311,22 @@ test("DEC-104 两条轴不合并：WS 连通 + 通道未就绪 ⇒ 角落词不�
     "connected",
     "通道位被并进了 WS 相位——那是档②，本批明确不落",
   );
-  assert.match(h.store.status().text, /^实时/, "角落词被动了（REQ-13 的两条轴口径本批未改）");
+  // 本行原句（DEC-104 建档，钉到 2027-01-01）：
+  //   assert.match(h.store.status().text, /^实时/, "角落词被动了（REQ-13 的两条轴口径本批未改）");
+  // 改由：DEC-91 §7 项 3 裁「只改角落词」——通道位 unconfigured 时角落不许再自称「实时」。
+  // 原句钉的正是那条谎（只锁 /^实时/，等于把「连着网关但没数据源」也认成实时），所以本行翻成
+  // 钉反面：词面换掉、且 state 那一半照旧是 connected（上面那条断言就是它的锁，档② 不落）。
+  // 分流本身与另三档文案的逐字对账在下一条「DEC-91 §7 只改角落词」。
+  assert.equal(
+    /^实时/.test(h.store.status().text),
+    false,
+    "通道未接入而角落仍念「实时」（DEC-91 §7 项 3 的只改角落词没落）",
+  );
+  assert.equal(
+    h.store.status().text,
+    storeMod.CHANNEL_UNCONFIGURED_CORNER_WORD,
+    `角落词没落在显示层常量上：${h.store.status().text}`,
+  );
   const empty = h.root.feedNode.innerHTML;
   assert.equal(empty.includes("数据通道未接入"), true, "空态没按通道位分流");
   assert.equal(empty.includes("暂无达标事件"), false, "两档文案同时出现在一处");
@@ -1315,6 +1336,61 @@ test("DEC-104 两条轴不合并：WS 连通 + 通道未就绪 ⇒ 角落词不�
     "空态锚点形制变了（绑定与样式都认这两枚）",
   );
   h.dispose();
+});
+
+/* ---------------------------------------------------------------------------
+ * DEC-91 §7 项 3（2027-01-01）·「只改角落词」
+ *
+ * 裁的是角落词这一半：WS 相位 `connected` 而通道位 `unconfigured` 时，角落不再念「实时」。
+ * 两条被明确裁掉 / 明确不落的相反面也在这里对账，免得下一棒顺手把它们做进来：
+ *  · 服务端判红（把 `degraded` 置 true）——被裁掉，本层因此不动 `gatewayDegraded`；
+ *  · 通道位折进 `LinkState` 档位（档②）——不落，`state` 的取值域仍是四档，类名档位仍跟 WS 相位。
+ * 正文那侧的档①（`EMPTY_FEED_TEXT.channel`＝「数据通道未接入」）本批一字未动，判据在上一条用例里。
+ * ------------------------------------------------------------------------- */
+
+test("DEC-91 §7 只改角落词：connected + 通道未接入 ⇒ 角落不念「实时」，另三档逐字不变", () => {
+  const h = wired();
+  const sock = h.transport.sockets[0];
+  sock.open();
+  // 分流臂：连着网关、网关报通道未接入 ⇒ 角落换成不宣称实时的那枚词
+  sock.push({ type: "link.status", payload: { status: { state: "unconfigured" } } });
+  const view = h.store.status();
+  assert.equal(view.state, "connected", "换词把通道位带进了 state——那是档②，本裁不落");
+  assert.equal(/^实时/.test(view.text), false, "通道未接入而角落仍自称「实时」");
+  assert.equal(view.text, storeMod.CHANNEL_UNCONFIGURED_CORNER_WORD, "角落词没走显示层常量");
+  // 类名仍跟着 state（WS 相位那一档）：本裁只动词面，不换 CSS 档位
+  assert.equal(
+    bindMod.statusPatch(view).className,
+    `${bindMod.STATUS_STATE_CLASS}connected`,
+    "换词把链路标记的类名档位也换了",
+  );
+  // 词表本身仍是契约四档：新词是显示层常量，没有变成第五枚 LinkState
+  assert.deepEqual(Object.keys(storeMod.STATUS_WORDS).sort(), [
+    "connected",
+    "degraded",
+    "disconnected",
+    "unconfigured",
+  ]);
+  // 对照臂一：通道接上 ⇒ 逐字回到「实时」（谓词不是恒拒，否则上面那个 false 是空断言）
+  sock.push({ type: "link.status", payload: { status: { state: "connected" } } });
+  assert.match(h.store.status().text, /^实时/, "通道已接入却没回「实时」");
+  // 对照臂二：degraded 档逐字不变——判红不是本裁，词面也不许被顺手动
+  sock.push({
+    type: "link.status",
+    payload: { degraded: true, status: { state: "unconfigured" } },
+  });
+  assert.equal(h.store.status().state, "degraded", "通道位被并进了降级档（档② 不落）");
+  assert.match(h.store.status().text, /^链路降级/, "degraded 档文案被本裁顺手动了");
+  // 对照臂三：disconnected 档逐字不变（此时网关那一位让位给传输层）
+  h.client.stop();
+  assert.equal(h.store.status().state, "disconnected");
+  assert.match(h.store.status().text, /^已断链/, "disconnected 档文案被本裁顺手动了");
+  // 对照臂四：页面自己没配网关时念的仍是「未配置网关」——分流只在 WS 相位为 connected 时咬
+  const bare = wired({ url: null });
+  assert.equal(bare.store.status().state, "unconfigured");
+  assert.equal(bare.store.status().text, "未配置网关", "未配网关档被通道分流抢了词");
+  h.dispose();
+  bare.dispose();
 });
 
 test("DEC-104 通道翻转不复播脉冲；回到空态时取最后一帧的通道档", () => {
